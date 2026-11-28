@@ -1,117 +1,110 @@
-# AllGo Super App Monorepo
+# New Nx Repository
 
-AllGo is a multi-vertical on-demand super app platform serving India, uniting Food, Grocery, Courier Parcels, Passenger Mobility (Rides), and Designated Driver Hire into a single, modular microservice & mobile ecosystem.
+<a alt="Nx logo" href="https://nx.dev" target="_blank" rel="noreferrer"><img src="https://raw.githubusercontent.com/nrwl/nx/master/images/nx-logo.png" width="45"></a>
 
----
+✨ Your new, shiny [Nx workspace](https://nx.dev) is ready ✨.
 
-## Architecture Overview
+[Learn more about this workspace setup and its capabilities](https://nx.dev/docs/technologies/typescript/introduction?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) or run `npx nx graph` to visually explore what was created. Now, let's get you up to speed!
+## Finish your Nx platform setup
 
-```text
-                                 [ Flutter Mobile Apps / Next.js Admin ]
-                                                   │
-                                                   ▼
-                                       [ Render / Cloud Run Gateway ]
-                                                   │
-                     ┌─────────────────────────────┼─────────────────────────────┐
-                     ▼                             ▼                             ▼
-              [ Core REST API ]           [ Dispatch Engine ]          [ Webhook Service ]
-            apps/api (NestJS)          apps/dispatch (Node.js)       apps/webhooks (Express)
-                     │                             │                             │
-                     ├──────────────┬──────────────┴──────────────┬──────────────┤
-                     ▼              ▼                             ▼              ▼
-              [ PostgreSQL 16 ]  [ Redis 7.0 ]             [ Google Cloud ] [ Razorpay ]
-                PostGIS Spatial    GEO / Caching / PubSub     Functions/RTDB   Payments
+🚀 [Finish setting up your workspace](https://cloud.nx.app/connect/yQIOdRb2UC) to get faster builds with remote caching and distributed task execution. [Learn more about Nx Cloud](https://nx.dev/ci/intro/why-nx-cloud).
+
+## Generate a library
+
+```sh
+npx nx g @nx/js:lib packages/pkg1 --publishable --importPath=@my-org/pkg1
 ```
 
----
+## Run tasks
 
-## Workspace Structure
+To build the library use:
 
-- `apps/api`: NestJS REST microservice & WebSocket gateway (`/v1/*`, `/delivery`, `/tracking`).
-- `apps/admin`: Next.js 16 administrator console for live ops, compliance, finance, and system status.
-- `apps/dispatch`: Standalone spatial candidate matching and dispatch offer lifecycle engine.
-- `apps/webhooks`: Secure inbound payment and refund webhook processor with replay protection.
-- `apps/customer_mobile`: Flutter customer super app for food, grocery, mobility, and parcels.
-- `apps/partner_mobile`: Flutter delivery partner & driver app with background telemetry tracking.
-- `apps/merchant_mobile`: Flutter merchant dashboard for live orders, catalog stock, and operations.
-- `packages/common`: Shared TypeScript schemas, contracts, enums, and Zod validators.
-- `packages/mobile_shared`: Shared Flutter Riverpod providers, API client, models, and offline queue.
-- `functions`: Firebase Cloud Functions for phone OTP authentication, session tokens, and RTDB mirrors.
-
----
-
-## Local Development & Setup
-
-### Prerequisites
-- Node.js 20+ and npm 10+
-- Flutter 3.16+
-- Docker and Docker Compose (PostgreSQL 16 with PostGIS & Redis 7.0)
-
-### Quick Start
-```bash
-# 1. Install Monorepo Dependencies
-npm install
-
-# 2. Start PostgreSQL 16 & Redis 7.0
-docker compose up -d
-
-# 3. Build Shared Packages & Core API
-npm run build
-
-# 4. Start Core API Service (Port 3000)
-npm run start:dev --workspace=@allgo/api
-
-# 5. Start Admin Web Console (Port 3003)
-npm run dev --workspace=@allgo/admin
+```sh
+npx nx run pkg1:build
 ```
 
----
+To run any task with Nx use:
 
-## Environment Variables
-
-### Core API (`apps/api/.env`)
-- `PORT`: REST HTTP port (default `3000` locally, `10000` on Render)
-- `NODE_ENV`: Runtime mode (`development`, `staging`, `production`)
-- `DATABASE_URL`: PostgreSQL connection string (`postgresql://postgres:postgres@localhost:5432/allgo_db`)
-- `REDIS_URL`: Redis URI (`redis://localhost:6379`)
-- `JWT_SECRET`: 32+ character HMAC secret for session authentication tokens
-- `OTP_PEPPER`: Secret pepper for HMAC-SHA256 OTP hash verification
-- `GOOGLE_MAPS_SERVER_API_KEY`: Google Routes & Distance Matrix API key
-- `RAZORPAY_KEY_ID`: Razorpay payment gateway API key
-- `RAZORPAY_KEY_SECRET`: Razorpay secret for payment captures
-
-### Webhooks Service (`apps/webhooks/.env`)
-- `PORT`: Service port (default `3002`)
-- `RAZORPAY_WEBHOOK_SECRET`: Webhook signing secret verified via constant-time HMAC
-- `REDIS_URL`: Redis instance for distributed idempotency store
-
-### Admin Web Console (`apps/admin/.env`)
-- `NEXT_PUBLIC_API_URL`: Base URL for Core API (`https://allgo-api.onrender.com` or `http://localhost:3000`)
-
----
-
-## Testing & Quality Assurance
-
-Run the comprehensive test suite across all subsystems:
-
-```bash
-# Run all unit, adversarial, stress, and integration tests
-npm test
-
-# Run contracts & workspace package validations
-npm run test:workspace
-
-# Build and verify all packages
-npm run build
-npm run build --workspace=@allgo/admin
-npm run build --workspace=@allgo/dispatch
-npm run build --workspace=@allgo/webhooks
+```sh
+npx nx run <project-name>:<target>
 ```
 
----
+These targets are either [inferred automatically](https://nx.dev/docs/concepts/inferred-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) or defined in the `project.json` or `package.json` files.
 
-## Production Deployment
+[More about running tasks in the docs &raquo;](https://nx.dev/docs/features/run-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
 
-- **Render (`render.yaml`)**: Infrastructure as code blueprint managing `allgo-api`, `allgo-admin`, `allgo-webhooks`, and `allgo-dispatch`.
-- **Cloud Functions (`functions/`)**: Serverless Asia-South1 deployment for Firebase Auth bridging.
-- **Fail-Fast Security**: Missing or weak secrets (`JWT_SECRET < 32 chars`, missing `RAZORPAY_WEBHOOK_SECRET`) trigger immediate process exit in production.
+## Versioning and releasing
+
+To version and release the library use
+
+```
+npx nx release
+```
+
+Pass `--dry-run` to see what would happen without actually releasing the library.
+
+[Learn more about Nx release &raquo;](https://nx.dev/docs/features/manage-releases?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+
+## Keep TypeScript project references up to date
+
+Nx automatically updates TypeScript [project references](https://www.typescriptlang.org/docs/handbook/project-references.html) in `tsconfig.json` files to ensure they remain accurate based on your project dependencies (`import` or `require` statements). This sync is automatically done when running tasks such as `build` or `typecheck`, which require updated references to function correctly.
+
+To manually trigger the process to sync the project graph dependencies information to the TypeScript project references, run the following command:
+
+```sh
+npx nx sync
+```
+
+You can enforce that the TypeScript project references are always in the correct state when running in CI by adding a step to your CI job configuration that runs the following command:
+
+```sh
+npx nx sync:check
+```
+
+[Learn more about nx sync](https://nx.dev/reference/nx-commands#sync)
+
+## Nx Cloud
+
+Nx Cloud ensures a [fast and scalable CI](https://nx.dev/nx-cloud?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) pipeline. It includes features such as:
+
+- [Remote caching](https://nx.dev/docs/features/ci-features/remote-cache?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+- [Task distribution across multiple machines](https://nx.dev/docs/features/ci-features/distribute-task-execution?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+- [Automated e2e test splitting](https://nx.dev/docs/features/ci-features/split-e2e-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+- [Task flakiness detection and rerunning](https://nx.dev/docs/features/ci-features/flaky-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+
+### Set up CI (non-Github Actions CI)
+
+**Note:** This is only required if your CI provider is not GitHub Actions.
+
+Use the following command to configure a CI workflow for your workspace:
+
+```sh
+npx nx g ci-workflow
+```
+
+[Learn more about Nx on CI](https://nx.dev/docs/features/ci-features?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+
+## Install Nx Console
+
+Nx Console is an editor extension that enriches your developer experience. It lets you run tasks, generate code, and improves code autocompletion in your IDE. It is available for VSCode and IntelliJ.
+
+[Install Nx Console &raquo;](https://nx.dev/docs/getting-started/editor-setup?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+
+## 🔗 Learn More
+
+- [Nx Documentation](https://nx.dev/docs)
+- [Crafting Your Workspace Tutorial](https://nx.dev/docs/getting-started/tutorials/crafting-your-workspace)
+- [Module Boundaries](https://nx.dev/docs/features/enforce-module-boundaries)
+- [Releasing Packages](https://nx.dev/docs/features/manage-releases)
+- [Nx Plugins](https://nx.dev/docs/concepts/nx-plugins)
+- [Nx Cloud](https://nx.dev/nx-cloud)
+
+## 💬 Community
+
+Join the Nx community:
+
+- [Discord](https://go.nx.dev/community)
+- [X (Twitter)](https://twitter.com/nxdevtools)
+- [LinkedIn](https://www.linkedin.com/company/nrwl)
+- [YouTube](https://www.youtube.com/@nxdevtools)
+- [Blog](https://nx.dev/blog)

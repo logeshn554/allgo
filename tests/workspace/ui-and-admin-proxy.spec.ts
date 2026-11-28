@@ -57,15 +57,15 @@ describe('Next.js Proxy, Route Groups & Shared UI Package (@allgo/ui)', () => {
       assert.ok(fs.existsSync(loginPage), 'app/(auth)/login/page.tsx must exist');
 
       const loginContent = fs.readFileSync(loginPage, 'utf-8');
-      assert.match(loginContent, /LoginCard/, 'Login page must render LoginCard component');
-
-      const loginCardPath = path.join(ADMIN_DIR, 'components/auth/LoginCard.tsx');
-      assert.ok(fs.existsSync(loginCardPath), 'components/auth/LoginCard.tsx must exist');
-      const loginCardContent = fs.readFileSync(loginCardPath, 'utf-8');
       assert.match(
-        loginCardContent,
+        loginContent,
+        /AllGoAuthPortal/,
+        'Login page must render AllGoAuthPortal component',
+      );
+      assert.match(
+        loginContent,
         /from '@allgo\/ui'/,
-        'LoginCard must import components from @allgo/ui',
+        'Login page must import components from @allgo/ui',
       );
     });
 
