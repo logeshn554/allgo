@@ -275,9 +275,12 @@ export class OrderRepository {
   }
   async listCustomerOrders(customerId: string): Promise<any[]> {
     const res = await this.db.query(
-      `SELECT so.id, so.sub_order_number, so.status, so.vertical_type, so.total_payable_inr, so.created_at,
+      `SELECT so.id, so.outlet_id, so.sub_order_number, so.status, so.vertical_type, so.total_payable_inr, so.created_at,
               o.outlet_name, o.address_line1 as outlet_address, dj.id as delivery_job_id, dj.status as delivery_status,
-              dj.delivery_pin, pt.payment_method, pt.status as payment_status
+              dj.delivery_pin, pt.payment_method, pt.status as payment_status,
+              COALESCE((SELECT COUNT(*)::int FROM order_items oi WHERE oi.sub_order_id = so.id), 0) as items_count,
+              (SELECT string_agg(oi.quantity || '× ' || oi.item_name_snapshot, ', ' ORDER BY oi.id)
+               FROM order_items oi WHERE oi.sub_order_id = so.id) as items_summary
        FROM sub_orders so JOIN order_groups og ON og.id = so.order_group_id
        JOIN outlets o ON o.id = so.outlet_id LEFT JOIN delivery_jobs dj ON dj.id = so.delivery_job_id
        LEFT JOIN payment_transactions pt ON pt.sub_order_id = so.id

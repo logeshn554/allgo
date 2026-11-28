@@ -1,20 +1,55 @@
 'use client';
 
+import { AdminDataView } from '@/components/common/AdminDataView';
 import { adminApi } from '@/lib/api-client';
-import { StatusBadge } from '@allgo/ui';
-import { Button } from '@allgo/ui';
-import { Badge } from '@allgo/ui';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@allgo/ui';
+import {
+  Badge,
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Separator,
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  StatusBadge,
+} from '@allgo/ui';
+import { MoreVerticalIcon, UserCheck01Icon, ViewIcon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import type { ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+const PARTNER_TABS = [
+  { label: 'Pending Verification', value: 'SUBMITTED' },
+  { label: 'Active Fleets', value: 'ACTIVE' },
+  { label: 'Draft Applications', value: 'DRAFT' },
+  { label: 'Suspended Partners', value: 'SUSPENDED' },
+];
+
+const VEHICLE_FILTER_ITEMS = {
+  ALL: 'All Vehicle Types',
+  MOTORCYCLE: 'Motorcycle',
+  SCOOTER: 'Scooter',
+  BICYCLE: 'Bicycle',
+  CAR: 'Car',
+  VAN: 'Van / Mini Truck',
+};
 
 export default function PartnersListPage() {
   const [partners, setPartners] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState('SUBMITTED');
+  const [vehicleFilter, setVehicleFilter] = useState('ALL');
+  const [selectedPartner, setSelectedPartner] = useState<any | null>(null);
 
-  const fetchPartners = async () => {
+  const fetchPartners = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
@@ -25,127 +60,235 @@ export default function PartnersListPage() {
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchPartners();
   }, [filterStatus]);
 
-  const tabs = [
-    { label: 'Pending Verification', value: 'SUBMITTED' },
-    { label: 'Active Fleets', value: 'ACTIVE' },
-    { label: 'Draft Applications', value: 'DRAFT' },
-    { label: 'Suspended Partners', value: 'SUSPENDED' },
-  ];
+  useEffect(() => {
+    void fetchPartners();
+  }, [fetchPartners]);
+
+  const filteredPartners = useMemo(() => {
+    if (vehicleFilter === 'ALL') return partners;
+    return partners.filter(
+      (p) => (p.vehicle?.vehicle_type || 'MOTORCYCLE').toUpperCase() === vehicleFilter,
+    );
+  }, [partners, vehicleFilter]);
+
+  const columns = useMemo<ColumnDef<any>[]>(
+    () => [
+      {
+        accessorKey: 'full_name',
+        header: 'Partner ID / User',
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div>
+              <div className="font-semibold text-foreground">
+                {p.full_name || 'Delivery Partner'}
+              </div>
+              <div className="text-xs text-muted-foreground">{p.phone || p.id}</div>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'vehicle',
+        header: 'Vehicle Type & Plate',
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div>
+              <div className="font-medium text-foreground">
+                {p.vehicle?.vehicle_type || 'MOTORCYCLE'}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {p.vehicle?.registration_number || 'TN 01 AB 1234'}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'bank',
+        header: 'Bank Status',
+        cell: () => (
+          <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 text-xs">
+            Encrypted (AES-256)
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: 'KYC Status',
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      },
+      {
+        accessorKey: 'created_at',
+        header: 'Submitted Date',
+        cell: ({ row }) => (
+          <span className="text-muted-foreground text-xs">
+            {row.original.created_at
+              ? new Date(row.original.created_at).toLocaleDateString()
+              : 'Recent'}
+          </span>
+        ),
+      },
+      {
+        id: 'actions',
+        header: () => <div className="text-end">Action</div>,
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div className="flex items-center justify-end gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => setSelectedPartner(p)}
+              >
+                <HugeiconsIcon icon={ViewIcon} strokeWidth={2} className="size-3.5" />
+                <span>View</span>
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" />}>
+                  <HugeiconsIcon icon={MoreVerticalIcon} strokeWidth={2} className="size-4" />
+                  <span className="sr-only">Partner actions</span>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => setSelectedPartner(p)}>
+                    <HugeiconsIcon icon={ViewIcon} strokeWidth={2} className="size-4" />
+                    Quick View Summary
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem render={<Link href={`/admin/partners/${p.id}`} />}>
+                    <HugeiconsIcon icon={UserCheck01Icon} strokeWidth={2} className="size-4" />
+                    Inspect Full Dossier
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          );
+        },
+      },
+    ],
+    [],
+  );
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Delivery Partner Fleet Approvals
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Review background verification, driving licenses, vehicle RCs, and onboard delivery
-            riders.
-          </p>
-        </div>
-        <Button onClick={fetchPartners}>Refresh Applications</Button>
-      </div>
+    <AdminDataView
+      title="Delivery Partner Fleet Approvals"
+      subtitle="Review background verification, driving licenses, vehicle RCs, and onboard delivery riders."
+      onRefresh={() => void fetchPartners()}
+      refreshLabel="Refresh Applications"
+      activeTab={filterStatus}
+      onTabChange={setFilterStatus}
+      tabs={PARTNER_TABS.map((t) => ({
+        value: t.value,
+        label: t.label,
+        count: filterStatus === t.value && !loading ? filteredPartners.length : undefined,
+        data: filteredPartners,
+        columns,
+        loading,
+        error,
+        emptyMessage: `No partner onboarding applications found for status: ${filterStatus}`,
+        itemLabel: 'partners',
+        searchPlaceholder: 'Search by partner name, phone, or vehicle plate...',
+        searchPredicate: (p, q) =>
+          (p.full_name || '').toLowerCase().includes(q) ||
+          (p.phone || '').toLowerCase().includes(q) ||
+          (p.vehicle?.registration_number || '').toLowerCase().includes(q),
+        filters: [
+          {
+            key: 'vehicle',
+            value: vehicleFilter,
+            items: VEHICLE_FILTER_ITEMS,
+            onChange: (val) => setVehicleFilter(val || 'ALL'),
+            placeholder: 'All Vehicle Types',
+            widthClassName: 'w-full sm:w-[190px]',
+          },
+        ],
+      }))}
+    >
+      <Sheet
+        open={Boolean(selectedPartner)}
+        onOpenChange={(open) => !open && setSelectedPartner(null)}
+      >
+        <SheetContent side="right" className="sm:max-w-lg overflow-y-auto">
+          {selectedPartner && (
+            <>
+              <SheetHeader>
+                <SheetTitle>{selectedPartner.full_name || 'Delivery Partner'}</SheetTitle>
+                <SheetDescription>
+                  Partner ID: <span className="font-mono">{selectedPartner.id}</span>
+                </SheetDescription>
+              </SheetHeader>
 
-      {/* Filter Tabs */}
-      <div className="flex gap-2 border-b border-border pb-2 overflow-x-auto">
-        {tabs.map((tab) => (
-          <Button
-            key={tab.value}
-            variant={filterStatus === tab.value ? 'default' : 'ghost'}
-            size="sm"
-            onClick={() => setFilterStatus(tab.value)}
-          >
-            {tab.label}
-          </Button>
-        ))}
-      </div>
+              <div className="px-6 space-y-5 text-sm">
+                <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50 border border-border">
+                  <span className="text-muted-foreground">KYC Verification Status</span>
+                  <StatusBadge status={selectedPartner.status} />
+                </div>
 
-      {error && (
-        <div className="p-4 rounded-lg bg-destructive/10 text-destructive border border-destructive/20 text-sm">
-          {error}
-        </div>
-      )}
+                <Separator />
 
-      <div className="overflow-hidden rounded-md border border-border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Partner ID / User</TableHead>
-              <TableHead>Vehicle Type & Plate</TableHead>
-              <TableHead>Bank Status</TableHead>
-              <TableHead>KYC Status</TableHead>
-              <TableHead>Submitted Date</TableHead>
-              <TableHead className="text-end">Action</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              <TableRow>
-                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">
-                  Loading partner applications...
-                </TableCell>
-              </TableRow>
-            ) : partners.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">
-                  No partner onboarding applications found for status: {filterStatus}
-                </TableCell>
-              </TableRow>
-            ) : (
-              partners.map((p) => (
-                <TableRow key={p.id}>
-                  <TableCell>
-                    <div className="font-semibold text-foreground">
-                      {p.full_name || 'Delivery Partner'}
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <div className="text-xs text-muted-foreground">Phone Number</div>
+                    <div className="font-medium text-foreground mt-0.5">
+                      {selectedPartner.phone || '—'}
                     </div>
-                    <div className="text-xs text-muted-foreground">{p.phone || p.id}</div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="font-medium text-foreground">
-                      {p.vehicle?.vehicle_type || 'MOTORCYCLE'}
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">Email</div>
+                    <div className="font-medium text-foreground mt-0.5 truncate">
+                      {selectedPartner.email || '—'}
                     </div>
-                    <div className="text-xs text-muted-foreground">
-                      {p.vehicle?.registration_number || 'TN 01 AB 1234'}
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">Vehicle Type</div>
+                    <div className="font-medium text-foreground mt-0.5">
+                      {selectedPartner.vehicle?.vehicle_type || 'MOTORCYCLE'}
                     </div>
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant="outline"
-                      className="bg-primary/10 text-primary border-primary/20 text-xs"
-                    >
-                      Encrypted (AES-256)
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <StatusBadge status={p.status} />
-                  </TableCell>
-                  <TableCell className="text-muted-foreground text-xs">
-                    {p.created_at ? new Date(p.created_at).toLocaleDateString() : 'Recent'}
-                  </TableCell>
-                  <TableCell className="text-end">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      nativeButton={false}
-                      render={<Link href={`/admin/partners/${p.id}`} />}
-                    >
-                      Inspect Dossier
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
-    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">Registration Plate</div>
+                    <div className="font-mono font-medium text-foreground mt-0.5">
+                      {selectedPartner.vehicle?.registration_number || '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">Bank Account</div>
+                    <div className="mt-1">
+                      <Badge
+                        variant="outline"
+                        className="bg-primary/10 text-primary border-primary/20 text-xs"
+                      >
+                        Encrypted (AES-256)
+                      </Badge>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">Submitted Date</div>
+                    <div className="font-medium text-foreground mt-0.5">
+                      {selectedPartner.created_at
+                        ? new Date(selectedPartner.created_at).toLocaleString()
+                        : 'Recent'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <SheetFooter className="border-t border-border mt-6 pt-4">
+                <Button
+                  nativeButton={false}
+                  render={<Link href={`/admin/partners/${selectedPartner.id}`} />}
+                >
+                  Open Full KYC Dossier
+                </Button>
+              </SheetFooter>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
+    </AdminDataView>
   );
 }

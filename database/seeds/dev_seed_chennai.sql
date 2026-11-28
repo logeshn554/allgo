@@ -180,7 +180,7 @@ INSERT INTO outlets (
     id, merchant_id, zone_id, outlet_name, address_line1, address_line2,
     postal_code, location, is_open, default_prep_time_minutes, packaging_fee_inr, phone
 ) VALUES (
-    '71000000-0000-0000-0000-000000000001',
+    '76eafce8-bd04-440b-98d2-7db12acdca90',
     '70000000-0000-0000-0000-000000000001',
     '30000000-0000-0000-0000-000000000001',
     'Murugan Idli Shop - T. Nagar Outlet',
@@ -218,7 +218,7 @@ INSERT INTO outlets (
     id, merchant_id, zone_id, outlet_name, address_line1, address_line2,
     postal_code, location, is_open, default_prep_time_minutes, packaging_fee_inr, phone
 ) VALUES (
-    '71000000-0000-0000-0000-000000000002',
+    '74be45c6-ad62-4b07-ad0e-7b06289f9a01',
     '70000000-0000-0000-0000-000000000002',
     '30000000-0000-0000-0000-000000000001',
     'Nilgiris Quick Commerce - T. Nagar Hub',
@@ -235,8 +235,8 @@ INSERT INTO outlets (
 -- 7. CATALOGS & CATEGORIES
 -- Restaurant Catalog
 INSERT INTO catalogs (id, outlet_id, name, vertical_type, is_active) VALUES
-    ('80000000-0000-0000-0000-000000000001', '71000000-0000-0000-0000-000000000001', 'Murugan Idli Traditional Menu', 'FOOD', TRUE),
-    ('80000000-0000-0000-0000-000000000002', '71000000-0000-0000-0000-000000000002', 'Nilgiris Daily Express Catalog', 'GROCERY', TRUE)
+    ('80000000-0000-0000-0000-000000000001', '76eafce8-bd04-440b-98d2-7db12acdca90', 'Murugan Idli Traditional Menu', 'FOOD', TRUE),
+    ('80000000-0000-0000-0000-000000000002', '74be45c6-ad62-4b07-ad0e-7b06289f9a01', 'Nilgiris Daily Express Catalog', 'GROCERY', TRUE)
 ON CONFLICT DO NOTHING;
 
 INSERT INTO categories (id, catalog_id, name, display_order, is_active) VALUES
@@ -252,7 +252,7 @@ INSERT INTO items (
     id, category_id, sku, name, description, base_price_inr,
     is_veg, is_perishable, preparation_time_minutes, gst_rate_percentage, is_active
 ) VALUES (
-    '90000000-0000-0000-0000-000000000001',
+    '5a93c725-7635-4a7e-ae86-37339dc0edd4',
     '81000000-0000-0000-0000-000000000001',
     'FOOD-IDLI-001',
     'Ghee Podi Idli (4 Pcs)',
@@ -267,13 +267,13 @@ INSERT INTO items (
 
 INSERT INTO item_translations (item_id, language_code, name, description) VALUES
     (
-        '90000000-0000-0000-0000-000000000001',
+        '5a93c725-7635-4a7e-ae86-37339dc0edd4',
         'en',
         'Ghee Podi Idli (4 Pcs)',
         'Steamed button idlis tossed generously in authentic spiced gun powder and pure country ghee. Served with 4 chutneys.'
     ),
     (
-        '90000000-0000-0000-0000-000000000001',
+        '5a93c725-7635-4a7e-ae86-37339dc0edd4',
         'ta',
         'நெய் பொடி இட்லி (4 துண்டுகள்)',
         'சுவையான மினி இட்லிகள் தூய நாட்டு நெய் மற்றும் காரசாரமான இட்லி பொடியில் பிரட்டப்பட்டு 4 வகை சட்னிகளுடன் பரிமாறப்படுகிறது.'
@@ -285,7 +285,7 @@ INSERT INTO items (
     id, category_id, sku, name, description, base_price_inr,
     is_veg, is_perishable, preparation_time_minutes, gst_rate_percentage, is_active
 ) VALUES (
-    '90000000-0000-0000-0000-000000000002',
+    '20cd9ba0-7753-4334-abab-accc3093830d',
     '81000000-0000-0000-0000-000000000001',
     'FOOD-VADA-002',
     'Crispy Medu Vada (2 Pcs)',
@@ -300,13 +300,13 @@ INSERT INTO items (
 
 INSERT INTO item_translations (item_id, language_code, name, description) VALUES
     (
-        '90000000-0000-0000-0000-000000000002',
+        '20cd9ba0-7753-4334-abab-accc3093830d',
         'en',
         'Crispy Medu Vada (2 Pcs)',
         'Golden-crisp exterior and fluffy center spiced with crushed black pepper, ginger, and curry leaves.'
     ),
     (
-        '90000000-0000-0000-0000-000000000002',
+        '20cd9ba0-7753-4334-abab-accc3093830d',
         'ta',
         'மொறுமொறு மெது வடை (2 துண்டுகள்)',
         'மிளகு, சீரகம் மற்றும் கறிவேப்பிலை மணத்துடன் கூடிய பொன்னிற மொறுமொறு மெது வடை.'
@@ -318,7 +318,7 @@ INSERT INTO items (
     id, category_id, sku, name, description, base_price_inr,
     is_veg, is_perishable, preparation_time_minutes, gst_rate_percentage, is_active
 ) VALUES (
-    '90000000-0000-0000-0000-000000000003',
+    'dd3a2726-fd9a-4133-a7d4-15880bbfa7e5',
     '81000000-0000-0000-0000-000000000002',
     'FOOD-COF-003',
     'Traditional Kumbakonam Degree Filter Coffee',
@@ -333,13 +333,13 @@ INSERT INTO items (
 
 INSERT INTO item_translations (item_id, language_code, name, description) VALUES
     (
-        '90000000-0000-0000-0000-000000000003',
+        'dd3a2726-fd9a-4133-a7d4-15880bbfa7e5',
         'en',
         'Traditional Kumbakonam Degree Filter Coffee',
         'Authentic South Indian chicory-blended decoction brewed with fresh full-fat milk.'
     ),
     (
-        '90000000-0000-0000-0000-000000000003',
+        'dd3a2726-fd9a-4133-a7d4-15880bbfa7e5',
         'ta',
         'பாரம்பரிய கும்பகோணம் டிகிரி பில்டர் காபி',
         'தூய பசும்பாலில் மணக்க மணக்க தயாரிக்கப்பட்ட பாரம்பரிய தென்னிந்திய டிகிரி காபி.'
@@ -351,7 +351,7 @@ INSERT INTO items (
     id, category_id, sku, name, description, base_price_inr,
     is_veg, is_perishable, preparation_time_minutes, gst_rate_percentage, is_active
 ) VALUES (
-    '90000000-0000-0000-0000-000000000004',
+    '2339aae1-5f5b-4469-b4ab-6ce75d36bba8',
     '81000000-0000-0000-0000-000000000003',
     'GROC-RICE-001',
     'Ponni Boiled Rice 5kg Premium Bag',
@@ -366,13 +366,13 @@ INSERT INTO items (
 
 INSERT INTO item_translations (item_id, language_code, name, description) VALUES
     (
-        '90000000-0000-0000-0000-000000000004',
+        '2339aae1-5f5b-4469-b4ab-6ce75d36bba8',
         'en',
         'Ponni Boiled Rice 5kg Premium Bag',
         'Aged Tanjore delta Ponni parboiled rice, light, non-sticky and ideal for South Indian lunches.'
     ),
     (
-        '90000000-0000-0000-0000-000000000004',
+        '2339aae1-5f5b-4469-b4ab-6ce75d36bba8',
         'ta',
         'பொன்னி புழுங்கல் அரிசி 5கிலோ பை',
         'தஞ்சாவூர் டெல்டா பகுதியில் விளைந்த உயர் ரக பொன்னி புழுங்கல் அரிசி.'
@@ -384,7 +384,7 @@ INSERT INTO items (
     id, category_id, sku, name, description, base_price_inr,
     is_veg, is_perishable, preparation_time_minutes, gst_rate_percentage, is_active
 ) VALUES (
-    '90000000-0000-0000-0000-000000000005',
+    '467c35ed-2a2c-423b-9ca7-8d2aa3980501',
     '81000000-0000-0000-0000-000000000003',
     'GROC-OIL-002',
     'Cold Pressed Gingelly Sesame Oil 1 Litre Bottle',
@@ -399,13 +399,13 @@ INSERT INTO items (
 
 INSERT INTO item_translations (item_id, language_code, name, description) VALUES
     (
-        '90000000-0000-0000-0000-000000000005',
+        '467c35ed-2a2c-423b-9ca7-8d2aa3980501',
         'en',
         'Cold Pressed Gingelly Sesame Oil 1 Litre Bottle',
         'Wood cold-pressed unrefined sesame gingelly oil with natural palm jaggery aroma.'
     ),
     (
-        '90000000-0000-0000-0000-000000000005',
+        '467c35ed-2a2c-423b-9ca7-8d2aa3980501',
         'ta',
         'மரச்செக்கு சுத்தமான நல்லெண்ணெய் 1லிட்டர் பாட்டில்',
         'பனைவெல்லம் சேர்த்து பாரம்பரிய மரச்செக்கில் ஆட்டப்பட்ட சுத்தமான நல்லெண்ணெய்.'
@@ -417,7 +417,7 @@ INSERT INTO items (
     id, category_id, sku, name, description, base_price_inr,
     is_veg, is_perishable, preparation_time_minutes, gst_rate_percentage, is_active
 ) VALUES (
-    '90000000-0000-0000-0000-000000000006',
+    '236948e6-7444-485d-9735-57ba6fcc0aba',
     '81000000-0000-0000-0000-000000000004',
     'GROC-MILK-003',
     'Aavin Fresh Pasteurized Full Cream Milk 500ml',
@@ -432,13 +432,13 @@ INSERT INTO items (
 
 INSERT INTO item_translations (item_id, language_code, name, description) VALUES
     (
-        '90000000-0000-0000-0000-000000000006',
+        '236948e6-7444-485d-9735-57ba6fcc0aba',
         'en',
         'Aavin Fresh Pasteurized Full Cream Milk 500ml',
         'Chilled pasteurized premium cow milk, kept under strict cold storage at 4 degrees Celsius.'
     ),
     (
-        '90000000-0000-0000-0000-000000000006',
+        '236948e6-7444-485d-9735-57ba6fcc0aba',
         'ta',
         'ஆவின் பசும்பால் 500மி.லி பாக்கெட்',
         'குளிர்சாதன பாதுகாப்பில் வைக்கப்பட்ட சுத்தமான பசும்பால் பாக்கெட்.'
@@ -447,12 +447,12 @@ ON CONFLICT (item_id, language_code) DO NOTHING;
 
 -- 9. INVENTORY SEEDING
 INSERT INTO inventory (outlet_id, item_id, stock_quantity, reserved_quantity, is_in_stock, low_stock_threshold) VALUES
-    ('71000000-0000-0000-0000-000000000001', '90000000-0000-0000-0000-000000000001', 100, 0, TRUE, 10),
-    ('71000000-0000-0000-0000-000000000001', '90000000-0000-0000-0000-000000000002', 80, 0, TRUE, 10),
-    ('71000000-0000-0000-0000-000000000001', '90000000-0000-0000-0000-000000000003', 150, 0, TRUE, 15),
-    ('71000000-0000-0000-0000-000000000002', '90000000-0000-0000-0000-000000000004', 50, 0, TRUE, 5),
-    ('71000000-0000-0000-0000-000000000002', '90000000-0000-0000-0000-000000000005', 40, 0, TRUE, 5),
-    ('71000000-0000-0000-0000-000000000002', '90000000-0000-0000-0000-000000000006', 75, 0, TRUE, 10)
+    ('76eafce8-bd04-440b-98d2-7db12acdca90', '5a93c725-7635-4a7e-ae86-37339dc0edd4', 100, 0, TRUE, 10),
+    ('76eafce8-bd04-440b-98d2-7db12acdca90', '20cd9ba0-7753-4334-abab-accc3093830d', 80, 0, TRUE, 10),
+    ('76eafce8-bd04-440b-98d2-7db12acdca90', 'dd3a2726-fd9a-4133-a7d4-15880bbfa7e5', 150, 0, TRUE, 15),
+    ('74be45c6-ad62-4b07-ad0e-7b06289f9a01', '2339aae1-5f5b-4469-b4ab-6ce75d36bba8', 50, 0, TRUE, 5),
+    ('74be45c6-ad62-4b07-ad0e-7b06289f9a01', '467c35ed-2a2c-423b-9ca7-8d2aa3980501', 40, 0, TRUE, 5),
+    ('74be45c6-ad62-4b07-ad0e-7b06289f9a01', '236948e6-7444-485d-9735-57ba6fcc0aba', 75, 0, TRUE, 10)
 ON CONFLICT (outlet_id, item_id) DO NOTHING;
 
 -- 10. DYNAMIC TAX ENGINE RULES

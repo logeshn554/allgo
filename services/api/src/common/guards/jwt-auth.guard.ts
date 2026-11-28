@@ -7,7 +7,14 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import jwt from 'jsonwebtoken';
-import { SESSION_COOKIE_NAME, extractCookie } from '../../auth/device-utils.js';
+import {
+  CSRF_COOKIE_NAME,
+  CSRF_HEADER_NAME,
+  extractCookie,
+  extractSessionTokenFromRequest,
+  getCsrfCookieName,
+  normalizeAppId,
+} from '../../auth/device-utils.js';
 import { ConfigService } from '../../config/config.service.js';
 import { DatabaseService } from '../../database/database.service.js';
 import { RedisService } from '../../redis/redis.service.js';
@@ -34,15 +41,47 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     // 2. Otherwise authenticate via opaque HttpOnly session cookie (web clients)
-    const sessionToken =
-      request.cookies?.[SESSION_COOKIE_NAME] ||
-      extractCookie(request.headers?.cookie, SESSION_COOKIE_NAME);
+    const sessionToken = extractSessionTokenFromRequest(request);
 
     if (sessionToken) {
+      this.verifyCsrfIfRequired(request);
       return this.verifyOpaqueSessionCookie(request, sessionToken);
     }
 
     throw new UnauthorizedException('Missing authentication credentials');
+  }
+
+  private verifyCsrfIfRequired(request: any): void {
+    const method = String(request.method || 'GET').toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+      return;
+    }
+
+    const rawApp = request.headers?.['x-allgo-app'];
+    const appId = Array.isArray(rawApp) ? rawApp[0] : rawApp;
+    const appCsrfName = getCsrfCookieName(appId);
+    const csrfCookie =
+      request.cookies?.[appCsrfName] ||
+      extractCookie(request.headers?.cookie, appCsrfName) ||
+      request.cookies?.[CSRF_COOKIE_NAME] ||
+      extractCookie(request.headers?.cookie, CSRF_COOKIE_NAME);
+
+    // If the server issued a CSRF cookie for this browser session, require matching header
+    if (!csrfCookie) {
+      return;
+    }
+
+    const rawHeader = request.headers?.[CSRF_HEADER_NAME];
+    const csrfHeader = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+    if (!csrfHeader || typeof csrfHeader !== 'string') {
+      throw new UnauthorizedException('Missing CSRF protection token');
+    }
+
+    const a = Buffer.from(csrfCookie, 'utf8');
+    const b = Buffer.from(csrfHeader.trim(), 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      throw new UnauthorizedException('Invalid CSRF protection token');
+    }
   }
 
   private async verifyBearerJwt(request: any, token: string): Promise<boolean> {
@@ -111,6 +150,7 @@ export class JwtAuthGuard implements CanActivate {
       status: string;
       roles: string[];
       deviceId: string;
+      appId?: string;
       platform?: string;
       issuedAt?: number;
       expiresAt: number;
@@ -166,6 +206,14 @@ export class JwtAuthGuard implements CanActivate {
     if (!session || (session.expiresAt && session.expiresAt <= Date.now())) {
       await this.redis.del(`web:session:${tokenHash}`);
       throw new UnauthorizedException('Invalid or expired session');
+    }
+
+    const rawApp = request.headers?.['x-allgo-app'];
+    const reqAppHeader = Array.isArray(rawApp) ? rawApp[0] : rawApp;
+    if (typeof reqAppHeader === 'string' && reqAppHeader.trim() && session.appId) {
+      if (normalizeAppId(reqAppHeader) !== normalizeAppId(session.appId)) {
+        throw new UnauthorizedException('Session does not belong to this application');
+      }
     }
 
     const revokedAllAt = await this.redis.get(`user:revoked_all:${session.userId}`);

@@ -2,6 +2,17 @@ import { Injectable, Logger } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { CatalogSearchService } from './catalog-search.service.js';
+import {
+  type NotificationLevel,
+  type SubscriptionTargetType,
+  getChannelByHandle,
+  getCustomerSubscriptionsFeed,
+  listCustomerSubscriptions,
+  resolveHandleEntity,
+  subscribeToChannel,
+  unsubscribeFromChannel,
+  updateSubscriptionNotifications,
+} from './data/discovery.channels.js';
 import { DiscoveryRepository } from './data/discovery.repository.js';
 import { SearchQueryDto, SearchSuggestionsDto } from './dto/discovery.dto.js';
 import { NearbyOutletsService } from './nearby-outlets.service.js';
@@ -54,8 +65,9 @@ export class DiscoveryService {
     lat?: number,
     lng?: number,
     radiusKm = 15.0,
+    customerId?: string,
   ): Promise<any[]> {
-    return this.nearbyService.listOutlets(verticalType, lat, lng, radiusKm);
+    return this.nearbyService.listOutlets(verticalType, lat, lng, radiusKm, customerId);
   }
 
   async listCategories(verticalType = 'FOOD'): Promise<any[]> {
@@ -79,5 +91,47 @@ export class DiscoveryService {
 
   async getFavoriteStores(customerId: string): Promise<any[]> {
     return this.nearbyService.getFavoriteStores(customerId);
+  }
+
+  async resolveHandle(handle: string) {
+    return resolveHandleEntity(this.db, handle);
+  }
+
+  async getChannelByHandle(handle: string, viewerUserId?: string) {
+    return getChannelByHandle(this.db, handle, viewerUserId);
+  }
+
+  async subscribe(
+    customerId: string,
+    input: {
+      targetType: SubscriptionTargetType;
+      targetId: string;
+      notificationLevel?: NotificationLevel;
+    },
+  ) {
+    return subscribeToChannel(this.db, customerId, input);
+  }
+
+  async unsubscribe(customerId: string, targetId: string) {
+    return unsubscribeFromChannel(this.db, customerId, targetId);
+  }
+
+  async updateSubscriptionNotifications(
+    customerId: string,
+    targetId: string,
+    notificationLevel: NotificationLevel,
+  ) {
+    return updateSubscriptionNotifications(this.db, customerId, targetId, notificationLevel);
+  }
+
+  async listSubscriptions(customerId: string) {
+    return listCustomerSubscriptions(this.db, customerId);
+  }
+
+  async getSubscriptionsFeed(
+    customerId: string,
+    options: { channelId?: string; verticalType?: string; limit?: number } = {},
+  ) {
+    return getCustomerSubscriptionsFeed(this.db, customerId, options);
   }
 }

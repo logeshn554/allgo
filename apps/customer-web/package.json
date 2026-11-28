@@ -18,6 +18,7 @@
     "@allgo/env": "workspace:*",
     "@allgo/ui": "workspace:*",
     "next": "16.4.6",
+    "nextjs-toploader": "^3.9.17",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "shadcn": "^4.23.0",

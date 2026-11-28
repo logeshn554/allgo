@@ -1,5 +1,6 @@
 'use client';
 
+import { UserAppCredentialsCard } from '@/components/users/UserAppCredentialsCard';
 import { UserDevicesCard } from '@/components/users/UserDevicesCard';
 import { UserIdentitiesCard } from '@/components/users/UserIdentitiesCard';
 import { UserRolesCard } from '@/components/users/UserRolesCard';
@@ -210,6 +211,8 @@ export default function UserDetailPage() {
       <UserIdentitiesCard userId={user.id} />
 
       <UserTwoFactorCard userId={user.id} />
+
+      <UserAppCredentialsCard userId={user.id} />
 
       <UserDevicesCard userId={user.id} />
     </div>

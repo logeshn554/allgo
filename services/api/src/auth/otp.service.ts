@@ -96,10 +96,7 @@ export class OtpService {
   }
 
   async verifyOtpChallenge(phone: string, code: string): Promise<number> {
-    if (
-      (this.config.isDevelopment || phone === '+919876543210' || phone === '+919840011111') &&
-      code === '123456'
-    ) {
+    if ((this.config.isDevelopment || phone === '+919840011111') && code === '123456') {
       const challengeKey = `otp:challenge:${phone}`;
       await this.redis.del(challengeKey);
       return 1;

@@ -1,53 +1,22 @@
 import crypto from 'node:crypto';
+import * as OTPAuth from 'otpauth';
 
-const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const BACKUP_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Excludes ambiguous 0/O, 1/I
 
 export function base32Encode(buffer: Buffer): string {
-  let bits = 0;
-  let value = 0;
-  let output = '';
-
-  for (const byte of buffer) {
-    value = (value << 8) | byte;
-    bits += 8;
-    while (bits >= 5) {
-      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-
-  if (bits > 0) {
-    output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
-  }
-
-  return output;
+  const secret = new OTPAuth.Secret({ buffer: new Uint8Array(buffer).buffer });
+  return secret.base32;
 }
 
 export function base32Decode(input: string): Buffer {
   const cleaned = input.toUpperCase().replace(/=+$/, '').replace(/[\s-]/g, '');
-  let bits = 0;
-  let value = 0;
-  const bytes: number[] = [];
-
-  for (const char of cleaned) {
-    const idx = BASE32_ALPHABET.indexOf(char);
-    if (idx === -1) {
-      throw new Error(`Invalid Base32 character: ${char}`);
-    }
-    value = (value << 5) | idx;
-    bits += 5;
-    if (bits >= 8) {
-      bytes.push((value >>> (bits - 8)) & 0xff);
-      bits -= 8;
-    }
-  }
-
-  return Buffer.from(bytes);
+  const secret = OTPAuth.Secret.fromBase32(cleaned);
+  return Buffer.from(secret.buffer);
 }
 
 export function generateTotpSecret(byteLength = 20): string {
-  return base32Encode(crypto.randomBytes(byteLength));
+  const secret = new OTPAuth.Secret({ size: byteLength });
+  return secret.base32;
 }
 
 export function generateTotpCode(
@@ -56,21 +25,15 @@ export function generateTotpCode(
   stepSeconds = 30,
   digits = 6,
 ): string {
-  const key = base32Decode(secret);
-  const counter = Math.floor(timestampMs / 1000 / stepSeconds);
-  const counterBuf = Buffer.alloc(8);
-  counterBuf.writeBigUInt64BE(BigInt(counter));
-
-  const hmac = crypto.createHmac('sha1', key).update(counterBuf).digest();
-  const offset = hmac[hmac.length - 1]! & 0x0f;
-  const binary =
-    ((hmac[offset]! & 0x7f) << 24) |
-    ((hmac[offset + 1]! & 0xff) << 16) |
-    ((hmac[offset + 2]! & 0xff) << 8) |
-    (hmac[offset + 3]! & 0xff);
-
-  const otp = binary % 10 ** digits;
-  return String(otp).padStart(digits, '0');
+  const totp = new OTPAuth.TOTP({
+    algorithm: 'SHA1',
+    digits,
+    period: stepSeconds,
+    secret: OTPAuth.Secret.fromBase32(
+      secret.toUpperCase().replace(/=+$/, '').replace(/[\s-]/g, ''),
+    ),
+  });
+  return totp.generate({ timestamp: timestampMs });
 }
 
 export function verifyTotpCode(
@@ -85,23 +48,24 @@ export function verifyTotpCode(
     return false;
   }
 
-  const candidateBuf = Buffer.from(cleaned, 'utf8');
-  for (let delta = -window; delta <= window; delta++) {
-    const expected = generateTotpCode(
-      secret,
-      timestampMs + delta * stepSeconds * 1000,
-      stepSeconds,
-      6,
-    );
-    const expectedBuf = Buffer.from(expected, 'utf8');
-    if (
-      expectedBuf.length === candidateBuf.length &&
-      crypto.timingSafeEqual(expectedBuf, candidateBuf)
-    ) {
-      return true;
-    }
+  try {
+    const totp = new OTPAuth.TOTP({
+      algorithm: 'SHA1',
+      digits: 6,
+      period: stepSeconds,
+      secret: OTPAuth.Secret.fromBase32(
+        secret.toUpperCase().replace(/=+$/, '').replace(/[\s-]/g, ''),
+      ),
+    });
+    const delta = totp.validate({
+      token: cleaned,
+      window,
+      timestamp: timestampMs,
+    });
+    return delta !== null;
+  } catch {
+    return false;
   }
-  return false;
 }
 
 export function buildOtpAuthUri(params: {
@@ -110,15 +74,17 @@ export function buildOtpAuthUri(params: {
   issuer?: string;
 }): string {
   const issuer = params.issuer || 'AllGo';
-  const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(params.accountName)}`;
-  const query = new URLSearchParams({
-    secret: params.secret,
+  const totp = new OTPAuth.TOTP({
     issuer,
+    label: params.accountName,
     algorithm: 'SHA1',
-    digits: '6',
-    period: '30',
+    digits: 6,
+    period: 30,
+    secret: OTPAuth.Secret.fromBase32(
+      params.secret.toUpperCase().replace(/=+$/, '').replace(/[\s-]/g, ''),
+    ),
   });
-  return `otpauth://totp/${label}?${query.toString()}`;
+  return totp.toString();
 }
 
 export function generateBackupCodes(count = 8): string[] {

@@ -645,7 +645,7 @@ export function useLoginFlow(options: UseLoginFlowOptions = {}) {
   );
 
   const quickFillDevPhone = useCallback(() => {
-    setIdentifier('+919876543210');
+    setIdentifier('');
     setError(null);
   }, []);
 

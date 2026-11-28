@@ -10,8 +10,9 @@ export class NearbyOutletsService {
     lat?: number,
     lng?: number,
     radiusKm = 15.0,
+    customerId?: string,
   ): Promise<any[]> {
-    return this.discoveryRepo.listOutlets(verticalType, lat, lng, radiusKm);
+    return this.discoveryRepo.listOutlets(verticalType, lat, lng, radiusKm, customerId);
   }
 
   async listCategories(verticalType = 'FOOD'): Promise<any[]> {

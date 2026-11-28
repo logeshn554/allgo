@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   Body,
   Controller,
@@ -6,6 +7,7 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  Optional,
   Param,
   Post,
   Query,
@@ -17,9 +19,14 @@ import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagg
 import { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
+import { AppAuthPolicyService, normalizeAppId } from './app-auth-policy.service.js';
 import { AuthService } from './auth.service.js';
 import { AuthManagerRepository } from './data/auth-manager.repository.js';
-import { SESSION_COOKIE_NAME, extractCookie } from './device-utils.js';
+import {
+  extractSessionTokenFromRequest,
+  getCsrfCookieName,
+  getSessionCookieName,
+} from './device-utils.js';
 import { RefreshTokenDto } from './dto/refresh-token.dto.js';
 import { SendOtpDto } from './dto/send-otp.dto.js';
 import { VerifyOtpDto } from './dto/verify-otp.dto.js';
@@ -29,6 +36,7 @@ import {
   FirebaseSessionExchangeService,
 } from './firebase-session-exchange.service.js';
 import { AppCheckGuard } from './guards/app-check.guard.js';
+import { AuthRateLimitGuard } from './guards/auth-rate-limit.guard.js';
 import { OAuthService } from './oauth.service.js';
 import { TwoFactorService } from './two-factor.service.js';
 
@@ -42,7 +50,15 @@ export class AuthController {
     private readonly emailAuthService: EmailAuthService,
     private readonly oauthService: OAuthService,
     private readonly twoFactorService: TwoFactorService,
+    @Optional() private readonly appPolicyService?: AppAuthPolicyService,
   ) {}
+
+  private extractAppId(req: Request, bodyAppId?: string, queryAppId?: string): string {
+    const headerVal = req.headers?.['x-allgo-app'];
+    const raw =
+      queryAppId || bodyAppId || (Array.isArray(headerVal) ? headerVal[0] : headerVal) || 'default';
+    return normalizeAppId(raw);
+  }
 
   @Post('session')
   @HttpCode(HttpStatus.OK)
@@ -70,11 +86,13 @@ export class AuthController {
     } else if (req.socket?.remoteAddress) {
       clientIp = req.socket.remoteAddress;
     }
-    return this.authService.sendOtp(dto, clientIp);
+    const appId = this.extractAppId(req, (dto as any)?.appId);
+    return this.authService.sendOtp(dto, clientIp, appId);
   }
 
   @Post('otp/verify')
   @HttpCode(HttpStatus.OK)
+  @UseGuards(AuthRateLimitGuard)
   @ApiOperation({ summary: 'Atomically verify OTP and issue session tokens' })
   @ApiResponse({ status: 200, description: 'Authentication successful, session issued' })
   @ApiResponse({ status: 400, description: 'Invalid or expired OTP' })
@@ -86,13 +104,20 @@ export class AuthController {
   ) {
     const ipAddress = this.extractIp(req);
     const userAgent = req.headers['user-agent'];
-    const result = await this.authService.verifyOtp(dto, { ipAddress, userAgent });
+    const appId = this.extractAppId(req, (dto as any)?.appId);
+    const deviceId = dto.deviceId || this.extractDeviceIdHeader(req);
+    const result = await this.authService.verifyOtp(
+      { ...dto, deviceId },
+      { ipAddress, userAgent, appId },
+    );
     return this.finalizeAuthResponse(req, res, result, {
-      deviceId: dto.deviceId,
+      deviceId,
+      appId,
       platform: dto.platform || 'ANDROID',
       ipAddress,
       userAgent,
       loginMethod: 'PHONE_OTP',
+      trustDevice: Boolean((dto as any)?.trustDevice),
     });
   }
 
@@ -118,10 +143,7 @@ export class AuthController {
     @Body('refreshToken') refreshToken?: string,
   ) {
     const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : '';
-    const sessionToken =
-      req.cookies?.[SESSION_COOKIE_NAME] ||
-      extractCookie(req.headers?.cookie, SESSION_COOKIE_NAME) ||
-      undefined;
+    const sessionToken = extractSessionTokenFromRequest(req) || undefined;
     this.clearSessionCookie(req, res);
     return this.authService.logout(
       token,
@@ -179,6 +201,41 @@ export class AuthController {
     };
   }
 
+  @Delete('sessions/others')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Revoke all other device sessions except the current device' })
+  async revokeOtherSessions(@Req() req: any) {
+    return this.authService.revokeOtherSessions(req.user.userId, req.user.deviceId);
+  }
+
+  @Post('sessions/:deviceId/trust')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Mark a device as a trusted known device' })
+  async trustDevice(@Req() req: any, @Param('deviceId') deviceId: string) {
+    return this.authService.setDeviceTrust(req.user.userId, deviceId, true);
+  }
+
+  @Delete('sessions/:deviceId/trust')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Remove trusted status from a device' })
+  async untrustDevice(@Req() req: any, @Param('deviceId') deviceId: string) {
+    return this.authService.setDeviceTrust(req.user.userId, deviceId, false);
+  }
+
+  @Get('security-events')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List recent device and authentication security events' })
+  async listSecurityEvents(@Req() req: any, @Query('limit') limit?: string) {
+    const parsedLimit = Math.min(50, Math.max(1, Number.parseInt(limit || '20', 10) || 20));
+    const events = await this.authService.listSecurityEvents(req.user.userId, parsedLimit);
+    return { events };
+  }
+
   @Delete('sessions/:deviceId')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
@@ -208,23 +265,55 @@ export class AuthController {
 
   @Get('providers/public')
   @ApiOperation({ summary: 'List enabled authentication methods and OAuth providers' })
-  async getPublicProviders() {
-    const [settings, providers] = await Promise.all([
+  async getPublicProviders(@Req() req: Request, @Query('app') appQuery?: string) {
+    const appId = this.extractAppId(req, undefined, appQuery);
+    const [settings, providers, policy] = await Promise.all([
       this.authManagerRepo.getSettings(),
       this.authManagerRepo.listProviders(false),
+      this.appPolicyService
+        ? this.appPolicyService.getEffectivePolicy(appId)
+        : Promise.resolve(null),
     ]);
+
+    const phoneOtp = policy ? policy.phoneOtpEnabled : settings.phoneOtpEnabled;
+    const emailPassword = policy ? policy.emailPasswordEnabled : settings.emailPasswordEnabled;
+    const emailOtp = policy ? policy.emailOtpEnabled : settings.emailOtpEnabled;
+    const oauthEnabled = policy ? policy.oauthEnabled : settings.oauthEnabled;
+    const allowSelfSignup = policy ? policy.allowSelfSignup : settings.allowSelfSignup;
+    const twoFactorPolicy = policy ? policy.twoFactorPolicy : settings.twoFactorPolicy;
+    const allowedOAuth = policy ? policy.allowedOAuthProviders : null;
+
     return {
+      appId: policy ? policy.appId : appId,
       methods: {
-        phoneOtp: settings.phoneOtpEnabled,
-        emailPassword: settings.emailPasswordEnabled,
-        emailOtp: settings.emailOtpEnabled,
-        oauth: settings.oauthEnabled,
-        allowSelfSignup: settings.allowSelfSignup,
-        twoFactorPolicy: settings.twoFactorPolicy,
+        phoneEnabled: policy ? policy.phoneEnabled : settings.phoneOtpEnabled,
+        emailEnabled: policy
+          ? policy.emailEnabled
+          : settings.emailPasswordEnabled || settings.emailOtpEnabled,
+        passwordEnabled: policy ? policy.passwordEnabled : settings.emailPasswordEnabled,
+        otpEnabled: policy
+          ? policy.otpEnabled
+          : settings.phoneOtpEnabled || settings.emailOtpEnabled,
+        phoneOtp,
+        emailPassword,
+        emailOtp,
+        phonePassword: policy
+          ? policy.phonePasswordEnabled
+          : settings.phoneOtpEnabled && settings.emailPasswordEnabled,
+        oauth: oauthEnabled,
+        allowSelfSignup,
+        twoFactorPolicy,
+        twoStepMethods: policy ? policy.twoStepMethods : ['totp', 'phone_otp', 'email_otp'],
       },
-      oauthProviders: settings.oauthEnabled
+      oauthProviders: oauthEnabled
         ? providers
-            .filter((p) => p.enabled)
+            .filter(
+              (p) =>
+                p.enabled &&
+                (!allowedOAuth ||
+                  allowedOAuth.length === 0 ||
+                  allowedOAuth.includes(p.slug.toLowerCase())),
+            )
             .map((p) => {
               const isBuiltIn = ['google', 'github', 'microsoft', 'apple'].includes(
                 p.slug.toLowerCase(),
@@ -255,10 +344,12 @@ export class AuthController {
     const ipAddress = this.extractIp(req);
     const userAgent = req.headers['user-agent'];
     const platform = body.platform || 'WEB';
+    const appId = this.extractAppId(req, body?.appId);
     const result = await this.emailAuthService.registerWithEmail({
       email: body.email,
       password: body.password,
       fullName: body.fullName,
+      appId,
       deviceId: body.deviceId,
       platform,
       ipAddress,
@@ -284,9 +375,11 @@ export class AuthController {
     const ipAddress = this.extractIp(req);
     const userAgent = req.headers['user-agent'];
     const platform = body.platform || 'WEB';
+    const appId = this.extractAppId(req, body?.appId);
     const result = await this.emailAuthService.loginWithEmail({
       email: body.email,
       password: body.password,
+      appId,
       deviceId: body.deviceId,
       platform,
       ipAddress,
@@ -303,6 +396,7 @@ export class AuthController {
 
   @Post('password/login')
   @HttpCode(HttpStatus.OK)
+  @UseGuards(AuthRateLimitGuard)
   @ApiOperation({ summary: 'Sign in with email or phone number and password' })
   async loginWithPassword(
     @Body() body: any,
@@ -312,32 +406,39 @@ export class AuthController {
     const ipAddress = this.extractIp(req);
     const userAgent = req.headers['user-agent'];
     const platform = body?.platform || 'WEB';
+    const appId = this.extractAppId(req, body?.appId);
+    const deviceId = body?.deviceId || this.extractDeviceIdHeader(req);
     const result = await this.emailAuthService.loginWithPassword({
       identifier: body?.identifier || body?.email || body?.phone,
       password: body?.password,
-      deviceId: body?.deviceId,
+      appId,
+      deviceId,
       platform,
       ipAddress,
       userAgent,
     });
     return this.finalizeAuthResponse(req, res, result, {
-      deviceId: body?.deviceId,
+      deviceId,
+      appId,
       platform,
       ipAddress,
       userAgent,
       loginMethod: 'PASSWORD',
+      trustDevice: Boolean(body?.trustDevice),
     });
   }
 
   @Post('email/otp/send')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Send 6-digit OTP to email address' })
-  async sendEmailOtp(@Body() body: any) {
-    return this.emailAuthService.sendEmailOtp(body.email);
+  async sendEmailOtp(@Body() body: any, @Req() req: Request) {
+    const appId = this.extractAppId(req, body?.appId);
+    return this.emailAuthService.sendEmailOtp(body.email, appId);
   }
 
   @Post('email/otp/verify')
   @HttpCode(HttpStatus.OK)
+  @UseGuards(AuthRateLimitGuard)
   @ApiOperation({ summary: 'Verify email OTP and issue session tokens' })
   async verifyEmailOtp(
     @Body() body: any,
@@ -347,20 +448,25 @@ export class AuthController {
     const ipAddress = this.extractIp(req);
     const userAgent = req.headers['user-agent'];
     const platform = body.platform || 'WEB';
+    const appId = this.extractAppId(req, body?.appId);
+    const deviceId = body.deviceId || this.extractDeviceIdHeader(req);
     const result = await this.emailAuthService.verifyEmailOtp({
       email: body.email,
       code: body.code,
-      deviceId: body.deviceId,
+      appId,
+      deviceId,
       platform,
       ipAddress,
       userAgent,
     });
     return this.finalizeAuthResponse(req, res, result, {
-      deviceId: body.deviceId,
+      deviceId,
+      appId,
       platform,
       ipAddress,
       userAgent,
       loginMethod: 'EMAIL_OTP',
+      trustDevice: Boolean(body?.trustDevice),
     });
   }
 
@@ -370,16 +476,22 @@ export class AuthController {
     @Param('provider') provider: string,
     @Query('redirect') redirect: string,
     @Query('mode') mode: string,
+    @Query('app') appQuery: string,
     @Req() req: Request,
     @Res() res: Response,
   ) {
     const origin = `${req.protocol}://${req.get('host')}`;
     const frontendRedirect = redirect || 'http://localhost:3003/login';
+    const appId = this.extractAppId(req, undefined, appQuery);
     try {
+      if (this.appPolicyService) {
+        await this.appPolicyService.assertOAuthAllowed(appId, provider);
+      }
       const result = await this.oauthService.createAuthorizationUrl({
         slug: provider,
         frontendRedirect,
         requestOrigin: origin,
+        appId,
       });
       if (mode === 'json') {
         return res.json(result);
@@ -533,28 +645,34 @@ export class AuthController {
 
   @Post('lookup')
   @HttpCode(HttpStatus.OK)
+  @UseGuards(AuthRateLimitGuard)
   @ApiOperation({ summary: 'Look up an email or phone identifier to resolve available auth flows' })
-  async lookupIdentifier(@Body() body: any) {
-    return this.emailAuthService.lookupIdentifier(body?.identifier);
+  async lookupIdentifier(@Body() body: any, @Req() req: Request) {
+    const appId = this.extractAppId(req, body?.appId);
+    return this.emailAuthService.lookupIdentifier(body?.identifier, appId);
   }
 
   @Post('password/forgot')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Request a 6-digit password reset code via email or SMS' })
-  async forgotPassword(@Body() body: any) {
+  async forgotPassword(@Body() body: any, @Req() req: Request) {
+    const appId = this.extractAppId(req, body?.appId);
     return this.emailAuthService.requestPasswordReset(
       body?.identifier || body?.email || body?.phone,
+      appId,
     );
   }
 
   @Post('password/reset')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Reset password using email or phone and 6-digit reset code' })
-  async resetPassword(@Body() body: any) {
+  async resetPassword(@Body() body: any, @Req() req: Request) {
+    const appId = this.extractAppId(req, body?.appId);
     return this.emailAuthService.resetPassword({
       identifier: body?.identifier || body?.email || body?.phone,
       code: body?.code,
       newPassword: body?.newPassword,
+      appId,
     });
   }
 
@@ -562,36 +680,69 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Change or set password for authenticated user' })
+  @ApiOperation({ summary: 'Change or set password for authenticated user (per-app or default)' })
   async changePassword(@Req() req: any, @Body() body: any) {
+    const appId = this.extractAppId(req, body?.appId);
     return this.emailAuthService.changePassword(req.user.userId, {
       currentPassword: body?.currentPassword,
       newPassword: body?.newPassword,
+      appId,
     });
   }
 
-  // ==================== TWO-FACTOR AUTHENTICATION (2FA) ====================
+  @Get('apps/credentials')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List per-app password and 2FA/two-step status for current user' })
+  async listMyAppCredentials(@Req() req: any) {
+    const creds = await this.authManagerRepo.listUserAppCredentials(req.user.userId);
+    return {
+      credentials: creds.map((c) => ({
+        appId: c.appId,
+        hasPassword: Boolean(c.passwordHash),
+        twoFactorEnabled: c.twoFactorEnabled,
+        twoFactorMethod: c.twoFactorMethod,
+        lastLoginAt: c.lastLoginAt,
+        lastLoginMethod: c.lastLoginMethod,
+      })),
+    };
+  }
+
+  // ==================== TWO-FACTOR AUTHENTICATION (2FA & TWO-STEP OTP) ====================
+
+  @Post('2fa/send-otp')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send two-step verification OTP to user phone or email' })
+  async sendTwoFactorOtp(@Body() body: any) {
+    return this.twoFactorService.sendTwoFactorOtp(body?.twoFactorToken, body?.channel);
+  }
 
   @Post('2fa/verify-login')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Complete login by verifying TOTP or backup recovery code' })
+  @UseGuards(AuthRateLimitGuard)
+  @ApiOperation({ summary: 'Complete login by verifying TOTP, two-step OTP, or backup code' })
   async verifyTwoFactorLogin(
     @Body() body: any,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
+    const appId = this.extractAppId(req, body?.appId);
+    const deviceId = body?.deviceId || this.extractDeviceIdHeader(req);
     const result = await this.twoFactorService.verifyLoginChallenge({
       twoFactorToken: body?.twoFactorToken,
       code: body?.code,
+      method: body?.method,
       isBackupCode: Boolean(body?.isBackupCode),
     });
     const platform = body?.platform || (this.isWebCookieClient(req) ? 'WEB' : 'ANDROID');
     return this.finalizeAuthResponse(req, res, result, {
-      deviceId: body?.deviceId,
+      deviceId,
+      appId,
       platform,
       ipAddress: this.extractIp(req),
       userAgent: req.headers['user-agent'],
       loginMethod: '2FA',
+      trustDevice: Boolean(body?.trustDevice),
     });
   }
 
@@ -599,8 +750,9 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get 2FA status and policy for authenticated user' })
-  async getTwoFactorStatus(@Req() req: any) {
-    return this.twoFactorService.getStatus(req.user.userId);
+  async getTwoFactorStatus(@Req() req: any, @Query('app') appQuery?: string) {
+    const appId = this.extractAppId(req, undefined, appQuery);
+    return this.twoFactorService.getStatus(req.user.userId, appId);
   }
 
   @Post('2fa/setup')
@@ -608,8 +760,9 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Generate TOTP secret and otpauth URI to enroll 2FA' })
-  async setupTwoFactor(@Req() req: any) {
-    return this.twoFactorService.beginSetup(req.user.userId);
+  async setupTwoFactor(@Req() req: any, @Body() body?: any, @Query('app') appQuery?: string) {
+    const appId = this.extractAppId(req, body?.appId, appQuery);
+    return this.twoFactorService.beginSetup(req.user.userId, appId);
   }
 
   @Post('2fa/enable')
@@ -618,7 +771,28 @@ export class AuthController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Confirm TOTP code to enable 2FA and generate backup codes' })
   async enableTwoFactor(@Req() req: any, @Body() body: any) {
-    return this.twoFactorService.confirmEnable(req.user.userId, body?.code);
+    const appId = this.extractAppId(req, body?.appId);
+    return this.twoFactorService.confirmEnable(req.user.userId, body?.code, appId);
+  }
+
+  @Post('2fa/two-step/enable')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Enable two-step OTP to phone number or email' })
+  async enableTwoStepOtp(@Req() req: any, @Body() body: any) {
+    const appId = this.extractAppId(req, body?.appId);
+    return this.twoFactorService.enableTwoStepOtp(req.user.userId, body?.method, appId);
+  }
+
+  @Post('2fa/two-step/disable')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Disable two-step OTP for current user/app' })
+  async disableTwoStepOtp(@Req() req: any, @Body() body: any) {
+    const appId = this.extractAppId(req, body?.appId);
+    return this.twoFactorService.disableTwoStepOtp(req.user.userId, appId);
   }
 
   @Post('2fa/disable')
@@ -627,7 +801,8 @@ export class AuthController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Disable 2FA after verifying current TOTP or backup code' })
   async disableTwoFactor(@Req() req: any, @Body() body: any) {
-    return this.twoFactorService.disable(req.user.userId, body?.code);
+    const appId = this.extractAppId(req, body?.appId);
+    return this.twoFactorService.disable(req.user.userId, body?.code, appId);
   }
 
   @Post('2fa/backup-codes/regenerate')
@@ -664,17 +839,34 @@ export class AuthController {
     res: Response,
     sessionToken: string,
     maxAgeSeconds: number,
+    appId?: string,
   ) {
     const opts = this.getCookieOptions(req);
-    res.cookie(SESSION_COOKIE_NAME, sessionToken, {
+    const resolvedAppId = appId || this.extractAppId(req);
+    const cookieName = getSessionCookieName(resolvedAppId);
+    res.cookie(cookieName, sessionToken, {
       ...opts,
+      maxAge: maxAgeSeconds * 1000,
+    });
+    const csrfToken = crypto.randomBytes(24).toString('base64url');
+    res.cookie(getCsrfCookieName(resolvedAppId), csrfToken, {
+      ...opts,
+      httpOnly: false,
       maxAge: maxAgeSeconds * 1000,
     });
   }
 
-  private clearSessionCookie(req: Request, res: Response) {
+  private clearSessionCookie(req: Request, res: Response, appId?: string) {
     const opts = this.getCookieOptions(req);
-    res.clearCookie(SESSION_COOKIE_NAME, opts);
+    const resolvedAppId = appId || this.extractAppId(req);
+    res.clearCookie(getSessionCookieName(resolvedAppId), opts);
+    res.clearCookie(getCsrfCookieName(resolvedAppId), { ...opts, httpOnly: false });
+  }
+
+  private extractDeviceIdHeader(req: Request): string | undefined {
+    const val = req.headers?.['x-allgo-device-id'];
+    const raw = Array.isArray(val) ? val[0] : val;
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
   }
 
   private async finalizeAuthResponse(
@@ -683,10 +875,12 @@ export class AuthController {
     result: any,
     meta: {
       deviceId?: string;
+      appId?: string;
       platform: string;
       ipAddress: string;
       userAgent?: string;
       loginMethod: string;
+      trustDevice?: boolean;
     },
   ) {
     if (result && typeof result === 'object' && result.requiresTwoFactor) {
@@ -710,20 +904,23 @@ export class AuthController {
 
     const webSession = await this.authService.issueWebSession(result.user, {
       deviceId: resolvedDeviceId,
+      appId: meta.appId,
       platform: meta.platform || 'WEB',
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
       loginMethod: meta.loginMethod,
       refreshToken: result?.refreshToken || null,
+      trustDevice: meta.trustDevice,
     });
 
-    this.setSessionCookie(req, res, webSession.sessionToken, webSession.expiresIn);
+    this.setSessionCookie(req, res, webSession.sessionToken, webSession.expiresIn, meta.appId);
 
     return {
       authenticated: true,
       tokenType: 'Cookie',
       expiresIn: webSession.expiresIn,
       deviceId: webSession.deviceId,
+      deviceStatus: webSession.deviceStatus,
       user: webSession.user,
     };
   }

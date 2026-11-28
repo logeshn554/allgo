@@ -1,13 +1,14 @@
 'use client';
 
-import { CouponsTable } from '@/components/orders/CouponsTable';
+import { AdminDataView } from '@/components/common/AdminDataView';
 import { CreateCouponModal } from '@/components/orders/CreateCouponModal';
 import { adminApi } from '@/lib/api-client';
-import { Button, Card, CardDescription, CardHeader, CardTitle } from '@allgo/ui';
-import { PlusSignIcon, RefreshIcon } from '@hugeicons/core-free-icons';
+import { Badge, Button, Card, CardDescription, CardHeader, CardTitle } from '@allgo/ui';
+import { PlusSignIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
+import type { ColumnDef } from '@tanstack/react-table';
 import type React from 'react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 export default function AdminPromosPage() {
   const [coupons, setCoupons] = useState<any[]>([]);
@@ -21,7 +22,7 @@ export default function AdminPromosPage() {
   const [maxDiscount, setMaxDiscount] = useState('100');
   const [isCreatingCoupon, setIsCreatingCoupon] = useState(false);
 
-  const fetchCoupons = async () => {
+  const fetchCoupons = useCallback(async () => {
     setLoading(true);
     try {
       const data = await adminApi.listCoupons();
@@ -31,11 +32,11 @@ export default function AdminPromosPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchCoupons();
-  }, []);
+    void fetchCoupons();
+  }, [fetchCoupons]);
 
   const handleCreateCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,66 +62,146 @@ export default function AdminPromosPage() {
     }
   };
 
-  const handleToggleCoupon = async (couponId: string, currentStatus: boolean) => {
-    try {
-      await adminApi.toggleCoupon(couponId, !currentStatus);
-      await fetchCoupons();
-    } catch (err: any) {
-      alert(`Failed to update coupon: ${err?.message || 'Error'}`);
-    }
-  };
+  const handleToggleCoupon = useCallback(
+    async (couponId: string, currentStatus: boolean) => {
+      try {
+        await adminApi.toggleCoupon(couponId, !currentStatus);
+        await fetchCoupons();
+      } catch (err: any) {
+        alert(`Failed to update coupon: ${err?.message || 'Error'}`);
+      }
+    },
+    [fetchCoupons],
+  );
 
-  const activeCount = coupons.filter((c) => c.isActive !== false).length;
+  const activeCount = coupons.filter((c) => c.isActive !== false && c.is_active !== false).length;
+
+  const columns = useMemo<ColumnDef<any>[]>(
+    () => [
+      {
+        accessorKey: 'code',
+        header: 'Coupon Code',
+        cell: ({ row }) => (
+          <span className="font-bold text-primary font-mono text-sm">{row.original.code}</span>
+        ),
+      },
+      {
+        accessorKey: 'description',
+        header: 'Description',
+        cell: ({ row }) => (
+          <span className="text-muted-foreground text-sm">{row.original.description || '—'}</span>
+        ),
+      },
+      {
+        id: 'discount',
+        header: 'Discount',
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <span className="font-semibold text-foreground text-sm">
+              {c.discount_percentage
+                ? `${c.discount_percentage}% OFF`
+                : `₹${c.flat_discount_inr} FLAT`}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'rules',
+        header: 'Rules (Min / Cap)',
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <span className="text-xs text-muted-foreground">
+              Min Order: ₹{Number(c.min_order_amount_inr || 0).toFixed(0)}
+              {c.max_discount_inr ? ` • Max Cap: ₹${Number(c.max_discount_inr).toFixed(0)}` : ''}
+            </span>
+          );
+        },
+      },
+      {
+        accessorKey: 'is_active',
+        header: 'Status',
+        cell: ({ row }) => {
+          const active = Boolean(row.original.is_active);
+          return (
+            <Badge
+              variant={active ? 'outline' : 'secondary'}
+              className={
+                active ? 'border-primary/30 bg-primary/10 text-primary' : 'text-muted-foreground'
+              }
+            >
+              {active ? 'ACTIVE' : 'INACTIVE'}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: 'actions',
+        header: () => <div className="text-end">Toggle</div>,
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <div className="text-end">
+              <Button
+                size="sm"
+                variant={c.is_active ? 'destructive' : 'default'}
+                onClick={() => void handleToggleCoupon(c.id, c.is_active)}
+                className="cursor-pointer"
+              >
+                {c.is_active ? 'Deactivate' : 'Activate'}
+              </Button>
+            </div>
+          );
+        },
+      },
+    ],
+    [handleToggleCoupon],
+  );
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 border-b border-border pb-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Promotions & Campaigns</h1>
-          <p className="text-sm text-muted-foreground">
-            Manage discount codes, minimum basket thresholds, and active campaign toggles across
-            verticals.
-          </p>
+    <AdminDataView
+      title="Promotions & Campaigns"
+      subtitle="Manage discount codes, minimum basket thresholds, and active campaign toggles across verticals."
+      onRefresh={() => void fetchCoupons()}
+      headerActions={
+        <Button size="sm" onClick={() => setShowNewCouponModal(true)} className="gap-2">
+          <HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} className="size-4" />
+          <span>Create Campaign</span>
+        </Button>
+      }
+      summary={
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Card>
+            <CardHeader>
+              <CardDescription>Total Campaigns</CardDescription>
+              <CardTitle className="text-2xl">{coupons.length}</CardTitle>
+            </CardHeader>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardDescription>Active Coupons</CardDescription>
+              <CardTitle className="text-2xl text-green-600">{activeCount}</CardTitle>
+            </CardHeader>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardDescription>Paused Coupons</CardDescription>
+              <CardTitle className="text-2xl">{coupons.length - activeCount}</CardTitle>
+            </CardHeader>
+          </Card>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={fetchCoupons} className="gap-2">
-            <HugeiconsIcon icon={RefreshIcon} strokeWidth={2} className="size-4" />
-            <span>Refresh</span>
-          </Button>
-          <Button size="sm" onClick={() => setShowNewCouponModal(true)} className="gap-2">
-            <HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} className="size-4" />
-            <span>Create Campaign</span>
-          </Button>
-        </div>
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Card>
-          <CardHeader>
-            <CardDescription>Total Campaigns</CardDescription>
-            <CardTitle className="text-2xl">{coupons.length}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardDescription>Active Coupons</CardDescription>
-            <CardTitle className="text-2xl text-green-600">{activeCount}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardDescription>Paused Coupons</CardDescription>
-            <CardTitle className="text-2xl">{coupons.length - activeCount}</CardTitle>
-          </CardHeader>
-        </Card>
-      </div>
-
-      <CouponsTable
-        coupons={coupons}
-        isLoadingCoupons={loading}
-        onToggleCoupon={handleToggleCoupon}
-      />
-
+      }
+      data={coupons}
+      columns={columns}
+      loading={loading}
+      emptyMessage="No active coupons found."
+      itemLabel="coupons"
+      searchPlaceholder="Search by coupon code or description..."
+      searchPredicate={(c, q) =>
+        (c.code || '').toLowerCase().includes(q) || (c.description || '').toLowerCase().includes(q)
+      }
+    >
       <CreateCouponModal
         showNewCouponModal={showNewCouponModal}
         setShowNewCouponModal={setShowNewCouponModal}
@@ -139,6 +220,6 @@ export default function AdminPromosPage() {
         isCreatingCoupon={isCreatingCoupon}
         handleCreateCoupon={handleCreateCoupon}
       />
-    </div>
+    </AdminDataView>
   );
 }

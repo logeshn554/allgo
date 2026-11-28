@@ -65,7 +65,7 @@ class _MerchantResubmissionScreenState extends ConsumerState<MerchantResubmissio
         'postalCode': o?['postal_code'] ?? '600040',
         'latitude': (o?['latitude'] as num?)?.toDouble() ?? 13.0850,
         'longitude': (o?['longitude'] as num?)?.toDouble() ?? 80.2101,
-        'phone': o?['phone'] ?? '+919876543210',
+        'phone': o?['phone'] ?? '',
         'defaultPrepTimeMinutes': (o?['default_prep_time_minutes'] as num?)?.toInt() ?? 15,
         'packagingFeeInr': (o?['packaging_fee_inr'] as num?)?.toDouble() ?? 10.0,
       };

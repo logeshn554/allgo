@@ -134,7 +134,11 @@ class ApiClient {
   Future<User> getMe() => auth.getMe();
   Future<User> updateProfile({String? fullName, String? email, String? avatarUrl, String? defaultLanguage}) => auth.updateProfile(fullName: fullName, email: email, avatarUrl: avatarUrl, defaultLanguage: defaultLanguage);
   Future<void> logout() => auth.logout();
+  Future<AuthTokens?> refreshTokens() => auth.refreshTokens();
   Future<List<Map<String, dynamic>>> listDeviceSessions() => auth.listDeviceSessions();
+  Future<void> trustDevice(String deviceId) => auth.trustDevice(deviceId);
+  Future<void> untrustDevice(String deviceId) => auth.untrustDevice(deviceId);
+  Future<void> revokeOtherDeviceSessions() => auth.revokeOtherDeviceSessions();
   Future<void> revokeDeviceSession(String deviceId) => auth.revokeDeviceSession(deviceId);
   Future<bool> checkHealth() => auth.checkHealth();
   Future<Map<String, dynamic>> createUploadTicket(String documentType, String mimeType, int fileSizeBytes) => partnerOnboarding.createUploadTicket(documentType, mimeType, fileSizeBytes);

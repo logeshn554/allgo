@@ -293,7 +293,7 @@ class _PartnerEmergencySosScreenState extends ConsumerState<PartnerEmergencySosS
             const SizedBox(height: 12),
             AllGoTextField(
               label: 'Contact Mobile Number',
-              hint: 'e.g. +919876543210',
+              hint: 'Enter contact mobile number',
               controller: _phoneCtrl,
               keyboardType: TextInputType.phone,
             ),

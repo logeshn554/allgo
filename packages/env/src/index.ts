@@ -5,6 +5,11 @@ export const NodeEnvSchema = z
   .default('development');
 export type NodeEnv = z.infer<typeof NodeEnvSchema>;
 
+const OptionalBoolEnv = z
+  .enum(['true', 'false', '1', '0', 'yes', 'no'])
+  .transform((v) => v === 'true' || v === '1' || v === 'yes')
+  .optional();
+
 export const ApiEnvSchema = z.object({
   NODE_ENV: NodeEnvSchema,
   PORT: z.coerce.number().int().positive().default(3000),
@@ -15,6 +20,54 @@ export const ApiEnvSchema = z.object({
   JWT_PRIVATE_KEY: z.string().optional(),
   JWT_PUBLIC_KEY: z.string().optional(),
   CORS_ORIGIN: z.string().optional(),
+  // Global Auth Policy Env Controls
+  AUTH_PHONE_ENABLED: OptionalBoolEnv,
+  AUTH_EMAIL_ENABLED: OptionalBoolEnv,
+  AUTH_GOOGLE_ENABLED: OptionalBoolEnv,
+  AUTH_OAUTH_ENABLED: OptionalBoolEnv,
+  AUTH_PASSWORD_ENABLED: OptionalBoolEnv,
+  AUTH_OTP_ENABLED: OptionalBoolEnv,
+  AUTH_ALLOW_SELF_SIGNUP: OptionalBoolEnv,
+  AUTH_TWO_FACTOR_POLICY: z
+    .enum(['DISABLED', 'OPTIONAL', 'REQUIRED_FOR_ADMINS', 'REQUIRED_FOR_ALL'])
+    .optional(),
+  AUTH_TWO_STEP_METHODS: z.string().optional(),
+  // Per-App Auth Env Overrides (e.g. AUTH_APP_CUSTOMER_CHANNELS=phone, AUTH_APP_CUSTOMER_MODES=otp)
+  AUTH_APP_CUSTOMER_CHANNELS: z.string().optional(),
+  AUTH_APP_CUSTOMER_MODES: z.string().optional(),
+  AUTH_APP_CUSTOMER_TWO_FACTOR_POLICY: z
+    .enum(['DISABLED', 'OPTIONAL', 'REQUIRED_FOR_ADMINS', 'REQUIRED_FOR_ALL'])
+    .optional(),
+  AUTH_APP_CUSTOMER_TWO_STEP_METHODS: z.string().optional(),
+  AUTH_APP_CUSTOMER_ALLOW_SELF_SIGNUP: OptionalBoolEnv,
+  AUTH_APP_MERCHANT_CHANNELS: z.string().optional(),
+  AUTH_APP_MERCHANT_MODES: z.string().optional(),
+  AUTH_APP_MERCHANT_TWO_FACTOR_POLICY: z
+    .enum(['DISABLED', 'OPTIONAL', 'REQUIRED_FOR_ADMINS', 'REQUIRED_FOR_ALL'])
+    .optional(),
+  AUTH_APP_MERCHANT_TWO_STEP_METHODS: z.string().optional(),
+  AUTH_APP_MERCHANT_ALLOW_SELF_SIGNUP: OptionalBoolEnv,
+  AUTH_APP_PARTNER_CHANNELS: z.string().optional(),
+  AUTH_APP_PARTNER_MODES: z.string().optional(),
+  AUTH_APP_PARTNER_TWO_FACTOR_POLICY: z
+    .enum(['DISABLED', 'OPTIONAL', 'REQUIRED_FOR_ADMINS', 'REQUIRED_FOR_ALL'])
+    .optional(),
+  AUTH_APP_PARTNER_TWO_STEP_METHODS: z.string().optional(),
+  AUTH_APP_PARTNER_ALLOW_SELF_SIGNUP: OptionalBoolEnv,
+  AUTH_APP_HUB_CHANNELS: z.string().optional(),
+  AUTH_APP_HUB_MODES: z.string().optional(),
+  AUTH_APP_HUB_TWO_FACTOR_POLICY: z
+    .enum(['DISABLED', 'OPTIONAL', 'REQUIRED_FOR_ADMINS', 'REQUIRED_FOR_ALL'])
+    .optional(),
+  AUTH_APP_HUB_TWO_STEP_METHODS: z.string().optional(),
+  AUTH_APP_HUB_ALLOW_SELF_SIGNUP: OptionalBoolEnv,
+  AUTH_APP_ADMIN_CHANNELS: z.string().optional(),
+  AUTH_APP_ADMIN_MODES: z.string().optional(),
+  AUTH_APP_ADMIN_TWO_FACTOR_POLICY: z
+    .enum(['DISABLED', 'OPTIONAL', 'REQUIRED_FOR_ADMINS', 'REQUIRED_FOR_ALL'])
+    .optional(),
+  AUTH_APP_ADMIN_TWO_STEP_METHODS: z.string().optional(),
+  AUTH_APP_ADMIN_ALLOW_SELF_SIGNUP: OptionalBoolEnv,
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
@@ -144,4 +197,125 @@ export type MobileEnv = z.infer<typeof MobileEnvSchema>;
 
 export function validateMobileEnv(raw: Record<string, string | undefined> = {}): MobileEnv {
   return MobileEnvSchema.parse(raw);
+}
+
+export type AuthEnvTwoFactorPolicy =
+  | 'DISABLED'
+  | 'OPTIONAL'
+  | 'REQUIRED_FOR_ADMINS'
+  | 'REQUIRED_FOR_ALL';
+
+export interface AppAuthEnvOverride {
+  phoneEnabled?: boolean;
+  emailEnabled?: boolean;
+  oauthEnabled?: boolean;
+  allowedOAuthProviders?: string[];
+  passwordEnabled?: boolean;
+  otpEnabled?: boolean;
+  allowSelfSignup?: boolean;
+  twoFactorPolicy?: AuthEnvTwoFactorPolicy;
+  twoStepMethods?: Array<'totp' | 'phone_otp' | 'email_otp'>;
+}
+
+function parseOptionalEnvBool(value: string | undefined): boolean | undefined {
+  if (value === undefined) return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+  if (normalized === 'false' || normalized === '0' || normalized === 'no') return false;
+  return undefined;
+}
+
+function parseCsvTokens(value: string | undefined): string[] | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'none') return [];
+  return trimmed
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function extractAppAuthEnvOverride(
+  appId: string,
+  raw: Record<string, string | undefined> = process.env,
+): AppAuthEnvOverride {
+  const override: AppAuthEnvOverride = {};
+
+  // 1. Global env defaults
+  const globalPhone = parseOptionalEnvBool(raw.AUTH_PHONE_ENABLED);
+  const globalEmail = parseOptionalEnvBool(raw.AUTH_EMAIL_ENABLED);
+  const globalGoogle = parseOptionalEnvBool(raw.AUTH_GOOGLE_ENABLED);
+  const globalOAuth = parseOptionalEnvBool(raw.AUTH_OAUTH_ENABLED);
+  const globalPassword = parseOptionalEnvBool(raw.AUTH_PASSWORD_ENABLED);
+  const globalOtp = parseOptionalEnvBool(raw.AUTH_OTP_ENABLED);
+  const globalSignup = parseOptionalEnvBool(raw.AUTH_ALLOW_SELF_SIGNUP);
+  const global2fa = raw.AUTH_TWO_FACTOR_POLICY?.trim() as AuthEnvTwoFactorPolicy | undefined;
+  const globalTwoStep = parseCsvTokens(raw.AUTH_TWO_STEP_METHODS);
+
+  if (globalPhone !== undefined) override.phoneEnabled = globalPhone;
+  if (globalEmail !== undefined) override.emailEnabled = globalEmail;
+  if (globalOAuth !== undefined) override.oauthEnabled = globalOAuth;
+  if (globalGoogle !== undefined) {
+    if (globalGoogle) {
+      override.oauthEnabled = override.oauthEnabled ?? true;
+      override.allowedOAuthProviders = ['google'];
+    } else {
+      override.allowedOAuthProviders = ['github', 'apple', 'microsoft'];
+    }
+  }
+  if (globalPassword !== undefined) override.passwordEnabled = globalPassword;
+  if (globalOtp !== undefined) override.otpEnabled = globalOtp;
+  if (globalSignup !== undefined) override.allowSelfSignup = globalSignup;
+  if (
+    global2fa &&
+    ['DISABLED', 'OPTIONAL', 'REQUIRED_FOR_ADMINS', 'REQUIRED_FOR_ALL'].includes(global2fa)
+  ) {
+    override.twoFactorPolicy = global2fa;
+  }
+  if (globalTwoStep !== undefined) {
+    override.twoStepMethods = globalTwoStep.filter(
+      (m): m is 'totp' | 'phone_otp' | 'email_otp' =>
+        m === 'totp' || m === 'phone_otp' || m === 'email_otp',
+    );
+  }
+
+  // 2. Per-app env overrides (take strict precedence over global env defaults)
+  const prefix = `AUTH_APP_${appId.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+  const channels = parseCsvTokens(raw[`${prefix}_CHANNELS`]);
+  if (channels !== undefined) {
+    override.phoneEnabled = channels.includes('phone');
+    override.emailEnabled = channels.includes('email');
+    const oauthList = channels.filter((c) => c !== 'phone' && c !== 'email');
+    override.oauthEnabled = oauthList.length > 0;
+    override.allowedOAuthProviders = oauthList;
+  }
+
+  const modes = parseCsvTokens(raw[`${prefix}_MODES`]);
+  if (modes !== undefined) {
+    override.passwordEnabled = modes.includes('password');
+    override.otpEnabled = modes.includes('otp');
+  }
+
+  const app2fa = raw[`${prefix}_TWO_FACTOR_POLICY`]?.trim() as AuthEnvTwoFactorPolicy | undefined;
+  if (
+    app2fa &&
+    ['DISABLED', 'OPTIONAL', 'REQUIRED_FOR_ADMINS', 'REQUIRED_FOR_ALL'].includes(app2fa)
+  ) {
+    override.twoFactorPolicy = app2fa;
+  }
+
+  const appTwoStep = parseCsvTokens(raw[`${prefix}_TWO_STEP_METHODS`]);
+  if (appTwoStep !== undefined) {
+    override.twoStepMethods = appTwoStep.filter(
+      (m): m is 'totp' | 'phone_otp' | 'email_otp' =>
+        m === 'totp' || m === 'phone_otp' || m === 'email_otp',
+    );
+  }
+
+  const appSignup = parseOptionalEnvBool(raw[`${prefix}_ALLOW_SELF_SIGNUP`]);
+  if (appSignup !== undefined) {
+    override.allowSelfSignup = appSignup;
+  }
+
+  return override;
 }

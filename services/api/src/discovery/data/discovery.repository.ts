@@ -110,19 +110,35 @@ export class DiscoveryRepository {
     lat: number | null,
     lng: number | null,
     radiusKm: number,
+    customerId?: string,
   ): Promise<any[]> {
     let outletsQuery = `
-      SELECT o.id, o.merchant_id, o.outlet_name, o.address_line1 as address, o.phone,
-             o.outlet_status, o.is_open,
+      SELECT o.id, o.merchant_id, o.outlet_name, o.handle, o.description,
+             o.address_line1 as address, o.phone,
+             o.outlet_status, o.is_open, o.subscriber_count,
              ST_Y(o.location::geometry) as latitude,
              ST_X(o.location::geometry) as longitude,
-             m.business_name, m.merchant_type,
+             m.business_name, m.trade_name, m.merchant_type,
+             m.handle as merchant_handle, m.logo_url, m.is_verified, m.brand_tagline,
              similarity(o.outlet_name, $1) as trgm_sim
     `;
+    const outletParams: any[] = [rawQ];
     if (lat !== null && lng !== null) {
+      outletParams.push(lng, lat);
       outletsQuery += `, ROUND((ST_Distance(o.location::geography, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography) / 1000.0)::numeric, 2) as distance_km`;
     } else {
       outletsQuery += `, 0.0 as distance_km`;
+    }
+    if (customerId) {
+      outletParams.push(customerId);
+      const custIdx = outletParams.length;
+      outletsQuery += `, EXISTS(
+        SELECT 1 FROM customer_subscriptions cs
+        WHERE cs.customer_id = $${custIdx}
+          AND (cs.outlet_id = o.id OR cs.merchant_id = m.id)
+      ) as is_subscribed`;
+    } else {
+      outletsQuery += `, FALSE as is_subscribed`;
     }
     outletsQuery += `
       FROM outlets o
@@ -134,17 +150,17 @@ export class DiscoveryRepository {
           OR similarity(o.outlet_name, $1) > 0.15
           OR m.business_name ILIKE ('%' || $1 || '%')
           OR similarity(m.business_name, $1) > 0.15
+          OR (o.handle IS NOT NULL AND o.handle ILIKE ('%' || $1 || '%'))
+          OR (m.handle IS NOT NULL AND m.handle ILIKE ('%' || $1 || '%'))
         )
     `;
-    const outletParams: any[] = [rawQ];
-    if (lat !== null && lng !== null) {
-      outletParams.push(lng, lat);
-    }
     if (lat !== null && lng !== null && radiusKm > 0) {
       outletParams.push(radiusKm * 1000.0);
       outletsQuery += ` AND ST_Distance(o.location::geography, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography) <= $${outletParams.length}`;
     }
-    outletsQuery += ` ORDER BY trgm_sim DESC, o.created_at DESC LIMIT 10;`;
+    outletsQuery += customerId
+      ? ` ORDER BY is_subscribed DESC, trgm_sim DESC, o.subscriber_count DESC, o.created_at DESC LIMIT 10;`
+      : ` ORDER BY trgm_sim DESC, o.subscriber_count DESC, o.created_at DESC LIMIT 10;`;
     const res = await this.db.query(outletsQuery, outletParams);
     return res.rows;
   }
@@ -213,13 +229,16 @@ export class DiscoveryRepository {
     lat?: number,
     lng?: number,
     radiusKm = 15.0,
+    customerId?: string,
   ): Promise<any[]> {
     let query = `
-      SELECT DISTINCT o.id, o.merchant_id, o.outlet_name, o.address_line1 as address, o.phone,
-             o.outlet_status, o.is_open,
+      SELECT DISTINCT o.id, o.merchant_id, o.outlet_name, o.handle, o.description,
+             o.address_line1 as address, o.phone,
+             o.outlet_status, o.is_open, o.subscriber_count,
              ST_Y(o.location::geometry) as latitude,
              ST_X(o.location::geometry) as longitude,
-             m.business_name, m.merchant_type
+             m.business_name, m.trade_name, m.merchant_type,
+             m.handle as merchant_handle, m.logo_url, m.is_verified, m.brand_tagline
     `;
     const params: any[] = [];
     if (lat !== undefined && lng !== undefined) {
@@ -227,6 +246,17 @@ export class DiscoveryRepository {
       query += `, ROUND((ST_Distance(o.location::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography) / 1000.0)::numeric, 2) as distance_km`;
     } else {
       query += `, 0.0 as distance_km`;
+    }
+    if (customerId) {
+      params.push(customerId);
+      const custIdx = params.length;
+      query += `, EXISTS(
+        SELECT 1 FROM customer_subscriptions cs
+        WHERE cs.customer_id = $${custIdx}
+          AND (cs.outlet_id = o.id OR cs.merchant_id = m.id)
+      ) as is_subscribed`;
+    } else {
+      query += `, FALSE as is_subscribed`;
     }
     query += `
       FROM outlets o
@@ -242,9 +272,13 @@ export class DiscoveryRepository {
     if (lat !== undefined && lng !== undefined && radiusKm > 0) {
       params.push(radiusKm * 1000.0);
       query += ` AND ST_Distance(o.location::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography) <= $${params.length}`;
-      query += ` ORDER BY distance_km ASC`;
+      query += customerId
+        ? ` ORDER BY is_subscribed DESC, distance_km ASC`
+        : ` ORDER BY distance_km ASC`;
     } else {
-      query += ` ORDER BY o.outlet_name ASC`;
+      query += customerId
+        ? ` ORDER BY is_subscribed DESC, o.subscriber_count DESC, o.outlet_name ASC`
+        : ` ORDER BY o.subscriber_count DESC, o.outlet_name ASC`;
     }
     query += ` LIMIT 50;`;
     const res = await this.db.query(query, params);

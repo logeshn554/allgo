@@ -21,38 +21,42 @@ import { AddressService } from '../services/address.service.js';
 export class AddressesController {
   constructor(private readonly addressService: AddressService) {}
 
+  private getUserId(req: any): string {
+    return req.user?.userId || req.user?.sub || req.user?.id;
+  }
+
   @Get()
-  @Roles('CUSTOMER')
+  @Roles('CUSTOMER', 'MERCHANT', 'PARTNER', 'HUB_OPERATOR', 'ADMIN')
   async listAddresses(@Request() req: any) {
-    return this.addressService.listSavedAddresses(req.user.id);
+    return this.addressService.listSavedAddresses(this.getUserId(req));
   }
 
   @Post()
-  @Roles('CUSTOMER')
+  @Roles('CUSTOMER', 'MERCHANT', 'PARTNER', 'HUB_OPERATOR', 'ADMIN')
   async createAddress(@Request() req: any, @Body() dto: CreateAddressDto) {
-    return this.addressService.createSavedAddress(req.user.id, dto);
+    return this.addressService.createSavedAddress(this.getUserId(req), dto);
   }
 
   @Put(':id')
-  @Roles('CUSTOMER')
+  @Roles('CUSTOMER', 'MERCHANT', 'PARTNER', 'HUB_OPERATOR', 'ADMIN')
   async updateAddress(
     @Request() req: any,
     @Param('id') addressId: string,
     @Body() dto: UpdateAddressDto,
   ) {
-    return this.addressService.updateSavedAddress(addressId, req.user.id, dto);
+    return this.addressService.updateSavedAddress(addressId, this.getUserId(req), dto);
   }
 
   @Patch(':id/default')
-  @Roles('CUSTOMER')
+  @Roles('CUSTOMER', 'MERCHANT', 'PARTNER', 'HUB_OPERATOR', 'ADMIN')
   async setDefaultAddress(@Request() req: any, @Param('id') addressId: string) {
-    return this.addressService.setDefaultAddress(addressId, req.user.id);
+    return this.addressService.setDefaultAddress(addressId, this.getUserId(req));
   }
 
   @Delete(':id')
-  @Roles('CUSTOMER')
+  @Roles('CUSTOMER', 'MERCHANT', 'PARTNER', 'HUB_OPERATOR', 'ADMIN')
   async deleteAddress(@Request() req: any, @Param('id') addressId: string) {
-    await this.addressService.deleteSavedAddress(addressId, req.user.id);
+    await this.addressService.deleteSavedAddress(addressId, this.getUserId(req));
     return { success: true, message: 'Address deleted' };
   }
 }

@@ -362,6 +362,18 @@ export const ParcelModals: React.FC<ParcelModalsProps> = ({
               <Label className="text-xs font-semibold text-muted-foreground">Target Status:</Label>
               <Select
                 value={forceTargetStatus || null}
+                items={{
+                  DRAFT: 'DRAFT',
+                  QUOTE_GENERATED: 'QUOTE_GENERATED',
+                  ASSIGNMENT_PENDING: 'ASSIGNMENT_PENDING',
+                  COURIER_ASSIGNED: 'COURIER_ASSIGNED',
+                  COURIER_ARRIVED_PICKUP: 'COURIER_ARRIVED_PICKUP',
+                  PICKED_UP: 'PICKED_UP',
+                  IN_TRANSIT: 'IN_TRANSIT',
+                  DELIVERED: 'DELIVERED',
+                  RETURNED: 'RETURNED',
+                  CANCELLED: 'CANCELLED',
+                }}
                 onValueChange={(val) => setForceTargetStatus(val ?? '')}
               >
                 <SelectTrigger className="w-full">

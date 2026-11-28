@@ -62,7 +62,7 @@ class _EditMerchantProfileScreenState extends ConsumerState<EditMerchantProfileS
 
       final phone = _phoneController.text.trim().isNotEmpty
           ? _phoneController.text.trim()
-          : (user?.phoneNumber ?? '+919876543210');
+          : (user?.phoneNumber ?? '');
 
       final payload = <String, dynamic>{
         'businessName': _nameController.text.trim(),
@@ -165,7 +165,7 @@ class _EditMerchantProfileScreenState extends ConsumerState<EditMerchantProfileS
               const SizedBox(height: 16),
               AllGoTextField(
                 label: 'Support Phone Number',
-                hint: '+919876543210',
+                hint: 'Enter support phone number',
                 controller: _phoneController,
                 keyboardType: TextInputType.phone,
               ),

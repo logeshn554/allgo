@@ -298,7 +298,6 @@ export function LinkedAccountsCard() {
                   type="tel"
                   value={linkPhone}
                   onChange={(e) => setLinkPhone(e.target.value)}
-                  placeholder="+919876543210"
                   disabled={busy}
                   className="text-xs"
                 />

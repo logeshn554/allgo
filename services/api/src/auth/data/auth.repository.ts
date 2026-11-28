@@ -1,10 +1,18 @@
 import crypto from 'node:crypto';
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  generateFriendlyDisplayName,
+  generateUniqueHandle,
+  slugifyHandle,
+} from '../../common/utils/name-generator.js';
 import { DatabaseService } from '../../database/database.service.js';
 
 export interface UserEntity {
   id: string;
   phone: string;
+  fullName?: string | null;
+  handle?: string | null;
+  isAutoName?: boolean;
   status: string;
   roles: string[];
   defaultLanguage: string;
@@ -20,7 +28,7 @@ export class AuthRepository {
   async findUserByPhone(phone: string): Promise<UserEntity | null> {
     try {
       const existing = await this.db.query(
-        `SELECT u.id, u.phone, u.status, u.default_language,
+        `SELECT u.id, u.phone, u.full_name, u.handle, u.is_auto_name, u.status, u.default_language,
                 COALESCE(json_agg(r.name) FILTER (WHERE r.name IS NOT NULL), '["CUSTOMER"]') as roles
          FROM users u
          LEFT JOIN user_roles ur ON ur.user_id = u.id
@@ -35,6 +43,9 @@ export class AuthRepository {
         return {
           id: row.id,
           phone: row.phone,
+          fullName: row.full_name || null,
+          handle: row.handle || null,
+          isAutoName: Boolean(row.is_auto_name),
           status: row.status,
           roles: Array.isArray(row.roles) ? row.roles : ['CUSTOMER'],
           defaultLanguage: row.default_language || 'en',
@@ -60,7 +71,7 @@ export class AuthRepository {
   async findUserById(userId: string): Promise<UserEntity | null> {
     try {
       const res = await this.db.query(
-        `SELECT u.id, u.phone, u.status, u.default_language,
+        `SELECT u.id, u.phone, u.full_name, u.handle, u.is_auto_name, u.status, u.default_language,
                 COALESCE(json_agg(r.name) FILTER (WHERE r.name IS NOT NULL), '["CUSTOMER"]') as roles
          FROM users u
          LEFT JOIN user_roles ur ON ur.user_id = u.id
@@ -74,6 +85,9 @@ export class AuthRepository {
         return {
           id: row.id,
           phone: row.phone,
+          fullName: row.full_name || null,
+          handle: row.handle || null,
+          isAutoName: Boolean(row.is_auto_name),
           status: row.status,
           roles: Array.isArray(row.roles) ? row.roles : ['CUSTOMER'],
           defaultLanguage: row.default_language || 'en',
@@ -98,15 +112,17 @@ export class AuthRepository {
   }
 
   async createUserWithCustomerRole(phone: string): Promise<UserEntity> {
+    const fullName = generateFriendlyDisplayName();
     try {
       const newUserId = crypto.randomUUID();
       const firebaseUid = `local_${newUserId}`;
+      const handle = await generateUniqueHandle(this.db, fullName);
 
       await this.db.transaction(async (client) => {
         await client.query(
-          `INSERT INTO users (id, phone, status, firebase_uid, default_language)
-           VALUES ($1, $2, 'ACTIVE', $3, 'en');`,
-          [newUserId, phone, firebaseUid],
+          `INSERT INTO users (id, phone, full_name, handle, is_auto_name, status, firebase_uid, default_language)
+           VALUES ($1, $2, $3, $4, TRUE, 'ACTIVE', $5, 'en');`,
+          [newUserId, phone, fullName, handle, firebaseUid],
         );
 
         const roleRes = await client.query(`SELECT id FROM roles WHERE name = 'CUSTOMER';`);
@@ -131,17 +147,23 @@ export class AuthRepository {
       const user: UserEntity = {
         id: newUserId,
         phone,
+        fullName,
+        handle,
+        isAutoName: true,
         status: 'ACTIVE',
         roles: ['CUSTOMER'],
         defaultLanguage: 'en',
       };
       this.memUsers.set(phone, user);
       return user;
-    } catch (err: any) {
+    } catch (_err: any) {
       const newUserId = crypto.randomUUID();
       const user: UserEntity = {
         id: newUserId,
         phone,
+        fullName,
+        handle: slugifyHandle(fullName),
+        isAutoName: true,
         status: 'ACTIVE',
         roles: ['CUSTOMER'],
         defaultLanguage: 'en',

@@ -126,7 +126,7 @@ class _MerchantRegistrationScreenState extends ConsumerState<MerchantRegistratio
 
     try {
       final user = ref.read(currentUserProvider);
-      final phone = user?.phoneNumber ?? '+919876543210';
+      final phone = user?.phoneNumber ?? '';
 
       final payload = {
         'businessName': _businessNameController.text.trim(),

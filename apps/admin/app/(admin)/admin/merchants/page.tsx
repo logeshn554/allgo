@@ -1,22 +1,13 @@
 'use client';
 
+import { AdminDataView } from '@/components/common/AdminDataView';
 import { adminApi } from '@/lib/api-client';
-import { StatusBadge } from '@allgo/ui';
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@allgo/ui';
-import { Button } from '@allgo/ui';
-import { Input } from '@allgo/ui';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@allgo/ui';
+import { Button, StatusBadge } from '@allgo/ui';
 import { CancelCircleIcon, CheckmarkCircle01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
+import type { ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 const MERCHANT_STATUS_ITEMS = {
   ALL: 'All Statuses',
@@ -34,7 +25,7 @@ export default function MerchantsListPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
 
-  const fetchMerchants = async () => {
+  const fetchMerchants = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
@@ -45,161 +36,137 @@ export default function MerchantsListPage() {
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchMerchants();
   }, [filterStatus]);
 
-  const filtered = merchants.filter(
-    (m) =>
-      m.business_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      m.outlet_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      m.phone?.includes(searchQuery),
+  useEffect(() => {
+    void fetchMerchants();
+  }, [fetchMerchants]);
+
+  const columns = useMemo<ColumnDef<any>[]>(
+    () => [
+      {
+        accessorKey: 'business_name',
+        header: 'Business & Outlet',
+        cell: ({ row }) => {
+          const m = row.original;
+          return (
+            <div>
+              <div className="font-semibold text-foreground">{m.business_name}</div>
+              <div className="text-xs text-muted-foreground">
+                {m.outlet_name || 'No Outlet Defined'} • {m.postal_code || 'N/A'}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: 'vertical_type',
+        header: 'Category',
+        cell: ({ row }) => (
+          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-muted text-foreground">
+            {row.original.vertical_type || 'RESTAURANT'}
+          </span>
+        ),
+      },
+      {
+        id: 'compliance',
+        header: 'Compliance',
+        cell: ({ row }) => {
+          const m = row.original;
+          return (
+            <div>
+              <div className="text-xs">
+                {m.fssai_license_number ? (
+                  <span className="text-primary font-medium flex items-center gap-1">
+                    <HugeiconsIcon
+                      icon={CheckmarkCircle01Icon}
+                      strokeWidth={2}
+                      className="size-3.5"
+                    />
+                    <span>FSSAI: {m.fssai_license_number}</span>
+                  </span>
+                ) : (
+                  <span className="text-destructive font-medium flex items-center gap-1">
+                    <HugeiconsIcon icon={CancelCircleIcon} strokeWidth={2} className="size-3.5" />
+                    <span>No FSSAI</span>
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-muted-foreground">GST: {m.gstin || 'Unregistered'}</div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: 'contact_name',
+        header: 'Owner Contact',
+        cell: ({ row }) => {
+          const m = row.original;
+          return (
+            <div>
+              <div className="font-medium text-foreground">
+                {m.contact_name || 'Authorized Signatory'}
+              </div>
+              <div className="text-xs text-muted-foreground">{m.phone}</div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: 'status',
+        header: 'Status',
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      },
+      {
+        id: 'actions',
+        header: () => <div className="text-end">Actions</div>,
+        cell: ({ row }) => (
+          <div className="text-end">
+            <Button
+              variant="outline"
+              size="sm"
+              nativeButton={false}
+              render={<Link href={`/admin/merchants/${row.original.id}`} />}
+            >
+              Review & Manage
+            </Button>
+          </div>
+        ),
+      },
+    ],
+    [],
   );
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Merchant Partners Management
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Review onboarding requests, manage outlets, verify FSSAI compliance, and approve
-            documents.
-          </p>
-        </div>
-        <Button onClick={fetchMerchants}>Refresh Merchants</Button>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <Input
-          type="text"
-          placeholder="Search by business name, outlet, or phone..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="max-w-md"
-        />
-        <Select
-          value={filterStatus || 'ALL'}
-          items={MERCHANT_STATUS_ITEMS}
-          onValueChange={(val) => setFilterStatus(val === 'ALL' ? '' : (val ?? ''))}
-        >
-          <SelectTrigger className="w-[200px]">
-            <SelectValue placeholder="All Statuses" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="ALL">All Statuses</SelectItem>
-              <SelectItem value="DRAFT">DRAFT</SelectItem>
-              <SelectItem value="SUBMITTED">SUBMITTED (Pending Review)</SelectItem>
-              <SelectItem value="ACTIVE">ACTIVE (Approved)</SelectItem>
-              <SelectItem value="SUSPENDED">SUSPENDED</SelectItem>
-              <SelectItem value="REJECTED">REJECTED</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </div>
-
-      {error && (
-        <div className="p-4 rounded-lg bg-destructive/10 text-destructive border border-destructive/20 text-sm">
-          {error}
-        </div>
-      )}
-
-      <div className="overflow-hidden rounded-md border border-border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Business & Outlet</TableHead>
-              <TableHead>Category</TableHead>
-              <TableHead>Compliance</TableHead>
-              <TableHead>Owner Contact</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-end">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              <TableRow>
-                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">
-                  Loading merchant applications...
-                </TableCell>
-              </TableRow>
-            ) : filtered.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">
-                  No merchant applications found.
-                </TableCell>
-              </TableRow>
-            ) : (
-              filtered.map((m) => (
-                <TableRow key={m.id}>
-                  <TableCell>
-                    <div className="font-semibold text-foreground">{m.business_name}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {m.outlet_name || 'No Outlet Defined'} • {m.postal_code || 'N/A'}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <span className="text-xs font-semibold px-2 py-0.5 rounded bg-muted text-foreground">
-                      {m.vertical_type || 'RESTAURANT'}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <div className="text-xs">
-                      {m.fssai_license_number ? (
-                        <span className="text-primary font-medium flex items-center gap-1">
-                          <HugeiconsIcon
-                            icon={CheckmarkCircle01Icon}
-                            strokeWidth={2}
-                            className="size-3.5"
-                          />
-                          <span>FSSAI: {m.fssai_license_number}</span>
-                        </span>
-                      ) : (
-                        <span className="text-destructive font-medium flex items-center gap-1">
-                          <HugeiconsIcon
-                            icon={CancelCircleIcon}
-                            strokeWidth={2}
-                            className="size-3.5"
-                          />
-                          <span>No FSSAI</span>
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      GST: {m.gstin || 'Unregistered'}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="font-medium text-foreground">
-                      {m.contact_name || 'Authorized Signatory'}
-                    </div>
-                    <div className="text-xs text-muted-foreground">{m.phone}</div>
-                  </TableCell>
-                  <TableCell>
-                    <StatusBadge status={m.status} />
-                  </TableCell>
-                  <TableCell className="text-end">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      nativeButton={false}
-                      render={<Link href={`/admin/merchants/${m.id}`} />}
-                    >
-                      Review & Manage
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
-    </div>
+    <AdminDataView
+      title="Merchant Partners Management"
+      subtitle="Review onboarding requests, manage outlets, verify FSSAI compliance, and approve documents."
+      onRefresh={() => void fetchMerchants()}
+      refreshLabel="Refresh Merchants"
+      data={merchants}
+      columns={columns}
+      loading={loading}
+      error={error}
+      emptyMessage="No merchant applications found."
+      itemLabel="merchants"
+      searchPlaceholder="Search by business name, outlet, or phone..."
+      searchValue={searchQuery}
+      onSearchChange={setSearchQuery}
+      searchPredicate={(m, q) =>
+        (m.business_name || '').toLowerCase().includes(q) ||
+        (m.outlet_name || '').toLowerCase().includes(q) ||
+        (m.phone || '').toLowerCase().includes(q)
+      }
+      filters={[
+        {
+          key: 'status',
+          value: filterStatus || 'ALL',
+          items: MERCHANT_STATUS_ITEMS,
+          onChange: (val) => setFilterStatus(val === 'ALL' ? '' : val),
+          placeholder: 'All Statuses',
+          widthClassName: 'w-full sm:w-[210px]',
+        },
+      ]}
+    />
   );
 }

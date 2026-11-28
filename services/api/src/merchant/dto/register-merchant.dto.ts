@@ -96,7 +96,7 @@ export class RegisterMerchantDto {
   @IsNumber()
   longitude!: number;
 
-  @ApiProperty({ example: '+919876543210', description: 'Outlet contact phone number' })
+  @ApiProperty({ description: 'Outlet contact phone number' })
   @IsString()
   @Matches(/^\+91[6-9]\d{9}$/, {
     message: 'Invalid Indian mobile number format (+91 followed by 10 digits)',

@@ -1,3 +1,5 @@
+import { OfflineBanner } from '@/components/OfflineBanner';
+import { TopLoader } from '@/components/TopLoader';
 import { DirectionProvider, ThemeProvider, Toaster, TooltipProvider } from '@allgo/ui';
 import { Geist_Mono, Inter } from 'next/font/google';
 import './globals.css';
@@ -26,6 +28,8 @@ export default function RootLayout({
         <DirectionProvider direction="ltr">
           <ThemeProvider>
             <TooltipProvider>
+              <TopLoader />
+              <OfflineBanner />
               <Toaster />
               {children}
             </TooltipProvider>

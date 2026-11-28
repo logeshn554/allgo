@@ -21,6 +21,7 @@ import { CreateProductDto } from './dto/create-product.dto.js';
 import { RegisterMerchantDto } from './dto/register-merchant.dto.js';
 import { SubmitMerchantDocumentDto } from './dto/submit-merchant-doc.dto.js';
 import { UpdateInventoryDto } from './dto/update-inventory.dto.js';
+import { UpdateMerchantChannelDto } from './dto/update-merchant-channel.dto.js';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto.js';
 import { UpdateOutletStatusDto } from './dto/update-outlet-status.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
@@ -50,6 +51,15 @@ export class MerchantController {
   @ApiResponse({ status: 200, description: 'Merchant profile details' })
   async getProfile(@Req() req: any) {
     return this.merchantService.getProfile(req.user.userId);
+  }
+
+  @Patch('channel')
+  @ApiOperation({
+    summary: 'Update Brand / Company YouTube-style channel handle, tagline, description & media',
+  })
+  @ApiResponse({ status: 200, description: 'Brand channel profile updated' })
+  async updateChannelProfile(@Req() req: any, @Body() dto: UpdateMerchantChannelDto) {
+    return this.merchantService.updateChannelProfile(req.user.userId, dto);
   }
 
   @Patch('outlets/:id/status')

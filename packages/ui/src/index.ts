@@ -69,6 +69,7 @@ export * from './components/sheet';
 export * from './components/sidebar';
 export * from './components/skeleton';
 export * from './components/slider';
+export * from './components/spinner';
 export * from './components/status-badge';
 export * from './components/switch';
 export * from './components/table';
@@ -78,4 +79,7 @@ export * from './components/toast';
 export * from './components/toggle-group';
 export * from './components/toggle';
 export * from './components/tooltip';
+
+// Reusable Auth Portal (shadcn/ui)
+export * from './auth';
 export * from './components/trace';

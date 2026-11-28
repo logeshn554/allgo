@@ -132,7 +132,7 @@ export function Header() {
                 {user?.fullName || 'Super Administrator'}
               </p>
               <p className="text-[11px] text-muted-foreground font-mono leading-tight mt-0.5">
-                {user?.email || user?.phone || '+919876543210'} •{' '}
+                {user?.email || user?.phone || 'Administrator'} •{' '}
                 {user?.roles?.join(', ') || 'ADMIN'}
               </p>
             </div>

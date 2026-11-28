@@ -9,6 +9,7 @@ import { MerchantCatalogDataRepository } from './data/merchant-catalog-data.repo
 import { MerchantOutletRepository } from './data/merchant-outlet.repository.js';
 import { MerchantRepository } from './data/merchant.repository.js';
 import { RegisterMerchantDto } from './dto/register-merchant.dto.js';
+import { UpdateMerchantChannelDto } from './dto/update-merchant-channel.dto.js';
 
 @Injectable()
 export class MerchantProfileService {
@@ -104,6 +105,18 @@ export class MerchantProfileService {
       status: merchant.status,
       merchant,
       outlet,
+    };
+  }
+
+  async updateChannelProfile(userId: string, dto: UpdateMerchantChannelDto): Promise<any> {
+    const merchant = await this.getMerchantByOwnerId(userId);
+    if (!merchant) {
+      throw new NotFoundException('Merchant profile not found');
+    }
+    const updated = await this.merchantRepo.updateMerchantChannel(merchant.id, dto);
+    return {
+      success: true,
+      merchant: updated,
     };
   }
 

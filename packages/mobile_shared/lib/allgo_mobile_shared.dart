@@ -10,6 +10,7 @@ export 'src/theme/app_theme.dart';
 
 // Models
 export 'src/models/account_status.dart';
+export 'src/models/auth_policy.dart';
 export 'src/models/user.dart';
 export 'src/models/auth_tokens.dart';
 export 'src/models/merchant_profile.dart';
@@ -49,6 +50,7 @@ export 'src/widgets/allgo_feedback_views.dart';
 export 'src/components/language_selection_sheet.dart';
 export 'src/components/permission_rationale_dialog.dart';
 export 'src/screens/legal_policy_viewer_screen.dart';
+export 'src/screens/allgo_auth_screen.dart';
 export 'src/security/certificate_pinning.dart';
 export 'src/security/biometric_auth_service.dart';
 

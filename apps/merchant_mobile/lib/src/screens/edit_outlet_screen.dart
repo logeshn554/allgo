@@ -143,8 +143,8 @@ class _EditOutletScreenState extends ConsumerState<EditOutletScreen> {
               ),
               const SizedBox(height: 16),
               AllGoTextField(
-                label: 'Outlet Order Hotline (+91...)',
-                hint: '+919876543210',
+                label: 'Outlet Order Hotline',
+                hint: 'Enter outlet hotline number',
                 controller: _phoneController,
                 keyboardType: TextInputType.phone,
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'Contact phone is required' : null,

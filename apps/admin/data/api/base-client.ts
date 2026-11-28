@@ -1,6 +1,7 @@
 import {
   createApiClient,
   getCookie,
+  getOrCreateWebDeviceId,
   safeFetchJson,
   sanitizeApiErrorMessage,
 } from '@allgo/api-client';
@@ -16,17 +17,27 @@ export const API_BASE = adminEnv.NEXT_PUBLIC_API_URL;
 export { getCookie, safeFetchJson, sanitizeApiErrorMessage };
 
 export function getAdminHeaders(): Record<string, string> {
-  return {
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'X-AllGo-Role': 'ADMIN',
     'X-AllGo-Client': 'web',
+    'X-AllGo-App': 'admin',
   };
+  if (typeof window !== 'undefined') {
+    headers['X-AllGo-Device-Id'] = getOrCreateWebDeviceId();
+    const csrf = getCookie('allgo_csrf_token');
+    if (csrf) {
+      headers['X-AllGo-CSRF'] = csrf;
+    }
+  }
+  return headers;
 }
 
 const adminClient = createApiClient({
   baseUrl: API_BASE,
   role: 'ADMIN',
   client: 'web',
+  appId: 'admin',
   credentials: 'include',
 });
 

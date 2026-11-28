@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../models/auth_tokens.dart';
 
@@ -5,6 +6,7 @@ abstract class TokenStorage {
   Future<void> saveTokens(AuthTokens tokens);
   Future<String?> getAccessToken();
   Future<String?> getRefreshToken();
+  Future<String> getOrCreateDeviceId();
   Future<void> clearTokens();
 }
 
@@ -12,6 +14,7 @@ class SecureTokenStorage implements TokenStorage {
   final FlutterSecureStorage _storage;
   static const _keyAccessToken = 'allgo_access_token';
   static const _keyRefreshToken = 'allgo_refresh_token';
+  static const _keyDeviceId = 'allgo_device_id';
 
   // In-memory fallback if platform secure storage is not accessible
   final Map<String, String> _inMemoryFallback = {};
@@ -46,6 +49,33 @@ class SecureTokenStorage implements TokenStorage {
     } catch (_) {
       return _inMemoryFallback[_keyRefreshToken];
     }
+  }
+
+  @override
+  Future<String> getOrCreateDeviceId() async {
+    try {
+      final existing = await _storage.read(key: _keyDeviceId);
+      if (existing != null && existing.trim().isNotEmpty) {
+        return existing.trim();
+      }
+    } catch (_) {
+      final existing = _inMemoryFallback[_keyDeviceId];
+      if (existing != null && existing.trim().isNotEmpty) {
+        return existing.trim();
+      }
+    }
+
+    final rand = Random.secure();
+    final bytes = List<int>.generate(16, (_) => rand.nextInt(256));
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    final generated = 'mob_$hex';
+
+    try {
+      await _storage.write(key: _keyDeviceId, value: generated);
+    } catch (_) {
+      _inMemoryFallback[_keyDeviceId] = generated;
+    }
+    return generated;
   }
 
   @override

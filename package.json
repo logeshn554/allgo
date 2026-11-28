@@ -14,7 +14,7 @@
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
     "lint:openapi": "redocly lint docs/api/openapi.yaml",
-    "dev": "turbo run dev",
+    "dev": "NODE_ENV=development turbo run dev",
     "test": "node --experimental-transform-types --test tests/**/*.spec.ts",
     "test:workspace": "node --experimental-transform-types --test tests/workspace/*.spec.ts",
     "test:security": "node --experimental-transform-types --test tests/security/*.spec.ts",

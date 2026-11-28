@@ -14,7 +14,12 @@ import { ConfigService } from '../config/config.service.js';
 import { IndiaDltSmsGateway } from '../notifications/sms/india-dlt-sms.gateway.js';
 import { DLT_TEMPLATES } from '../notifications/sms/sms-gateway.interface.js';
 import { RedisService } from '../redis/redis.service.js';
-import { AuthManagerRepository } from './data/auth-manager.repository.js';
+import {
+  AppAuthPolicyService,
+  EffectiveAppAuthPolicy,
+  normalizeAppId,
+} from './app-auth-policy.service.js';
+import { AuthManagerRepository, ExtendedUserEntity } from './data/auth-manager.repository.js';
 import { parseDeviceName } from './device-utils.js';
 import { OtpService } from './otp.service.js';
 import { AuthTokens, TokenSessionService } from './token-session.service.js';
@@ -55,8 +60,58 @@ export class EmailAuthService {
     private readonly twoFactorService: TwoFactorService,
     private readonly otpService: OtpService,
     @Optional() dltSmsGateway?: IndiaDltSmsGateway,
+    @Optional() private readonly appPolicyService?: AppAuthPolicyService,
   ) {
     this.dltSmsGateway = dltSmsGateway || new IndiaDltSmsGateway(this.config);
+  }
+
+  private async getPolicy(rawAppId?: string): Promise<EffectiveAppAuthPolicy> {
+    const appId = normalizeAppId(rawAppId);
+    if (this.appPolicyService) {
+      return this.appPolicyService.getEffectivePolicy(appId);
+    }
+    const settings = await this.authManagerRepo.getSettings();
+    return {
+      appId,
+      phoneEnabled: settings.phoneOtpEnabled,
+      emailEnabled: settings.emailPasswordEnabled || settings.emailOtpEnabled,
+      passwordEnabled: settings.emailPasswordEnabled,
+      otpEnabled: settings.phoneOtpEnabled || settings.emailOtpEnabled,
+      oauthEnabled: settings.oauthEnabled,
+      allowedOAuthProviders: ['google', 'github', 'apple', 'microsoft'],
+      allowSelfSignup: settings.allowSelfSignup,
+      twoFactorPolicy: settings.twoFactorPolicy,
+      twoStepMethods:
+        settings.twoFactorPolicy === 'DISABLED' ? [] : ['totp', 'phone_otp', 'email_otp'],
+      phoneOtpEnabled: settings.phoneOtpEnabled,
+      emailOtpEnabled: settings.emailOtpEnabled,
+      emailPasswordEnabled: settings.emailPasswordEnabled,
+      phonePasswordEnabled: settings.emailPasswordEnabled && settings.phoneOtpEnabled,
+    };
+  }
+
+  private async getPasswordHashForApp(
+    user: ExtendedUserEntity,
+    appId: string,
+  ): Promise<string | null> {
+    if (appId !== 'default') {
+      const cred = await this.authManagerRepo.getUserAppCredential(user.id, appId);
+      return cred?.passwordHash || null;
+    }
+    return user.passwordHash || null;
+  }
+
+  private async savePasswordForApp(
+    userId: string,
+    appId: string,
+    passwordHash: string,
+    verifyEmail = false,
+  ): Promise<void> {
+    if (appId !== 'default') {
+      await this.authManagerRepo.upsertUserAppPassword(userId, appId, passwordHash);
+    } else {
+      await this.authManagerRepo.updateUserPasswordHash(userId, passwordHash, verifyEmail);
+    }
   }
 
   private normalizeEmail(email: string): string {
@@ -93,35 +148,64 @@ export class EmailAuthService {
     email: string;
     password: string;
     fullName?: string;
+    appId?: string;
     deviceId?: string;
     platform?: string;
     ipAddress?: string;
     userAgent?: string;
   }): Promise<AuthTokens> {
-    const settings = await this.authManagerRepo.getSettings();
-    if (!settings.emailPasswordEnabled) {
-      throw new ForbiddenException('Email & password authentication is currently disabled.');
+    const policy = await this.getPolicy(input.appId);
+    if (!policy.emailEnabled || !policy.passwordEnabled || !policy.emailPasswordEnabled) {
+      throw new ForbiddenException(
+        `Email & password authentication is currently disabled for app "${policy.appId}".`,
+      );
     }
-    if (!settings.allowSelfSignup) {
+    if (!policy.allowSelfSignup) {
       throw new ForbiddenException('Self-registration is disabled by administrator.');
     }
 
     const email = this.normalizeEmail(input.email);
     const existing = await this.authManagerRepo.findUserByEmail(email);
+    const passwordHash = await this.hashPassword(input.password);
+
     if (existing) {
+      if (policy.appId !== 'default') {
+        const existingAppCred = await this.authManagerRepo.getUserAppCredential(
+          existing.id,
+          policy.appId,
+        );
+        if (existingAppCred?.passwordHash) {
+          throw new BadRequestException(
+            `An account with this email already has a password for "${policy.appId}".`,
+          );
+        }
+        await this.authManagerRepo.upsertUserAppPassword(existing.id, policy.appId, passwordHash);
+        await this.authManagerRepo.recordUserAppLogin(existing.id, policy.appId, 'EMAIL_PASSWORD');
+        return this.issueTokensForUser(existing, {
+          deviceId: input.deviceId,
+          platform: input.platform,
+          ipAddress: input.ipAddress,
+          userAgent: input.userAgent,
+          loginMethod: 'EMAIL_PASSWORD',
+        });
+      }
       throw new BadRequestException('An account with this email already exists.');
     }
 
-    const passwordHash = await this.hashPassword(input.password);
     const user = await this.authManagerRepo.createUserWithIdentity({
       email,
       fullName: input.fullName?.trim() || null,
-      passwordHash,
+      passwordHash: policy.appId === 'default' ? passwordHash : null,
       emailVerified: false,
       provider: 'email',
       providerAccountId: email,
       loginMethod: 'EMAIL_PASSWORD',
     });
+
+    if (policy.appId !== 'default') {
+      await this.authManagerRepo.upsertUserAppPassword(user.id, policy.appId, passwordHash);
+      await this.authManagerRepo.recordUserAppLogin(user.id, policy.appId, 'EMAIL_PASSWORD');
+    }
 
     return this.issueTokensForUser(user, {
       deviceId: input.deviceId,
@@ -132,50 +216,79 @@ export class EmailAuthService {
     });
   }
 
-  async lookupIdentifier(identifierRaw: string): Promise<IdentifierLookupResult> {
+  async lookupIdentifier(
+    identifierRaw: string,
+    rawAppId?: string,
+  ): Promise<IdentifierLookupResult> {
     const raw = (identifierRaw || '').trim();
     if (!raw) {
       throw new BadRequestException('Email or phone number is required.');
     }
 
-    const settings = await this.authManagerRepo.getSettings();
+    const policy = await this.getPolicy(rawAppId);
     const isEmail = raw.includes('@');
 
     if (isEmail) {
+      if (!policy.emailEnabled) {
+        throw new ForbiddenException(`Email authentication is disabled for app "${policy.appId}".`);
+      }
       const email = this.normalizeEmail(raw);
       const user = await this.authManagerRepo.findUserByEmail(email);
+      const effectivePasswordHash = user
+        ? await this.getPasswordHashForApp(user, policy.appId)
+        : null;
+      const appCred =
+        user && policy.appId !== 'default'
+          ? await this.authManagerRepo.getUserAppCredential(user.id, policy.appId)
+          : null;
       return {
         exists: Boolean(user),
         identifierType: 'email',
         normalizedIdentifier: email,
-        allowSelfSignup: settings.allowSelfSignup,
-        hasPassword: Boolean(user?.passwordHash),
+        allowSelfSignup: policy.allowSelfSignup,
+        hasPassword: Boolean(effectivePasswordHash),
         twoFactorEnabled: Boolean(
-          user && this.twoFactorService.isTwoFactorRequiredForLogin(user, settings.twoFactorPolicy),
+          user &&
+            this.twoFactorService.isTwoFactorRequiredForLogin(
+              user,
+              policy.twoFactorPolicy,
+              appCred,
+            ),
         ),
         availableMethods: {
-          password: settings.emailPasswordEnabled && (!user || Boolean(user.passwordHash)),
-          emailOtp: settings.emailOtpEnabled,
+          password: policy.emailPasswordEnabled && (!user || Boolean(effectivePasswordHash)),
+          emailOtp: policy.emailOtpEnabled,
           phoneOtp: false,
         },
       };
     }
 
+    if (!policy.phoneEnabled) {
+      throw new ForbiddenException(`Phone authentication is disabled for app "${policy.appId}".`);
+    }
     const phone = this.otpService.validateIndianPhone(raw);
     const user = await this.authManagerRepo.findUserByPhone(phone);
+    const effectivePasswordHash = user
+      ? await this.getPasswordHashForApp(user, policy.appId)
+      : null;
+    const appCred =
+      user && policy.appId !== 'default'
+        ? await this.authManagerRepo.getUserAppCredential(user.id, policy.appId)
+        : null;
     return {
       exists: Boolean(user),
       identifierType: 'phone',
       normalizedIdentifier: phone,
-      allowSelfSignup: settings.allowSelfSignup,
-      hasPassword: Boolean(user?.passwordHash),
+      allowSelfSignup: policy.allowSelfSignup,
+      hasPassword: Boolean(effectivePasswordHash),
       twoFactorEnabled: Boolean(
-        user && this.twoFactorService.isTwoFactorRequiredForLogin(user, settings.twoFactorPolicy),
+        user &&
+          this.twoFactorService.isTwoFactorRequiredForLogin(user, policy.twoFactorPolicy, appCred),
       ),
       availableMethods: {
-        password: settings.emailPasswordEnabled && Boolean(user?.passwordHash),
+        password: policy.phonePasswordEnabled && Boolean(effectivePasswordHash),
         emailOtp: false,
-        phoneOtp: settings.phoneOtpEnabled,
+        phoneOtp: policy.phoneOtpEnabled,
       },
     };
   }
@@ -183,14 +296,17 @@ export class EmailAuthService {
   async loginWithPassword(input: {
     identifier: string;
     password: string;
+    appId?: string;
     deviceId?: string;
     platform?: string;
     ipAddress?: string;
     userAgent?: string;
   }): Promise<LoginOrTwoFactorResult> {
-    const settings = await this.authManagerRepo.getSettings();
-    if (!settings.emailPasswordEnabled) {
-      throw new ForbiddenException('Password authentication is currently disabled.');
+    const policy = await this.getPolicy(input.appId);
+    if (!policy.passwordEnabled) {
+      throw new ForbiddenException(
+        `Password authentication is currently disabled for app "${policy.appId}".`,
+      );
     }
 
     const raw = (input.identifier || '').trim();
@@ -199,6 +315,13 @@ export class EmailAuthService {
     }
 
     const isEmail = raw.includes('@');
+    if (isEmail && !policy.emailEnabled) {
+      throw new ForbiddenException(`Email login is disabled for app "${policy.appId}".`);
+    }
+    if (!isEmail && !policy.phoneEnabled) {
+      throw new ForbiddenException(`Phone login is disabled for app "${policy.appId}".`);
+    }
+
     let normalizedIdentifier: string;
     let user;
     if (isEmail) {
@@ -209,11 +332,14 @@ export class EmailAuthService {
       user = await this.authManagerRepo.findUserByPhone(normalizedIdentifier);
     }
 
-    if (!user || !user.passwordHash) {
+    const effectivePasswordHash = user
+      ? await this.getPasswordHashForApp(user, policy.appId)
+      : null;
+    if (!user || !effectivePasswordHash) {
       throw new UnauthorizedException('Invalid credentials.');
     }
 
-    const valid = await this.verifyPassword(input.password, user.passwordHash);
+    const valid = await this.verifyPassword(input.password, effectivePasswordHash);
     if (!valid) {
       throw new UnauthorizedException('Invalid credentials.');
     }
@@ -224,9 +350,14 @@ export class EmailAuthService {
 
     const loginMethod = isEmail ? 'EMAIL_PASSWORD' : 'PHONE_PASSWORD';
     const provider = isEmail ? 'email' : 'phone';
+    const appCred =
+      policy.appId !== 'default'
+        ? await this.authManagerRepo.getUserAppCredential(user.id, policy.appId)
+        : null;
 
-    if (this.twoFactorService.isTwoFactorRequiredForLogin(user, settings.twoFactorPolicy)) {
+    if (this.twoFactorService.isTwoFactorRequiredForLogin(user, policy.twoFactorPolicy, appCred)) {
       return this.twoFactorService.createLoginChallenge(user, {
+        appId: policy.appId,
         deviceId: input.deviceId,
         platform: input.platform,
         ipAddress: input.ipAddress,
@@ -241,6 +372,9 @@ export class EmailAuthService {
       provider,
       normalizedIdentifier,
     );
+    if (policy.appId !== 'default') {
+      await this.authManagerRepo.recordUserAppLogin(user.id, policy.appId, loginMethod);
+    }
 
     return this.issueTokensForUser(user, {
       deviceId: input.deviceId,
@@ -254,23 +388,29 @@ export class EmailAuthService {
   async loginWithEmail(input: {
     email: string;
     password: string;
+    appId?: string;
     deviceId?: string;
     platform?: string;
     ipAddress?: string;
     userAgent?: string;
   }): Promise<LoginOrTwoFactorResult> {
-    const settings = await this.authManagerRepo.getSettings();
-    if (!settings.emailPasswordEnabled) {
-      throw new ForbiddenException('Email & password authentication is currently disabled.');
+    const policy = await this.getPolicy(input.appId);
+    if (!policy.emailEnabled || !policy.passwordEnabled || !policy.emailPasswordEnabled) {
+      throw new ForbiddenException(
+        `Email & password authentication is currently disabled for app "${policy.appId}".`,
+      );
     }
 
     const email = this.normalizeEmail(input.email);
     const user = await this.authManagerRepo.findUserByEmail(email);
-    if (!user || !user.passwordHash) {
+    const effectivePasswordHash = user
+      ? await this.getPasswordHashForApp(user, policy.appId)
+      : null;
+    if (!user || !effectivePasswordHash) {
       throw new UnauthorizedException('Invalid email or password.');
     }
 
-    const valid = await this.verifyPassword(input.password, user.passwordHash);
+    const valid = await this.verifyPassword(input.password, effectivePasswordHash);
     if (!valid) {
       throw new UnauthorizedException('Invalid email or password.');
     }
@@ -279,8 +419,14 @@ export class EmailAuthService {
       throw new ForbiddenException(`Account is ${user.status.toLowerCase()}.`);
     }
 
-    if (this.twoFactorService.isTwoFactorRequiredForLogin(user, settings.twoFactorPolicy)) {
+    const appCred =
+      policy.appId !== 'default'
+        ? await this.authManagerRepo.getUserAppCredential(user.id, policy.appId)
+        : null;
+
+    if (this.twoFactorService.isTwoFactorRequiredForLogin(user, policy.twoFactorPolicy, appCred)) {
       return this.twoFactorService.createLoginChallenge(user, {
+        appId: policy.appId,
         deviceId: input.deviceId,
         platform: input.platform,
         ipAddress: input.ipAddress,
@@ -290,6 +436,9 @@ export class EmailAuthService {
     }
 
     await this.authManagerRepo.recordLoginAudit(user.id, 'EMAIL_PASSWORD', 'email', email);
+    if (policy.appId !== 'default') {
+      await this.authManagerRepo.recordUserAppLogin(user.id, policy.appId, 'EMAIL_PASSWORD');
+    }
 
     return this.issueTokensForUser(user, {
       deviceId: input.deviceId,
@@ -300,14 +449,20 @@ export class EmailAuthService {
     });
   }
 
-  async sendEmailOtp(emailRaw: string): Promise<{ status: string; cooldownSeconds: number }> {
-    const settings = await this.authManagerRepo.getSettings();
-    if (!settings.emailOtpEnabled) {
-      throw new ForbiddenException('Email OTP authentication is currently disabled.');
+  async sendEmailOtp(
+    emailRaw: string,
+    rawAppId?: string,
+  ): Promise<{ status: string; cooldownSeconds: number }> {
+    const policy = await this.getPolicy(rawAppId);
+    if (!policy.emailEnabled || !policy.otpEnabled || !policy.emailOtpEnabled) {
+      throw new ForbiddenException(
+        `Email OTP authentication is currently disabled for app "${policy.appId}".`,
+      );
     }
 
     const email = this.normalizeEmail(emailRaw);
-    const cooldownKey = `email_otp_cooldown:${email}`;
+    const scope = `${policy.appId}:${email}`;
+    const cooldownKey = `email_otp_cooldown:${scope}`;
     const onCooldown = await this.redis.get(cooldownKey);
     if (onCooldown) {
       throw new BadRequestException('Please wait before requesting another verification code.');
@@ -316,38 +471,47 @@ export class EmailAuthService {
     const code = String(crypto.randomInt(100000, 1000000));
     const hash = crypto
       .createHmac('sha256', this.config.otpPepper)
-      .update(`${email}:${code}`)
+      .update(`${scope}:${code}`)
       .digest('hex');
 
     await this.redis.setex(cooldownKey, 60, '1');
-    await this.redis.setex(`email_otp:${email}`, 300, JSON.stringify({ hash, attempts: 0 }));
+    await this.redis.setex(`email_otp:${scope}`, 300, JSON.stringify({ hash, attempts: 0 }));
     if (this.config.nodeEnv !== 'production') {
+      this.devEmailOtps.set(scope, code);
       this.devEmailOtps.set(email, code);
-      this.logger.log(`[DEV EMAIL OTP] ${email} -> ${code}`);
+      this.logger.log(`[DEV EMAIL OTP][${policy.appId}] ${email} -> ${code}`);
     }
 
     return { status: 'OTP_SENT', cooldownSeconds: 60 };
   }
 
-  getLastDevEmailOtp(email: string): string | undefined {
-    return this.devEmailOtps.get(email.toLowerCase().trim());
+  getLastDevEmailOtp(email: string, appId?: string): string | undefined {
+    const cleaned = email.toLowerCase().trim();
+    if (appId) {
+      return this.devEmailOtps.get(`${normalizeAppId(appId)}:${cleaned}`);
+    }
+    return this.devEmailOtps.get(cleaned);
   }
 
   async verifyEmailOtp(input: {
     email: string;
     code: string;
+    appId?: string;
     deviceId?: string;
     platform?: string;
     ipAddress?: string;
     userAgent?: string;
   }): Promise<LoginOrTwoFactorResult> {
-    const settings = await this.authManagerRepo.getSettings();
-    if (!settings.emailOtpEnabled) {
-      throw new ForbiddenException('Email OTP authentication is currently disabled.');
+    const policy = await this.getPolicy(input.appId);
+    if (!policy.emailEnabled || !policy.otpEnabled || !policy.emailOtpEnabled) {
+      throw new ForbiddenException(
+        `Email OTP authentication is currently disabled for app "${policy.appId}".`,
+      );
     }
 
     const email = this.normalizeEmail(input.email);
-    const otpKey = `email_otp:${email}`;
+    const scope = `${policy.appId}:${email}`;
+    const otpKey = `email_otp:${scope}`;
     const rawStored = await this.redis.get(otpKey);
     if (!rawStored) {
       throw new BadRequestException('Email OTP expired or not requested.');
@@ -373,7 +537,7 @@ export class EmailAuthService {
 
     const incomingHash = crypto
       .createHmac('sha256', this.config.otpPepper)
-      .update(`${email}:${(input.code || '').trim()}`)
+      .update(`${scope}:${(input.code || '').trim()}`)
       .digest('hex');
 
     if (
@@ -395,7 +559,7 @@ export class EmailAuthService {
 
     let user = await this.authManagerRepo.findUserByEmail(email);
     if (!user) {
-      if (!settings.allowSelfSignup) {
+      if (!policy.allowSelfSignup) {
         throw new ForbiddenException('Self-registration is disabled by administrator.');
       }
       user = await this.authManagerRepo.createUserWithIdentity({
@@ -419,8 +583,14 @@ export class EmailAuthService {
       throw new ForbiddenException(`Account is ${user.status.toLowerCase()}.`);
     }
 
-    if (this.twoFactorService.isTwoFactorRequiredForLogin(user, settings.twoFactorPolicy)) {
+    const appCred =
+      policy.appId !== 'default'
+        ? await this.authManagerRepo.getUserAppCredential(user.id, policy.appId)
+        : null;
+
+    if (this.twoFactorService.isTwoFactorRequiredForLogin(user, policy.twoFactorPolicy, appCred)) {
       return this.twoFactorService.createLoginChallenge(user, {
+        appId: policy.appId,
         deviceId: input.deviceId,
         platform: input.platform,
         ipAddress: input.ipAddress,
@@ -430,6 +600,9 @@ export class EmailAuthService {
     }
 
     await this.authManagerRepo.recordLoginAudit(user.id, 'EMAIL_OTP', 'email', email);
+    if (policy.appId !== 'default') {
+      await this.authManagerRepo.recordUserAppLogin(user.id, policy.appId, 'EMAIL_OTP');
+    }
 
     return this.issueTokensForUser(user, {
       deviceId: input.deviceId,
@@ -442,10 +615,13 @@ export class EmailAuthService {
 
   async requestPasswordReset(
     identifierRaw: string,
+    rawAppId?: string,
   ): Promise<{ status: string; cooldownSeconds: number }> {
-    const settings = await this.authManagerRepo.getSettings();
-    if (!settings.emailPasswordEnabled) {
-      throw new ForbiddenException('Password authentication is currently disabled.');
+    const policy = await this.getPolicy(rawAppId);
+    if (!policy.passwordEnabled) {
+      throw new ForbiddenException(
+        `Password authentication is currently disabled for app "${policy.appId}".`,
+      );
     }
 
     const raw = (identifierRaw || '').trim();
@@ -454,11 +630,19 @@ export class EmailAuthService {
     }
 
     const isEmail = raw.includes('@');
+    if (isEmail && !policy.emailEnabled) {
+      throw new ForbiddenException(`Email authentication is disabled for app "${policy.appId}".`);
+    }
+    if (!isEmail && !policy.phoneEnabled) {
+      throw new ForbiddenException(`Phone authentication is disabled for app "${policy.appId}".`);
+    }
+
     const normalized = isEmail
       ? this.normalizeEmail(raw)
       : this.otpService.validateIndianPhone(raw);
 
-    const cooldownKey = `pwd_reset_cooldown:${normalized}`;
+    const scope = `${policy.appId}:${normalized}`;
+    const cooldownKey = `pwd_reset_cooldown:${scope}`;
     const onCooldown = await this.redis.get(cooldownKey);
     if (onCooldown) {
       throw new BadRequestException('Please wait before requesting another password reset code.');
@@ -474,10 +658,10 @@ export class EmailAuthService {
       const code = String(crypto.randomInt(100000, 1000000));
       const hash = crypto
         .createHmac('sha256', this.config.otpPepper)
-        .update(`reset:${normalized}:${code}`)
+        .update(`reset:${scope}:${code}`)
         .digest('hex');
 
-      await this.redis.setex(`pwd_reset:${normalized}`, 600, JSON.stringify({ hash, attempts: 0 }));
+      await this.redis.setex(`pwd_reset:${scope}`, 600, JSON.stringify({ hash, attempts: 0 }));
 
       if (!isEmail && this.config.isProduction) {
         await this.dltSmsGateway.sendCriticalAlert(
@@ -486,18 +670,22 @@ export class EmailAuthService {
           { dltTemplateId: DLT_TEMPLATES.OTP_VERIFICATION },
         );
       } else if (this.config.nodeEnv !== 'production') {
+        this.devResetCodes.set(scope, code);
         this.devResetCodes.set(normalized, code);
-        this.logger.log(`[DEV PASSWORD RESET CODE] ${normalized} -> ${code}`);
+        this.logger.log(`[DEV PASSWORD RESET CODE][${policy.appId}] ${normalized} -> ${code}`);
       }
     }
 
     return { status: 'RESET_SENT', cooldownSeconds: 60 };
   }
 
-  getLastDevResetCode(identifier: string): string | undefined {
+  getLastDevResetCode(identifier: string, appId?: string): string | undefined {
     const raw = (identifier || '').trim();
     if (!raw) return undefined;
     const key = raw.includes('@') ? raw.toLowerCase() : this.otpService.validateIndianPhone(raw);
+    if (appId) {
+      return this.devResetCodes.get(`${normalizeAppId(appId)}:${key}`);
+    }
     return this.devResetCodes.get(key);
   }
 
@@ -507,10 +695,13 @@ export class EmailAuthService {
     phone?: string;
     code: string;
     newPassword: string;
+    appId?: string;
   }): Promise<{ success: boolean; message: string }> {
-    const settings = await this.authManagerRepo.getSettings();
-    if (!settings.emailPasswordEnabled) {
-      throw new ForbiddenException('Password authentication is currently disabled.');
+    const policy = await this.getPolicy(input.appId);
+    if (!policy.passwordEnabled) {
+      throw new ForbiddenException(
+        `Password authentication is currently disabled for app "${policy.appId}".`,
+      );
     }
 
     const rawIdentifier = (input.identifier || input.email || input.phone || '').trim();
@@ -519,6 +710,13 @@ export class EmailAuthService {
     }
 
     const isEmail = rawIdentifier.includes('@');
+    if (isEmail && !policy.emailEnabled) {
+      throw new ForbiddenException(`Email authentication is disabled for app "${policy.appId}".`);
+    }
+    if (!isEmail && !policy.phoneEnabled) {
+      throw new ForbiddenException(`Phone authentication is disabled for app "${policy.appId}".`);
+    }
+
     const normalized = isEmail
       ? this.normalizeEmail(rawIdentifier)
       : this.otpService.validateIndianPhone(rawIdentifier);
@@ -531,7 +729,8 @@ export class EmailAuthService {
       throw new BadRequestException('Password must be at least 8 characters long.');
     }
 
-    const key = `pwd_reset:${normalized}`;
+    const scope = `${policy.appId}:${normalized}`;
+    const key = `pwd_reset:${scope}`;
     const raw = await this.redis.get(key);
     if (!raw) {
       throw new BadRequestException('Password reset code expired or not requested.');
@@ -545,7 +744,7 @@ export class EmailAuthService {
 
     const incomingHash = crypto
       .createHmac('sha256', this.config.otpPepper)
-      .update(`reset:${normalized}:${code}`)
+      .update(`reset:${scope}:${code}`)
       .digest('hex');
 
     if (
@@ -576,7 +775,7 @@ export class EmailAuthService {
     }
 
     const newPasswordHash = await this.hashPassword(input.newPassword);
-    await this.authManagerRepo.updateUserPasswordHash(user.id, newPasswordHash, isEmail);
+    await this.savePasswordForApp(user.id, policy.appId, newPasswordHash, isEmail);
     await this.authManagerRepo.linkIdentity(
       isEmail
         ? {
@@ -605,26 +804,32 @@ export class EmailAuthService {
 
   async changePassword(
     userId: string,
-    input: { currentPassword?: string; newPassword: string },
-  ): Promise<{ success: boolean }> {
+    input: { currentPassword?: string; newPassword: string; appId?: string },
+  ): Promise<{ success: boolean; appId: string }> {
+    const policy = await this.getPolicy(input.appId);
+    if (!policy.passwordEnabled) {
+      throw new ForbiddenException(`Password management is disabled for app "${policy.appId}".`);
+    }
+
     const user = await this.authManagerRepo.findUserById(userId);
     if (!user) {
       throw new NotFoundException('User not found.');
     }
 
-    if (user.passwordHash) {
+    const existingHash = await this.getPasswordHashForApp(user, policy.appId);
+    if (existingHash) {
       if (!input.currentPassword) {
         throw new BadRequestException('Current password is required.');
       }
-      const valid = await this.verifyPassword(input.currentPassword, user.passwordHash);
+      const valid = await this.verifyPassword(input.currentPassword, existingHash);
       if (!valid) {
         throw new BadRequestException('Current password is incorrect.');
       }
     }
 
     const newHash = await this.hashPassword(input.newPassword);
-    await this.authManagerRepo.updateUserPasswordHash(userId, newHash, false);
-    return { success: true };
+    await this.savePasswordForApp(userId, policy.appId, newHash, false);
+    return { success: true, appId: policy.appId };
   }
 
   // ==================== SELF-SERVICE ACCOUNT LINKING ====================
@@ -865,6 +1070,8 @@ export class EmailAuthService {
         phone: user.phone || '',
         email: user.email || null,
         fullName: user.fullName || null,
+        handle: user.handle || null,
+        isAutoName: Boolean(user.isAutoName),
         avatarUrl: user.avatarUrl || null,
         status: user.status,
         roles: user.roles,

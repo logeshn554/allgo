@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import {
@@ -16,6 +17,7 @@ import {
 } from 'arctic';
 import { ConfigService } from '../config/config.service.js';
 import { RedisService } from '../redis/redis.service.js';
+import { AppAuthPolicyService, normalizeAppId } from './app-auth-policy.service.js';
 import { AuthManagerRepository, AuthProviderRecord } from './data/auth-manager.repository.js';
 import { parseDeviceName } from './device-utils.js';
 import { AuthTokens, TokenSessionService } from './token-session.service.js';
@@ -25,6 +27,7 @@ interface OAuthStatePayload {
   provider: string;
   codeVerifier: string;
   frontendRedirect: string;
+  appId?: string;
   linkUserId?: string;
 }
 
@@ -46,6 +49,7 @@ export class OAuthService {
     private readonly authManagerRepo: AuthManagerRepository,
     private readonly tokenSessionService: TokenSessionService,
     private readonly twoFactorService: TwoFactorService,
+    @Optional() private readonly appPolicyService?: AppAuthPolicyService,
   ) {}
 
   private getApiBaseUrl(requestOrigin?: string): string {
@@ -84,11 +88,17 @@ export class OAuthService {
     slug: string;
     frontendRedirect: string;
     requestOrigin?: string;
+    appId?: string;
     linkUserId?: string;
   }): Promise<{ url: string; state: string }> {
-    const settings = await this.authManagerRepo.getSettings();
-    if (!settings.oauthEnabled) {
-      throw new ForbiddenException('OAuth authentication is currently disabled.');
+    const appId = normalizeAppId(input.appId);
+    if (this.appPolicyService) {
+      await this.appPolicyService.assertOAuthAllowed(appId, input.slug);
+    } else {
+      const settings = await this.authManagerRepo.getSettings();
+      if (!settings.oauthEnabled) {
+        throw new ForbiddenException('OAuth authentication is currently disabled.');
+      }
     }
 
     const provider = await this.authManagerRepo.getProviderBySlug(input.slug, true);
@@ -153,6 +163,7 @@ export class OAuthService {
       provider: provider.slug,
       codeVerifier,
       frontendRedirect: input.frontendRedirect || '/login',
+      appId,
       linkUserId: input.linkUserId,
     };
 
@@ -244,7 +255,16 @@ export class OAuthService {
       }
 
       const profile = await this.fetchProviderProfile(provider, accessToken, idToken);
-      const settings = await this.authManagerRepo.getSettings();
+      const appId = normalizeAppId(statePayload.appId);
+      const [settings, policy] = await Promise.all([
+        this.authManagerRepo.getSettings(),
+        this.appPolicyService
+          ? this.appPolicyService.getEffectivePolicy(appId)
+          : Promise.resolve(null),
+      ]);
+      if (this.appPolicyService) {
+        await this.appPolicyService.assertOAuthAllowed(appId, provider.slug);
+      }
 
       // Case 1: Explicit account linking for an already signed-in user
       if (statePayload.linkUserId) {
@@ -289,8 +309,9 @@ export class OAuthService {
         }
       }
 
+      const effectiveAllowSelfSignup = policy ? policy.allowSelfSignup : settings.allowSelfSignup;
       if (!user) {
-        if (!settings.allowSelfSignup || !provider.allowSignup) {
+        if (!effectiveAllowSelfSignup || !provider.allowSignup) {
           return buildErrorRedirect('Self-registration is disabled for this OAuth provider.', true);
         }
         user = await this.authManagerRepo.createUserWithIdentity({
@@ -310,10 +331,18 @@ export class OAuthService {
 
       const loginMethod = `OAUTH_${provider.slug.toUpperCase()}`;
       const deviceId = `oauth_${provider.slug}_${crypto.randomUUID().slice(0, 8)}`;
+      const effectiveTwoFactorPolicy = policy ? policy.twoFactorPolicy : settings.twoFactorPolicy;
+      const appCred =
+        appId !== 'default'
+          ? await this.authManagerRepo.getUserAppCredential(user.id, appId)
+          : null;
 
       let exchangePayload: AuthTokens | TwoFactorChallengeResponse;
-      if (this.twoFactorService.isTwoFactorRequiredForLogin(user, settings.twoFactorPolicy)) {
+      if (
+        this.twoFactorService.isTwoFactorRequiredForLogin(user, effectiveTwoFactorPolicy, appCred)
+      ) {
         exchangePayload = await this.twoFactorService.createLoginChallenge(user, {
+          appId,
           deviceId,
           platform: 'WEB',
           ipAddress: input.ipAddress || null,
@@ -327,6 +356,9 @@ export class OAuthService {
           provider.slug,
           profile.providerAccountId,
         );
+        if (appId !== 'default') {
+          await this.authManagerRepo.recordUserAppLogin(user.id, appId, loginMethod);
+        }
 
         const sid = crypto.randomUUID();
         const accessJwt = this.tokenSessionService.generateAccessToken(user, deviceId, sid);

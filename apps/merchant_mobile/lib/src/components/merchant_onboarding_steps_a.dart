@@ -30,7 +30,7 @@ class MerchantStepOwner extends StatelessWidget {
         const SizedBox(height: 16),
         AllGoTextField(
           label: 'Registered Mobile Number',
-          hint: phoneNumber ?? '+919876543210',
+          hint: phoneNumber ?? '',
           enabled: false,
         ),
         const SizedBox(height: 16),

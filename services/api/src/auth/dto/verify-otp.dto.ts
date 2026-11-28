@@ -4,7 +4,6 @@ import { IsIn, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator
 export class VerifyOtpDto {
   @ApiProperty({
     description: 'Indian mobile number in E.164 format',
-    example: '+919876543210',
   })
   @IsString()
   @IsNotEmpty({ message: 'Phone number is required.' })

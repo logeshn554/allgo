@@ -25,12 +25,15 @@ export class CustomerCatalogController {
     @Query('merchantType') merchantType?: string,
   ) {
     let sql = `
-      SELECT o.id, o.merchant_id, o.outlet_name, o.address_line1, o.postal_code,
+      SELECT o.id, o.merchant_id, o.outlet_name, o.handle, o.description, o.banner_url,
+             o.subscriber_count, o.address_line1, o.postal_code,
              o.phone, o.default_prep_time_minutes, o.packaging_fee_inr,
              o.timezone, o.outlet_status,
              ST_Y(o.location::geometry) as latitude,
              ST_X(o.location::geometry) as longitude,
-             m.business_name, m.merchant_type,
+             m.business_name, m.trade_name, m.merchant_type, m.handle as merchant_handle,
+             m.brand_tagline, m.logo_url, m.banner_url as merchant_banner_url, m.is_verified,
+             m.subscriber_count as merchant_subscriber_count,
              z.name as zone_name
       FROM outlets o
       JOIN merchants m ON m.id = o.merchant_id
@@ -64,7 +67,17 @@ export class CustomerCatalogController {
           id: r.id,
           merchantId: r.merchant_id,
           outletName: r.outlet_name,
+          handle: r.handle || null,
+          description: r.description || null,
+          bannerUrl: r.banner_url || r.merchant_banner_url || null,
+          subscriberCount: Number(r.subscriber_count || 0),
           businessName: r.business_name,
+          brandName: r.trade_name || r.business_name,
+          merchantHandle: r.merchant_handle || null,
+          brandTagline: r.brand_tagline || null,
+          logoUrl: r.logo_url || null,
+          isVerified: Boolean(r.is_verified),
+          merchantSubscriberCount: Number(r.merchant_subscriber_count || 0),
           merchantType: r.merchant_type,
           addressLine1: r.address_line1,
           postalCode: r.postal_code,
@@ -91,12 +104,16 @@ export class CustomerCatalogController {
   @Get('outlets/:outletId')
   async getOutletDetails(@Param('outletId') outletId: string) {
     const res = await this.db.query(
-      `SELECT o.id, o.merchant_id, o.outlet_name, o.address_line1, o.postal_code,
+      `SELECT o.id, o.merchant_id, o.outlet_name, o.handle, o.description, o.banner_url,
+              o.subscriber_count, o.address_line1, o.postal_code,
               o.phone, o.default_prep_time_minutes, o.packaging_fee_inr,
               o.timezone, o.outlet_status,
               ST_Y(o.location::geometry) as latitude,
               ST_X(o.location::geometry) as longitude,
-              m.business_name, m.merchant_type,
+              m.business_name, m.trade_name, m.merchant_type, m.handle as merchant_handle,
+              m.brand_tagline, m.description as merchant_description, m.logo_url,
+              m.banner_url as merchant_banner_url, m.is_verified,
+              m.subscriber_count as merchant_subscriber_count,
               z.name as zone_name
        FROM outlets o
        JOIN merchants m ON m.id = o.merchant_id
@@ -120,7 +137,17 @@ export class CustomerCatalogController {
       id: r.id,
       merchantId: r.merchant_id,
       outletName: r.outlet_name,
+      handle: r.handle || null,
+      description: r.description || r.merchant_description || null,
+      bannerUrl: r.banner_url || r.merchant_banner_url || null,
+      subscriberCount: Number(r.subscriber_count || 0),
       businessName: r.business_name,
+      brandName: r.trade_name || r.business_name,
+      merchantHandle: r.merchant_handle || null,
+      brandTagline: r.brand_tagline || null,
+      logoUrl: r.logo_url || null,
+      isVerified: Boolean(r.is_verified),
+      merchantSubscriberCount: Number(r.merchant_subscriber_count || 0),
       merchantType: r.merchant_type,
       addressLine1: r.address_line1,
       postalCode: r.postal_code,

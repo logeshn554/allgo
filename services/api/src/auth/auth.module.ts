@@ -4,6 +4,7 @@ import { RolesGuard } from '../common/guards/roles.guard.js';
 import { IndiaDltSmsGateway } from '../notifications/sms/india-dlt-sms.gateway.js';
 import { LocalOtpDeliveryAdapter } from './adapters/local-otp-delivery.adapter.js';
 import { AdminAuthController } from './admin-auth.controller.js';
+import { AppAuthPolicyService } from './app-auth-policy.service.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { AuthManagerRepository } from './data/auth-manager.repository.js';
@@ -12,6 +13,7 @@ import { EmailAuthService } from './email-auth.service.js';
 import { FirebaseAdminAuthService } from './firebase-auth.service.js';
 import { FirebaseSessionExchangeService } from './firebase-session-exchange.service.js';
 import { AppCheckGuard } from './guards/app-check.guard.js';
+import { AuthRateLimitGuard } from './guards/auth-rate-limit.guard.js';
 import { OAuthService } from './oauth.service.js';
 import { OtpService } from './otp.service.js';
 import { SmsAbuseProtectionService } from './sms-abuse-protection.service.js';
@@ -23,6 +25,7 @@ import { TwoFactorService } from './two-factor.service.js';
   providers: [
     AuthRepository,
     AuthManagerRepository,
+    AppAuthPolicyService,
     OtpService,
     TokenSessionService,
     EmailAuthService,
@@ -35,6 +38,7 @@ import { TwoFactorService } from './two-factor.service.js';
     FirebaseAdminAuthService,
     FirebaseSessionExchangeService,
     AppCheckGuard,
+    AuthRateLimitGuard,
     SmsAbuseProtectionService,
     IndiaDltSmsGateway,
   ],
@@ -45,12 +49,14 @@ import { TwoFactorService } from './two-factor.service.js';
     LocalOtpDeliveryAdapter,
     AuthRepository,
     AuthManagerRepository,
+    AppAuthPolicyService,
     EmailAuthService,
     OAuthService,
     TwoFactorService,
     FirebaseAdminAuthService,
     FirebaseSessionExchangeService,
     AppCheckGuard,
+    AuthRateLimitGuard,
     SmsAbuseProtectionService,
     IndiaDltSmsGateway,
   ],

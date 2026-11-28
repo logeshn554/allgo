@@ -9,7 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
     "start:dev": "pnpm run build && node dist/main.js",
-    "dev": "tsc -p tsconfig.json && (tsc -p tsconfig.json --watch --preserveWatchOutput & node --watch dist/main.js)"
+    "dev": "NODE_ENV=development tsc -p tsconfig.json && (tsc -p tsconfig.json --watch --preserveWatchOutput & NODE_ENV=development node --watch dist/main.js)"
   },
   "dependencies": {
     "@allgo/common": "workspace:*",
@@ -28,6 +28,7 @@
     "firebase-admin": "^14.5.1",
     "ioredis": "^5.6.0",
     "jsonwebtoken": "^9.0.3",
+    "otpauth": "^9.6.0",
     "pg": "^8.13.3",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",

@@ -20,7 +20,7 @@ export class SmsAbuseProtectionService {
 
   async checkAndRecordSmsRequest(phone: string, clientIp: string): Promise<RateLimitResult> {
     // For test admin numbers, bypass rate limits to prevent dev lockout
-    if (phone === '+919876543210' || phone === '+919840011111') {
+    if (phone === '+919840011111') {
       return { allowed: true };
     }
 

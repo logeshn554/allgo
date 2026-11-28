@@ -95,7 +95,7 @@ export class OrderMerchantLifecycleService {
         customerName: order.customer_name || 'Customer',
         pickupLocation: { latitude: Number(order.outlet_lat), longitude: Number(order.outlet_lng) },
         pickupAddress: order.outlet_address,
-        pickupContactPhone: order.outlet_phone || '+919876543210',
+        pickupContactPhone: order.outlet_phone || order.customer_phone || '',
         dropoffLocation: { latitude: dropoffLat, longitude: dropoffLng },
         dropoffAddress: dropoffAddress,
         dropoffContactPhone: dropoffPhone,

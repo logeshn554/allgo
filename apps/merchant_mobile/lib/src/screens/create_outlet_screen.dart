@@ -140,7 +140,7 @@ class _CreateOutletScreenState extends ConsumerState<CreateOutletScreen> {
                 const SizedBox(height: 14),
                 AllGoTextField(
                   label: 'Branch Contact Phone',
-                  hint: '+919876543210',
+                  hint: 'Enter branch contact phone',
                   controller: _phoneController,
                   keyboardType: TextInputType.phone,
                   validator: (v) => v == null || v.trim().length < 10 ? 'Valid phone number is required' : null,

@@ -13,7 +13,7 @@ import { ConfigService } from '../config/config.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { AuthManagerRepository } from './data/auth-manager.repository.js';
 import { AuthRepository, UserEntity } from './data/auth.repository.js';
-import { parseDeviceName } from './device-utils.js';
+import { normalizeAppId, parseDeviceName } from './device-utils.js';
 import { VerifyOtpDto } from './dto/verify-otp.dto.js';
 import { OtpService } from './otp.service.js';
 
@@ -22,11 +22,19 @@ export interface AuthTokens {
   refreshToken: string;
   tokenType: string;
   expiresIn: number;
+  deviceStatus?: {
+    deviceId: string;
+    isNewDevice: boolean;
+    isTrusted: boolean;
+    deviceName: string;
+  };
   user: {
     id: string;
     phone: string;
     email?: string | null;
     fullName?: string | null;
+    handle?: string | null;
+    isAutoName?: boolean;
     avatarUrl?: string | null;
     status: string;
     roles: string[];
@@ -44,7 +52,10 @@ export class TokenSessionService {
     @Optional() private readonly authManagerRepo?: AuthManagerRepository,
   ) {}
 
-  async verifyOtpAndLoadUser(dto: VerifyOtpDto): Promise<UserEntity> {
+  async verifyOtpAndLoadUser(
+    dto: VerifyOtpDto,
+    options?: { allowSelfSignup?: boolean },
+  ): Promise<UserEntity> {
     const phone = this.otpService.validateIndianPhone(dto.phone);
 
     if (!dto.code || !/^\d{6}$/.test(dto.code)) {
@@ -70,7 +81,12 @@ export class TokenSessionService {
     // result === 1: Verification succeeded and challenge consumed atomically!
     let user = await this.authRepo.findUserByPhone(phone);
     if (!user) {
-      if (this.authManagerRepo) {
+      if (options?.allowSelfSignup === false) {
+        throw new ForbiddenException(
+          'No account found for this phone number. Self-registration is currently disabled.',
+        );
+      }
+      if (options?.allowSelfSignup === undefined && this.authManagerRepo) {
         const settings = await this.authManagerRepo.getSettings();
         if (!settings.allowSelfSignup) {
           throw new ForbiddenException(
@@ -94,7 +110,13 @@ export class TokenSessionService {
   async issueSessionTokens(
     user: UserEntity,
     dto: Pick<VerifyOtpDto, 'deviceId' | 'platform'>,
-    meta?: { ipAddress?: string | null; userAgent?: string | null; loginMethod?: string },
+    meta?: {
+      ipAddress?: string | null;
+      userAgent?: string | null;
+      loginMethod?: string;
+      appId?: string;
+      trustDevice?: boolean;
+    },
   ): Promise<AuthTokens> {
     const platform = dto.platform || 'ANDROID';
     const deviceId =
@@ -105,18 +127,48 @@ export class TokenSessionService {
 
     await this.markSessionActive(user.id, deviceId, sid);
 
+    let deviceStatus: AuthTokens['deviceStatus'] = {
+      deviceId,
+      isNewDevice: false,
+      isTrusted: false,
+      deviceName: parseDeviceName(meta?.userAgent, platform),
+    };
+
     if (this.authManagerRepo) {
-      const { evictedDevices } = await this.authManagerRepo.recordDeviceWithMetadata({
+      const recorded = await this.authManagerRepo.recordDeviceWithMetadata({
         userId: user.id,
         deviceId,
+        appId: meta?.appId || 'default',
         platform,
         refreshToken,
         deviceName: parseDeviceName(meta?.userAgent, platform),
         ipAddress: meta?.ipAddress || null,
         userAgent: meta?.userAgent || null,
         loginMethod: meta?.loginMethod || 'PHONE_OTP',
+        trustDevice: meta?.trustDevice,
       });
-      for (const evicted of evictedDevices) {
+      deviceStatus = {
+        deviceId,
+        isNewDevice: recorded.isNewDevice,
+        isTrusted: recorded.isTrusted,
+        deviceName: recorded.deviceName,
+      };
+      if (recorded.isNewDevice) {
+        await this.authManagerRepo.recordSecurityEvent({
+          userId: user.id,
+          appId: meta?.appId || 'default',
+          deviceId,
+          eventType: 'NEW_DEVICE_LOGIN',
+          ipAddress: meta?.ipAddress || null,
+          userAgent: meta?.userAgent || null,
+          metadata: {
+            platform,
+            deviceName: recorded.deviceName,
+            loginMethod: meta?.loginMethod || 'PHONE_OTP',
+          },
+        });
+      }
+      for (const evicted of recorded.evictedDevices) {
         await this.invalidateDeviceSession(user.id, evicted.deviceId, evicted.sessionTokenHash);
       }
     } else {
@@ -128,6 +180,7 @@ export class TokenSessionService {
       refreshToken,
       tokenType: 'Bearer',
       expiresIn: 900,
+      deviceStatus,
       user,
     };
   }
@@ -136,16 +189,19 @@ export class TokenSessionService {
     user: any,
     meta: {
       deviceId?: string;
+      appId?: string;
       platform?: string;
       ipAddress?: string | null;
       userAgent?: string | null;
       loginMethod: string;
       refreshToken?: string | null;
+      trustDevice?: boolean;
     },
   ): Promise<{
     sessionToken: string;
     expiresIn: number;
     deviceId: string;
+    deviceStatus?: AuthTokens['deviceStatus'];
     user: AuthTokens['user'];
   }> {
     const platform = meta.platform || 'WEB';
@@ -186,6 +242,7 @@ export class TokenSessionService {
       status: user.status,
       roles: Array.isArray(user.roles) ? user.roles : ['CUSTOMER'],
       deviceId,
+      appId: normalizeAppId(meta.appId),
       platform,
       issuedAt,
       expiresAt: expiresAt.getTime(),
@@ -199,10 +256,18 @@ export class TokenSessionService {
     }
     await this.redis.del(`device:revoked:${user.id}:${deviceId}`);
 
+    let deviceStatus: AuthTokens['deviceStatus'] = {
+      deviceId,
+      isNewDevice: false,
+      isTrusted: false,
+      deviceName: parseDeviceName(meta.userAgent, platform),
+    };
+
     if (this.authManagerRepo) {
-      const { evictedDevices } = await this.authManagerRepo.recordDeviceWithMetadata({
+      const recorded = await this.authManagerRepo.recordDeviceWithMetadata({
         userId: user.id,
         deviceId,
+        appId: meta.appId || 'default',
         platform,
         refreshToken: meta.refreshToken || null,
         sessionTokenHash: tokenHash,
@@ -211,8 +276,30 @@ export class TokenSessionService {
         ipAddress: meta.ipAddress || null,
         userAgent: meta.userAgent || null,
         loginMethod: meta.loginMethod,
+        trustDevice: meta.trustDevice,
       });
-      for (const evicted of evictedDevices) {
+      deviceStatus = {
+        deviceId,
+        isNewDevice: recorded.isNewDevice,
+        isTrusted: recorded.isTrusted,
+        deviceName: recorded.deviceName,
+      };
+      if (recorded.isNewDevice) {
+        await this.authManagerRepo.recordSecurityEvent({
+          userId: user.id,
+          appId: meta.appId || 'default',
+          deviceId,
+          eventType: 'NEW_DEVICE_LOGIN',
+          ipAddress: meta.ipAddress || null,
+          userAgent: meta.userAgent || null,
+          metadata: {
+            platform,
+            deviceName: recorded.deviceName,
+            loginMethod: meta.loginMethod,
+          },
+        });
+      }
+      for (const evicted of recorded.evictedDevices) {
         await this.invalidateDeviceSession(user.id, evicted.deviceId, evicted.sessionTokenHash);
       }
     }
@@ -221,11 +308,14 @@ export class TokenSessionService {
       sessionToken,
       expiresIn: ttlSeconds,
       deviceId,
+      deviceStatus,
       user: {
         id: user.id,
         phone: user.phone || '',
         email: user.email || null,
         fullName: user.fullName || null,
+        handle: user.handle || null,
+        isAutoName: Boolean(user.isAutoName),
         avatarUrl: user.avatarUrl || null,
         status: user.status,
         roles: Array.isArray(user.roles) ? user.roles : ['CUSTOMER'],
@@ -324,12 +414,22 @@ export class TokenSessionService {
     }
 
     try {
-      const isRevoked = await this.redis.get(`token:revoked:${refreshTokenString}`);
+      const incomingHash = crypto.createHash('sha256').update(refreshTokenString).digest('hex');
+      const isRevoked =
+        (await this.redis.get(`token:revoked:${incomingHash}`)) ||
+        (await this.redis.get(`token:revoked:${refreshTokenString}`));
       if (isRevoked) {
         await this.authRepo.deleteDeviceSession(decoded.userId, targetDeviceId);
         throw new UnauthorizedException(
           'Refresh token reuse detected. Session terminated for security.',
         );
+      }
+
+      const isDeviceRevoked = await this.redis.get(
+        `device:revoked:${decoded.userId}:${targetDeviceId}`,
+      );
+      if (isDeviceRevoked) {
+        throw new UnauthorizedException('Device session has been revoked');
       }
 
       const redisStatus = await this.redis.get(`user:status:${decoded.userId}`);
@@ -345,7 +445,6 @@ export class TokenSessionService {
         throw new ForbiddenException(`Account is ${user.status.toLowerCase()}`);
       }
 
-      const incomingHash = crypto.createHash('sha256').update(refreshTokenString).digest('hex');
       const deviceSession = await this.authRepo.getDeviceSession(user.id, targetDeviceId);
 
       if (!deviceSession) {
@@ -354,25 +453,30 @@ export class TokenSessionService {
 
       if (deviceSession.refresh_token_hash !== incomingHash) {
         await this.authRepo.deleteDeviceSession(user.id, targetDeviceId);
-        await this.redis.setex(`token:revoked:${refreshTokenString}`, 86400, 'REVOKED');
+        await this.redis.setex(`token:revoked:${incomingHash}`, 86400, 'REVOKED');
         throw new UnauthorizedException(
           'Refresh token reuse detected. Session terminated for security.',
         );
       }
 
-      await this.redis.setex(`token:revoked:${refreshTokenString}`, 86400, 'REVOKED');
+      await this.redis.setex(`token:revoked:${incomingHash}`, 86400, 'REVOKED');
 
       const sid = crypto.randomUUID();
       const newAccessToken = this.generateAccessToken(user, targetDeviceId, sid);
       const newRefreshToken = this.generateRefreshToken(user, targetDeviceId);
       await this.markSessionActive(user.id, targetDeviceId, sid);
 
-      await this.authRepo.recordDeviceSession(
-        user.id,
-        targetDeviceId,
-        (deviceSession as { platform?: string }).platform || 'ANDROID',
-        newRefreshToken,
-      );
+      const platform = (deviceSession as { platform?: string }).platform || 'ANDROID';
+      if (this.authManagerRepo) {
+        await this.authManagerRepo.recordDeviceWithMetadata({
+          userId: user.id,
+          deviceId: targetDeviceId,
+          platform,
+          refreshToken: newRefreshToken,
+        });
+      } else {
+        await this.authRepo.recordDeviceSession(user.id, targetDeviceId, platform, newRefreshToken);
+      }
 
       return {
         accessToken: newAccessToken,
@@ -403,7 +507,8 @@ export class TokenSessionService {
     }
 
     if (refreshToken) {
-      await this.redis.setex(`token:revoked:${refreshToken}`, 86400, 'REVOKED');
+      const refreshHash = crypto.createHash('sha256').update(refreshToken).digest('hex');
+      await this.redis.setex(`token:revoked:${refreshHash}`, 86400, 'REVOKED');
     }
 
     let sessionTokenHash: string | null = null;

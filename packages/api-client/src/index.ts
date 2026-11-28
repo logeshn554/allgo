@@ -1,7 +1,12 @@
+export * from './auth.js';
+export * from './device-id.js';
+import { getOrCreateWebDeviceId } from './device-id.js';
+
 export interface ApiClientConfig {
   baseUrl: string;
   role?: 'ADMIN' | 'CUSTOMER' | 'MERCHANT' | 'PARTNER';
   client?: 'web' | 'mobile';
+  appId?: string;
   getAuthToken?: () => string | null | Promise<string | null>;
   onUnauthorized?: () => void;
   credentials?: RequestCredentials;
@@ -11,6 +16,15 @@ export function getCookie(name: string): string | null {
   if (typeof document === 'undefined') return null;
   const match = document.cookie.match(new RegExp(`(^|;\\s*)(${name})=([^;]*)`));
   return match && typeof match[3] === 'string' ? decodeURIComponent(match[3]) : null;
+}
+
+export function getCsrfCookieName(appId?: string | null): string {
+  const normalized = (appId || 'default').trim().toLowerCase();
+  if (!normalized || normalized === 'default' || normalized === 'admin') {
+    return 'allgo_csrf_token';
+  }
+  const safe = normalized.replace(/[^a-z0-9_-]/g, '');
+  return safe ? `allgo_csrf_${safe}` : 'allgo_csrf_token';
 }
 
 export function sanitizeApiErrorMessage(
@@ -115,6 +129,16 @@ export function createApiClient(config: ApiClientConfig) {
     }
     if (config.client) {
       headers['X-AllGo-Client'] = config.client;
+    }
+    if (config.appId) {
+      headers['X-AllGo-App'] = config.appId;
+    }
+    if (config.client === 'web' && typeof window !== 'undefined') {
+      headers['X-AllGo-Device-Id'] = getOrCreateWebDeviceId();
+      const csrfToken = getCookie(getCsrfCookieName(config.appId)) || getCookie('allgo_csrf_token');
+      if (csrfToken) {
+        headers['X-AllGo-CSRF'] = csrfToken;
+      }
     }
 
     if (config.getAuthToken) {

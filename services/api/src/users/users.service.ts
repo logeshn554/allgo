@@ -5,6 +5,11 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import {
+  isHandleTaken,
+  normalizeHandleInput,
+  validateHandle,
+} from '../common/utils/name-generator.js';
 import { DatabaseService } from '../database/database.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { UserRepository } from './data/user.repository.js';
@@ -15,6 +20,12 @@ export interface UserSummary {
   phone: string;
   email?: string;
   fullName?: string;
+  handle?: string | null;
+  bio?: string | null;
+  avatarUrl?: string | null;
+  bannerUrl?: string | null;
+  isPublicProfile?: boolean;
+  isAutoName?: boolean;
   status: string;
   roles: string[];
   defaultLanguage: string;
@@ -36,9 +47,122 @@ export class UsersService {
   async updateUserProfile(userId: string, dto: UpdateProfileDto): Promise<UserSummary> {
     return this.userRepo.updateUserProfile(userId, {
       fullName: dto.fullName,
+      handle: dto.handle,
+      bio: dto.bio,
+      avatarUrl: dto.avatarUrl,
+      bannerUrl: dto.bannerUrl,
+      isPublicProfile: dto.isPublicProfile,
       defaultLanguage: dto.defaultLanguage,
       email: dto.email,
     });
+  }
+
+  async checkHandleAvailability(
+    handle: string,
+    excludeUserId?: string,
+  ): Promise<{ available: boolean; normalized: string; reason?: string }> {
+    const check = validateHandle(handle);
+    if (!check.valid) {
+      return {
+        available: false,
+        normalized: check.normalized,
+        reason: check.reason,
+      };
+    }
+
+    const taken = await isHandleTaken(
+      this.db,
+      check.normalized,
+      excludeUserId ? { table: 'users', id: excludeUserId } : undefined,
+    );
+    if (taken) {
+      return {
+        available: false,
+        normalized: check.normalized,
+        reason: 'This handle is already taken.',
+      };
+    }
+
+    return {
+      available: true,
+      normalized: check.normalized,
+    };
+  }
+
+  async getPublicProfileByHandle(rawHandle: string) {
+    const handle = normalizeHandleInput(rawHandle);
+    if (!handle) {
+      throw new NotFoundException('User not found.');
+    }
+
+    const res = await this.db.query(
+      `SELECT id, full_name, handle, bio, avatar_url, banner_url, is_public_profile, created_at
+       FROM users
+       WHERE LOWER(handle) = LOWER($1) AND status = 'ACTIVE'
+       LIMIT 1;`,
+      [handle],
+    );
+
+    if (res.rows.length === 0) {
+      throw new NotFoundException(`Profile @${handle} not found.`);
+    }
+
+    const row = res.rows[0];
+    if (row.is_public_profile === false) {
+      return {
+        id: row.id,
+        handle: row.handle,
+        fullName: row.full_name || 'AllGo Member',
+        avatarUrl: row.avatar_url || null,
+        isPublicProfile: false,
+        createdAt: row.created_at,
+        subscriptions: [],
+      };
+    }
+
+    let subscriptions: any[] = [];
+    try {
+      const subRes = await this.db.query(
+        `SELECT cs.id, cs.target_type, cs.merchant_id, cs.outlet_id, cs.created_at,
+                COALESCE(m.trade_name, m.business_name, o.outlet_name) AS name,
+                COALESCE(m.handle, o.handle) AS channel_handle,
+                COALESCE(m.logo_url, '') AS logo_url,
+                COALESCE(m.is_verified, FALSE) AS is_verified,
+                COALESCE(m.subscriber_count, o.subscriber_count, 0) AS subscriber_count
+         FROM customer_subscriptions cs
+         LEFT JOIN merchants m ON m.id = cs.merchant_id
+         LEFT JOIN outlets o ON o.id = cs.outlet_id
+         WHERE cs.customer_id = $1
+         ORDER BY cs.created_at DESC
+         LIMIT 24;`,
+        [row.id],
+      );
+      subscriptions = subRes.rows.map((s: any) => ({
+        id: s.id,
+        targetType: s.target_type,
+        targetId: s.target_type === 'MERCHANT' ? s.merchant_id : s.outlet_id,
+        name: s.name,
+        handle: s.channel_handle,
+        logoUrl: s.logo_url || null,
+        isVerified: Boolean(s.is_verified),
+        subscriberCount: Number(s.subscriber_count || 0),
+        subscribedAt: s.created_at,
+      }));
+    } catch {
+      subscriptions = [];
+    }
+
+    return {
+      id: row.id,
+      handle: row.handle,
+      fullName: row.full_name || 'AllGo Member',
+      bio: row.bio || null,
+      avatarUrl: row.avatar_url || null,
+      bannerUrl: row.banner_url || null,
+      isPublicProfile: true,
+      createdAt: row.created_at,
+      subscriptions,
+    };
   }
 
   async listUsers(
@@ -98,7 +222,9 @@ export class UsersService {
   async getUserById(id: string): Promise<UserSummary> {
     try {
       const res = await this.db.query(
-        `SELECT u.id, u.phone, u.email, u.full_name, u.status, u.default_language, u.created_at,
+        `SELECT u.id, u.phone, u.email, u.full_name, u.handle, u.bio,
+                u.avatar_url, u.banner_url, u.is_public_profile, u.is_auto_name,
+                u.status, u.default_language, u.created_at,
                 COALESCE(json_agg(r.name) FILTER (WHERE r.name IS NOT NULL), '[]') as roles
          FROM users u
          LEFT JOIN user_roles ur ON ur.user_id = u.id
@@ -118,6 +244,12 @@ export class UsersService {
         phone: row.phone,
         email: row.email,
         fullName: row.full_name,
+        handle: row.handle || null,
+        bio: row.bio || null,
+        avatarUrl: row.avatar_url || null,
+        bannerUrl: row.banner_url || null,
+        isPublicProfile: row.is_public_profile ?? true,
+        isAutoName: Boolean(row.is_auto_name),
         status: row.status,
         roles: Array.isArray(row.roles) ? row.roles : ['CUSTOMER'],
         defaultLanguage: row.default_language,

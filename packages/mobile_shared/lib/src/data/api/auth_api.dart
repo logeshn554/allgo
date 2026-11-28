@@ -32,8 +32,9 @@ class AuthApi {
     }
   }
 
-  Future<AuthTokens> verifyOtp(String phone, String code, {String? platform}) async {
+  Future<AuthTokens> verifyOtp(String phone, String code, {String? platform, bool trustDevice = true}) async {
     try {
+      final deviceId = await base.tokenStorage.getOrCreateDeviceId();
       final url = Uri.parse('${base.base.baseUrl}/v1/auth/otp/verify');
       final response = await base.httpClient.post(
         url,
@@ -41,6 +42,8 @@ class AuthApi {
         body: jsonEncode({
           'phone': phone,
           'code': code,
+          'deviceId': deviceId,
+          'trustDevice': trustDevice,
           'platform': platform ?? 'ANDROID',
         }),
       ).timeout(const Duration(seconds: 8));
@@ -125,15 +128,47 @@ class AuthApi {
 
   Future<void> logout() async {
     final token = await base.tokenStorage.getAccessToken();
+    final refreshToken = await base.tokenStorage.getRefreshToken();
     if (token != null) {
       try {
         final url = Uri.parse('${base.base.baseUrl}/v1/auth/logout');
-        await base.httpClient.post(url, headers: base.buildHeaders(token: token));
+        await base.httpClient.post(
+          url,
+          headers: base.buildHeaders(token: token),
+          body: jsonEncode({
+            if (refreshToken != null) 'refreshToken': refreshToken,
+          }),
+        );
       } catch (_) {
         // Continue clearing local tokens on network failure
       }
     }
     await base.tokenStorage.clearTokens();
+  }
+
+  Future<AuthTokens?> refreshTokens() async {
+    final refreshToken = await base.tokenStorage.getRefreshToken();
+    if (refreshToken == null || refreshToken.isEmpty) return null;
+    try {
+      final deviceId = await base.tokenStorage.getOrCreateDeviceId();
+      final url = Uri.parse('${base.base.baseUrl}/v1/auth/refresh');
+      final response = await base.httpClient.post(
+        url,
+        headers: base.buildHeaders(requiresAuth: false),
+        body: jsonEncode({
+          'refreshToken': refreshToken,
+          'deviceId': deviceId,
+        }),
+      ).timeout(const Duration(seconds: 8));
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final tokens = AuthTokens.fromJson(data);
+        await base.tokenStorage.saveTokens(tokens);
+        return tokens;
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<User> updateProfile({
@@ -200,11 +235,41 @@ class AuthApi {
       final url = Uri.parse('${base.base.baseUrl}/v1/auth/sessions');
       final response = await base.httpClient.get(url, headers: base.buildHeaders(token: token));
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        final list = jsonDecode(response.body) as List<dynamic>;
+        final decoded = jsonDecode(response.body);
+        final List<dynamic> list = decoded is Map<String, dynamic>
+            ? (decoded['sessions'] as List<dynamic>? ?? [])
+            : (decoded as List<dynamic>);
         return list.map((e) => e as Map<String, dynamic>).toList();
       }
     } catch (_) {}
     return [];
+  }
+
+  Future<void> trustDevice(String deviceId) async {
+    final token = await base.tokenStorage.getAccessToken();
+    if (token == null) return;
+    try {
+      final url = Uri.parse('${base.base.baseUrl}/v1/auth/sessions/$deviceId/trust');
+      await base.httpClient.post(url, headers: base.buildHeaders(token: token));
+    } catch (_) {}
+  }
+
+  Future<void> untrustDevice(String deviceId) async {
+    final token = await base.tokenStorage.getAccessToken();
+    if (token == null) return;
+    try {
+      final url = Uri.parse('${base.base.baseUrl}/v1/auth/sessions/$deviceId/trust');
+      await base.httpClient.delete(url, headers: base.buildHeaders(token: token));
+    } catch (_) {}
+  }
+
+  Future<void> revokeOtherDeviceSessions() async {
+    final token = await base.tokenStorage.getAccessToken();
+    if (token == null) return;
+    try {
+      final url = Uri.parse('${base.base.baseUrl}/v1/auth/sessions/others');
+      await base.httpClient.delete(url, headers: base.buildHeaders(token: token));
+    } catch (_) {}
   }
 
   Future<void> revokeDeviceSession(String deviceId) async {

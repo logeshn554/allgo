@@ -83,25 +83,40 @@ class _PrivacySecurityScreenState extends ConsumerState<PrivacySecurityScreen> {
               decoration: BoxDecoration(color: AllGoColors.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: AllGoColors.divider, width: 0.8)),
               child: Column(
                 children: [
-                  _buildSessionItem(device: 'This Mobile Device', location: 'Active Now', isCurrent: true),
-                  if (_deviceSessions.isNotEmpty) ...[
-                    ..._deviceSessions.map((s) => Column(
-                      children: [
-                        const Divider(height: 24),
-                        _buildSessionItem(
-                          device: '${s['platform'] ?? 'Device'}: ${s['device_id'] ?? 'Mobile'}',
-                          location: 'Last active: ${s['last_active_at'] ?? 'Recently'}',
-                          isCurrent: false,
-                          onRevoke: () async {
-                            if (s['device_id'] != null) {
-                              await ref.read(apiClientProvider).revokeDeviceSession(s['device_id'].toString());
-                              _loadSecurityPreferences();
-                            }
-                          },
-                        ),
-                      ],
-                    )),
-                  ],
+                  if (_deviceSessions.isEmpty)
+                    _buildSessionItem(device: 'This Mobile Device', location: 'Active Now', isCurrent: true)
+                  else
+                    ..._deviceSessions.asMap().entries.map((entry) {
+                      final idx = entry.key;
+                      final s = entry.value;
+                      final deviceId = (s['deviceId'] ?? s['device_id'] ?? '').toString();
+                      final deviceName = (s['deviceName'] ?? s['platform'] ?? 'Mobile Device').toString();
+                      final isCurrent = s['isCurrent'] == true;
+                      final isTrusted = s['isTrusted'] == true;
+                      final lastActive = (s['lastActiveAt'] ?? s['last_active_at'] ?? 'Recently').toString();
+                      final ip = (s['ipAddress'] ?? '').toString();
+                      final subtitle = [
+                        if (isTrusted) 'Known & Trusted' else 'Unverified',
+                        if (ip.isNotEmpty) ip,
+                        'Active: $lastActive',
+                      ].join(' · ');
+                      return Column(
+                        children: [
+                          if (idx > 0) const Divider(height: 24),
+                          _buildSessionItem(
+                            device: deviceName,
+                            location: subtitle,
+                            isCurrent: isCurrent,
+                            onRevoke: !isCurrent && deviceId.isNotEmpty
+                                ? () async {
+                                    await ref.read(apiClientProvider).revokeDeviceSession(deviceId);
+                                    _loadSecurityPreferences();
+                                  }
+                                : null,
+                          ),
+                        ],
+                      );
+                    }),
                 ],
               ),
             ),

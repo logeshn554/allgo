@@ -162,9 +162,9 @@ export function UserIdentitiesCard({ userId }: { userId: string }) {
             onChange={(e) => setAccountId(e.target.value)}
             placeholder={
               provider === 'phone'
-                ? '+919876543210'
+                ? 'Enter mobile number'
                 : provider === 'email'
-                  ? 'user@example.com'
+                  ? 'Enter email address'
                   : 'Provider Account ID / sub'
             }
             className="flex-1"

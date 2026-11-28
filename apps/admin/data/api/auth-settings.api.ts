@@ -16,6 +16,36 @@ export interface AuthSettings {
   updatedAt: string;
 }
 
+export interface AppAuthSettings {
+  appId: string;
+  displayName: string;
+  phoneEnabled: boolean;
+  emailEnabled: boolean;
+  passwordEnabled: boolean;
+  otpEnabled: boolean;
+  oauthEnabled: boolean;
+  allowedOAuthProviders: string[];
+  allowSelfSignup: boolean;
+  twoFactorPolicy: TwoFactorPolicy;
+  twoStepMethods: Array<'totp' | 'phone_otp' | 'email_otp'>;
+  updatedAt: string;
+}
+
+export interface UserAppCredential {
+  id: string;
+  userId: string;
+  appId: string;
+  hasPassword: boolean;
+  twoFactorEnabled: boolean;
+  twoFactorMethod: 'TOTP' | 'PHONE_OTP' | 'EMAIL_OTP' | null;
+  twoFactorEnabledAt: string | null;
+  backupCodesRemaining: number;
+  lastLoginAt: string | null;
+  lastLoginMethod: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AuthProviderConfig {
   id: string;
   slug: string;
@@ -71,6 +101,36 @@ export const authSettingsApi = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
+
+  listAppSettings: () => adminFetch<{ apps: AppAuthSettings[] }>('/v1/admin/auth/apps'),
+
+  updateAppSettings: (appId: string, patch: Partial<AppAuthSettings>) =>
+    adminFetch<AppAuthSettings>(`/v1/admin/auth/apps/${encodeURIComponent(appId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  listUserAppCredentials: (userId: string) =>
+    adminFetch<{ apps: UserAppCredential[] }>(
+      `/v1/admin/auth/users/${encodeURIComponent(userId)}/apps`,
+    ),
+
+  setUserAppPassword: (userId: string, appId: string, password: string) =>
+    adminFetch<{ success: boolean; appId: string; hasPassword: boolean }>(
+      `/v1/admin/auth/users/${encodeURIComponent(userId)}/apps/${encodeURIComponent(appId)}/password`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ password }),
+      },
+    ),
+
+  resetUserAppTwoFactor: (userId: string, appId: string) =>
+    adminFetch<{ success: boolean }>(
+      `/v1/admin/auth/users/${encodeURIComponent(userId)}/apps/${encodeURIComponent(appId)}/2fa`,
+      {
+        method: 'DELETE',
+      },
+    ),
 
   listProviders: () => adminFetch<{ providers: AuthProviderConfig[] }>('/v1/admin/auth/providers'),
 

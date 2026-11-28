@@ -1,31 +1,51 @@
 'use client';
 
+import { AdminDataView } from '@/components/common/AdminDataView';
 import { authSettingsApi } from '@/data/api';
 import { adminApi } from '@/lib/api-client';
 import {
+  Badge,
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Input,
   Label,
-  StatusBadge,
-} from '@allgo/ui';
-import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Separator,
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  StatusBadge,
 } from '@allgo/ui';
-import { Button } from '@allgo/ui';
-import { Input } from '@allgo/ui';
-import { Badge } from '@allgo/ui';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@allgo/ui';
+import { MoreVerticalIcon, UserAccountIcon, ViewIcon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import type { ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+const USER_CREATE_ROLE_ITEMS = {
+  CUSTOMER: 'Customer',
+  MERCHANT: 'Merchant',
+  DELIVERY_PARTNER: 'Delivery Partner',
+  CITY_OPS: 'City Operations',
+  ADMIN: 'System Administrator',
+};
 
 const USER_ROLE_ITEMS = {
   ALL: 'All Roles',
@@ -56,6 +76,7 @@ export default function UsersDirectoryPage() {
 
   // Create User Dialog
   const [showCreate, setShowCreate] = useState(false);
+  const [selectedUser, setSelectedUser] = useState<any | null>(null);
   const [createEmail, setCreateEmail] = useState('');
   const [createPhone, setCreatePhone] = useState('');
   const [createPassword, setCreatePassword] = useState('');
@@ -63,7 +84,7 @@ export default function UsersDirectoryPage() {
   const [createRole, setCreateRole] = useState('CUSTOMER');
   const [creating, setCreating] = useState(false);
 
-  const fetchUsers = async () => {
+  const fetchUsers = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
@@ -74,159 +95,202 @@ export default function UsersDirectoryPage() {
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchUsers();
   }, [selectedRole, selectedStatus]);
 
-  const filteredUsers = users.filter((u) =>
-    phoneSearch
-      ? u.phone?.includes(phoneSearch) ||
-        u.fullName?.toLowerCase().includes(phoneSearch.toLowerCase())
-      : true,
+  useEffect(() => {
+    void fetchUsers();
+  }, [fetchUsers]);
+
+  const columns = useMemo<ColumnDef<any>[]>(
+    () => [
+      {
+        accessorKey: 'fullName',
+        header: 'User / Phone',
+        cell: ({ row }) => {
+          const u = row.original;
+          return (
+            <div>
+              <div className="font-semibold text-foreground">{u.fullName || 'Registered User'}</div>
+              <div className="text-xs text-muted-foreground">{u.phone || u.email || u.id}</div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: 'roles',
+        header: 'Assigned Roles',
+        cell: ({ row }) => (
+          <div className="flex gap-1 flex-wrap">
+            {(row.original.roles || []).map((r: string) => (
+              <Badge key={r} variant="secondary" className="text-xs">
+                {r}
+              </Badge>
+            ))}
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: 'Status',
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      },
+      {
+        accessorKey: 'createdAt',
+        header: 'Registered Date',
+        cell: ({ row }) => (
+          <span className="text-muted-foreground text-xs">
+            {row.original.createdAt ? new Date(row.original.createdAt).toLocaleDateString() : '—'}
+          </span>
+        ),
+      },
+      {
+        id: 'actions',
+        header: () => <div className="text-end">Actions</div>,
+        cell: ({ row }) => {
+          const u = row.original;
+          return (
+            <div className="flex items-center justify-end gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => setSelectedUser(u)}
+              >
+                <HugeiconsIcon icon={ViewIcon} strokeWidth={2} className="size-3.5" />
+                <span>View</span>
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" />}>
+                  <HugeiconsIcon icon={MoreVerticalIcon} strokeWidth={2} className="size-4" />
+                  <span className="sr-only">User actions</span>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => setSelectedUser(u)}>
+                    <HugeiconsIcon icon={ViewIcon} strokeWidth={2} className="size-4" />
+                    Quick View
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem render={<Link href={`/admin/users/${u.id}`} />}>
+                    <HugeiconsIcon icon={UserAccountIcon} strokeWidth={2} className="size-4" />
+                    View Profile &amp; RBAC
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          );
+        },
+      },
+    ],
+    [],
   );
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            User Identity & Access Management
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Search cross-platform identities, review assigned RBAC roles, audit phone verification,
-            and suspend malicious users.
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setShowCreate(true)}>
-            Create User
-          </Button>
-          <Button onClick={fetchUsers}>Refresh Directory</Button>
-        </div>
-      </div>
-
-      {/* Search and Filters */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <Input
-          type="text"
-          placeholder="Search by phone number or name..."
-          value={phoneSearch}
-          onChange={(e) => setPhoneSearch(e.target.value)}
-          className="max-w-md"
-        />
-        <Select
-          value={selectedRole || 'ALL'}
-          items={USER_ROLE_ITEMS}
-          onValueChange={(val) => setSelectedRole(val === 'ALL' ? '' : (val ?? ''))}
-        >
-          <SelectTrigger className="w-[180px]">
-            <SelectValue placeholder="All Roles" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="ALL">All Roles</SelectItem>
-              <SelectItem value="CUSTOMER">Customer</SelectItem>
-              <SelectItem value="MERCHANT">Merchant</SelectItem>
-              <SelectItem value="DELIVERY_PARTNER">Delivery Partner</SelectItem>
-              <SelectItem value="ADMIN">System Administrator</SelectItem>
-              <SelectItem value="CITY_OPS">City Operations Dispatcher</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <Select
-          value={selectedStatus || 'ALL'}
-          items={USER_STATUS_ITEMS}
-          onValueChange={(val) => setSelectedStatus(val === 'ALL' ? '' : (val ?? ''))}
-        >
-          <SelectTrigger className="w-[180px]">
-            <SelectValue placeholder="All Statuses" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="ALL">All Statuses</SelectItem>
-              <SelectItem value="ACTIVE">Active</SelectItem>
-              <SelectItem value="SUSPENDED">Suspended</SelectItem>
-              <SelectItem value="BLOCKED">Blocked</SelectItem>
-              <SelectItem value="PENDING_VERIFICATION">Pending Verification</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </div>
-
-      {error && (
-        <div className="p-4 rounded-lg bg-destructive/10 text-destructive border border-destructive/20 text-sm">
-          {error}
-        </div>
-      )}
-
-      {/* Users Table */}
-      <div className="overflow-hidden rounded-md border border-border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>User / Phone</TableHead>
-              <TableHead>Assigned Roles</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Registered Date</TableHead>
-              <TableHead className="text-end">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              <TableRow>
-                <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">
-                  Loading user records...
-                </TableCell>
-              </TableRow>
-            ) : filteredUsers.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">
-                  No users found matching current filters.
-                </TableCell>
-              </TableRow>
-            ) : (
-              filteredUsers.map((u) => (
-                <TableRow key={u.id}>
-                  <TableCell>
-                    <div className="font-semibold text-foreground">
-                      {u.fullName || 'Registered User'}
+    <AdminDataView
+      title="User Identity & Access Management"
+      subtitle="Search cross-platform identities, review assigned RBAC roles, audit phone verification, and suspend malicious users."
+      onRefresh={fetchUsers}
+      refreshLabel="Refresh Directory"
+      headerActions={
+        <Button variant="outline" size="sm" onClick={() => setShowCreate(true)}>
+          Create User
+        </Button>
+      }
+      data={users}
+      columns={columns}
+      loading={loading}
+      error={error}
+      emptyMessage="No users found matching current filters."
+      itemLabel="users"
+      searchPlaceholder="Search by phone number, email, or name..."
+      searchValue={phoneSearch}
+      onSearchChange={setPhoneSearch}
+      searchPredicate={(u, q) =>
+        (u.phone || '').toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q) ||
+        (u.fullName || '').toLowerCase().includes(q)
+      }
+      filters={[
+        {
+          key: 'role',
+          value: selectedRole || 'ALL',
+          items: USER_ROLE_ITEMS,
+          onChange: (val) => setSelectedRole(val === 'ALL' ? '' : val),
+          placeholder: 'All Roles',
+          widthClassName: 'w-full sm:w-[190px]',
+        },
+        {
+          key: 'status',
+          value: selectedStatus || 'ALL',
+          items: USER_STATUS_ITEMS,
+          onChange: (val) => setSelectedStatus(val === 'ALL' ? '' : val),
+          placeholder: 'All Statuses',
+          widthClassName: 'w-full sm:w-[190px]',
+        },
+      ]}
+    >
+      <Sheet open={Boolean(selectedUser)} onOpenChange={(open) => !open && setSelectedUser(null)}>
+        <SheetContent side="right" className="sm:max-w-lg overflow-y-auto">
+          {selectedUser && (
+            <>
+              <SheetHeader>
+                <SheetTitle>{selectedUser.fullName || 'Registered User'}</SheetTitle>
+                <SheetDescription>
+                  User ID: <span className="font-mono">{selectedUser.id}</span>
+                </SheetDescription>
+              </SheetHeader>
+              <div className="px-6 space-y-5 text-sm">
+                <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50 border border-border">
+                  <span className="text-muted-foreground">Account Status</span>
+                  <StatusBadge status={selectedUser.status} />
+                </div>
+                <Separator />
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <div className="text-xs text-muted-foreground">Phone Number</div>
+                    <div className="font-medium mt-0.5">{selectedUser.phone || '—'}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">Email Address</div>
+                    <div className="font-medium mt-0.5 truncate">{selectedUser.email || '—'}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">Registered Date</div>
+                    <div className="font-medium mt-0.5">
+                      {selectedUser.createdAt
+                        ? new Date(selectedUser.createdAt).toLocaleString()
+                        : '—'}
                     </div>
-                    <div className="text-xs text-muted-foreground">{u.phone}</div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex gap-1 flex-wrap">
-                      {u.roles.map((r: string) => (
-                        <Badge key={r} variant="secondary" className="text-xs">
-                          {r}
-                        </Badge>
-                      ))}
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">Phone Verified</div>
+                    <div className="font-medium mt-0.5">
+                      {selectedUser.phoneVerified ? 'Yes' : 'No'}
                     </div>
-                  </TableCell>
-                  <TableCell>
-                    <StatusBadge status={u.status} />
-                  </TableCell>
-                  <TableCell className="text-muted-foreground text-xs">
-                    {new Date(u.createdAt).toLocaleDateString()}
-                  </TableCell>
-                  <TableCell className="text-end">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      nativeButton={false}
-                      render={<Link href={`/admin/users/${u.id}`} />}
-                    >
-                      View Profile & RBAC
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="text-xs text-muted-foreground">Assigned RBAC Roles</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(selectedUser.roles || []).map((r: string) => (
+                      <Badge key={r} variant="secondary">
+                        {r}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <SheetFooter className="border-t border-border mt-6 pt-4">
+                <Button
+                  nativeButton={false}
+                  render={<Link href={`/admin/users/${selectedUser.id}`} />}
+                >
+                  Open Full Profile &amp; RBAC
+                </Button>
+              </SheetFooter>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
 
       <Dialog open={showCreate} onOpenChange={setShowCreate}>
         <DialogContent>
@@ -282,11 +346,7 @@ export default function UsersDirectoryPage() {
             </div>
             <div className="space-y-1">
               <Label>Phone (E.164)</Label>
-              <Input
-                value={createPhone}
-                onChange={(e) => setCreatePhone(e.target.value)}
-                placeholder="+919876543210"
-              />
+              <Input value={createPhone} onChange={(e) => setCreatePhone(e.target.value)} />
             </div>
             <div className="space-y-1">
               <Label>Password (optional)</Label>
@@ -299,7 +359,11 @@ export default function UsersDirectoryPage() {
             </div>
             <div className="space-y-1">
               <Label>Initial Role</Label>
-              <Select value={createRole} onValueChange={(v) => v && setCreateRole(v)}>
+              <Select
+                value={createRole}
+                items={USER_CREATE_ROLE_ITEMS}
+                onValueChange={(v) => v && setCreateRole(v)}
+              >
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
@@ -323,6 +387,6 @@ export default function UsersDirectoryPage() {
           </form>
         </DialogContent>
       </Dialog>
-    </div>
+    </AdminDataView>
   );
 }

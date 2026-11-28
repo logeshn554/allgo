@@ -1,6 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import {
+  generateUniqueHandle,
+  isHandleTaken,
+  validateHandle,
+} from '../../common/utils/name-generator.js';
 import { DatabaseService } from '../../database/database.service.js';
 import { RegisterMerchantDto } from '../dto/register-merchant.dto.js';
+import { UpdateMerchantChannelDto } from '../dto/update-merchant-channel.dto.js';
 
 @Injectable()
 export class MerchantRepository {
@@ -69,15 +75,17 @@ export class MerchantRepository {
   }
 
   async insertMerchant(userId: string, dto: RegisterMerchantDto): Promise<any> {
+    const handle = await generateUniqueHandle(this.db, dto.businessName, 'brand');
     const res = await this.db.query(
       `INSERT INTO merchants (
-         owner_id, business_name, trade_name, merchant_type, pan_number, gstin,
+         owner_id, business_name, trade_name, handle, merchant_type, pan_number, gstin,
          fssai_license_number, bank_account_number, bank_ifsc, bank_beneficiary_name, status
-       ) VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, 'SUBMITTED')
+       ) VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'SUBMITTED')
        RETURNING *;`,
       [
         userId,
         dto.businessName,
+        handle,
         dto.merchantType,
         dto.panNumber,
         dto.gstin || null,
@@ -85,6 +93,51 @@ export class MerchantRepository {
         dto.bankAccountNumber,
         dto.bankIfsc,
         dto.bankBeneficiaryName,
+      ],
+    );
+    return res.rows[0];
+  }
+
+  async updateMerchantChannel(merchantId: string, dto: UpdateMerchantChannelDto): Promise<any> {
+    let normalizedHandle: string | null = null;
+    if (dto.handle !== undefined) {
+      const check = validateHandle(dto.handle);
+      if (!check.valid) {
+        throw new BadRequestException(check.reason || 'Invalid handle');
+      }
+      const taken = await isHandleTaken(this.db, check.normalized, {
+        table: 'merchants',
+        id: merchantId,
+      });
+      if (taken) {
+        throw new ConflictException(`Handle "@${check.normalized}" is already taken.`);
+      }
+      normalizedHandle = check.normalized;
+    }
+
+    const res = await this.db.query(
+      `UPDATE merchants
+       SET handle = COALESCE($2, handle),
+           brand_tagline = COALESCE($3, brand_tagline),
+           description = COALESCE($4, description),
+           logo_url = COALESCE($5, logo_url),
+           banner_url = COALESCE($6, banner_url),
+           website_url = COALESCE($7, website_url),
+           social_links = COALESCE($8::jsonb, social_links),
+           category_tags = COALESCE($9::text[], category_tags),
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING *;`,
+      [
+        merchantId,
+        normalizedHandle,
+        dto.brandTagline !== undefined ? dto.brandTagline : null,
+        dto.description !== undefined ? dto.description : null,
+        dto.logoUrl !== undefined ? dto.logoUrl : null,
+        dto.bannerUrl !== undefined ? dto.bannerUrl : null,
+        dto.websiteUrl !== undefined ? dto.websiteUrl : null,
+        dto.socialLinks !== undefined ? JSON.stringify(dto.socialLinks) : null,
+        dto.categoryTags !== undefined ? dto.categoryTags : null,
       ],
     );
     return res.rows[0];

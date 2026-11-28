@@ -107,9 +107,9 @@ export class FirebaseAdminAuthService implements FirebaseAuthService {
   }
 
   private verifyMockToken(token: string): DecodedIdToken {
-    // Supports formats like "mock_uid_phone_+919876543210" or "mock_firebase_usr_123"
+    // Supports formats like "mock_uid_phone_<e164>" or "mock_firebase_usr_123"
     let uid = 'mock_firebase_user_123';
-    let phone = '+919876543210';
+    let phone = '';
 
     if (token.includes(':')) {
       const parts = token.split(':');

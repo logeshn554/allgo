@@ -38,7 +38,7 @@ export function OrderDetailDrawer({
 
   return (
     <Sheet open={!!selectedOrder} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="right" className="w-full sm:max-w-xl overflow-y-auto">
+      <SheetContent side="right">
         <SheetHeader className="space-y-1">
           <SheetTitle className="text-xl font-bold">
             Order #{selectedOrder.subOrderNumber}

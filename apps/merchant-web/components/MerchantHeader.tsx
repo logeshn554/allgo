@@ -1,5 +1,6 @@
 'use client';
 
+import { merchantApi } from '@/lib/api';
 import { Badge, Button } from '@allgo/ui';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -7,10 +8,24 @@ import { useEffect, useState } from 'react';
 
 export function MerchantHeader() {
   const pathname = usePathname();
-  const [hasToken, setHasToken] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
 
   useEffect(() => {
-    setHasToken(Boolean(localStorage.getItem('allgo_merchant_token')));
+    let active = true;
+    try {
+      localStorage.removeItem('allgo_merchant_token');
+    } catch {}
+    merchantApi
+      .getMe()
+      .then((user) => {
+        if (active) setAuthenticated(Boolean(user?.id));
+      })
+      .catch(() => {
+        if (active) setAuthenticated(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [pathname]);
 
   const navLinks = [
@@ -18,6 +33,7 @@ export function MerchantHeader() {
     { href: '/catalog', label: 'Catalog & CSV' },
     { href: '/hours', label: 'Hours & Closures' },
     { href: '/finance', label: 'Settlements' },
+    { href: '/channel', label: 'Brand Channel' },
   ];
 
   return (
@@ -51,13 +67,15 @@ export function MerchantHeader() {
         </div>
 
         <div className="flex items-center gap-2">
-          {hasToken ? (
+          {authenticated ? (
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                localStorage.removeItem('allgo_merchant_token');
-                setHasToken(false);
+              onClick={async () => {
+                try {
+                  await merchantApi.logout();
+                } catch {}
+                setAuthenticated(false);
                 window.location.href = '/login';
               }}
             >

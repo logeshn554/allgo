@@ -1,4 +1,15 @@
-import { Controller, Delete, Get, Param, Post, Query, Request, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Request,
+  UseGuards,
+} from '@nestjs/common';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { DiscoveryService } from './discovery.service.js';
 import { SearchQueryDto, SearchSuggestionsDto } from './dto/discovery.dto.js';
@@ -51,6 +62,7 @@ export class DiscoveryController {
 
   @Get('outlets')
   async listOutlets(
+    @Request() req: any,
     @Query('verticalType') verticalType?: string,
     @Query('latitude') latStr?: string,
     @Query('longitude') lngStr?: string,
@@ -59,7 +71,23 @@ export class DiscoveryController {
     const lat = latStr ? Number.parseFloat(latStr) : undefined;
     const lng = lngStr ? Number.parseFloat(lngStr) : undefined;
     const radiusKm = radiusKmStr ? Number.parseFloat(radiusKmStr) : 15.0;
-    return this.discoveryService.listOutlets(verticalType || 'FOOD', lat, lng, radiusKm);
+    let customerId: string | undefined;
+    if (req.headers?.authorization?.startsWith('Bearer ')) {
+      try {
+        const token = req.headers.authorization.substring(7);
+        const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString('utf8'));
+        customerId = payload.userId || payload.id;
+      } catch {
+        // Ignore unverified token for anonymous browse
+      }
+    }
+    return this.discoveryService.listOutlets(
+      verticalType || 'FOOD',
+      lat,
+      lng,
+      radiusKm,
+      customerId,
+    );
   }
 
   @Get('categories')
@@ -108,5 +136,90 @@ export class DiscoveryController {
     const customerId = req.user?.userId || req.user?.id;
     await this.discoveryService.recordStoreView(customerId, outletId);
     return { success: true };
+  }
+
+  @Get('resolve/:handle')
+  async resolveHandle(@Param('handle') handle: string) {
+    return this.discoveryService.resolveHandle(handle);
+  }
+
+  @Get('channels/:handle')
+  async getChannelByHandle(@Request() req: any, @Param('handle') handle: string) {
+    let customerId: string | undefined;
+    if (req.headers?.authorization?.startsWith('Bearer ')) {
+      try {
+        const token = req.headers.authorization.substring(7);
+        const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString('utf8'));
+        customerId = payload.userId || payload.id;
+      } catch {
+        // Ignore unverified token
+      }
+    }
+    return this.discoveryService.getChannelByHandle(handle, customerId);
+  }
+
+  @Get('subscriptions/feed')
+  @UseGuards(JwtAuthGuard)
+  async getSubscriptionsFeed(
+    @Request() req: any,
+    @Query('channelId') channelId?: string,
+    @Query('verticalType') verticalType?: string,
+    @Query('limit') limitStr?: string,
+  ) {
+    const customerId = req.user?.userId || req.user?.id;
+    const limit = limitStr ? Number.parseInt(limitStr, 10) : undefined;
+    return this.discoveryService.getSubscriptionsFeed(customerId, {
+      channelId,
+      verticalType,
+      limit,
+    });
+  }
+
+  @Get('subscriptions')
+  @UseGuards(JwtAuthGuard)
+  async listSubscriptions(@Request() req: any) {
+    const customerId = req.user?.userId || req.user?.id;
+    return this.discoveryService.listSubscriptions(customerId);
+  }
+
+  @Post('subscriptions')
+  @UseGuards(JwtAuthGuard)
+  async subscribe(
+    @Request() req: any,
+    @Body()
+    body: {
+      targetType?: 'MERCHANT' | 'OUTLET';
+      targetId: string;
+      notificationLevel?: 'ALL' | 'OFFERS' | 'NONE';
+    },
+  ) {
+    const customerId = req.user?.userId || req.user?.id;
+    return this.discoveryService.subscribe(customerId, {
+      targetType: body.targetType || 'OUTLET',
+      targetId: body.targetId,
+      notificationLevel: body.notificationLevel,
+    });
+  }
+
+  @Patch('subscriptions/:targetId/notifications')
+  @UseGuards(JwtAuthGuard)
+  async updateSubscriptionNotifications(
+    @Request() req: any,
+    @Param('targetId') targetId: string,
+    @Body() body: { notificationLevel: 'ALL' | 'OFFERS' | 'NONE' },
+  ) {
+    const customerId = req.user?.userId || req.user?.id;
+    return this.discoveryService.updateSubscriptionNotifications(
+      customerId,
+      targetId,
+      body.notificationLevel,
+    );
+  }
+
+  @Delete('subscriptions/:targetId')
+  @UseGuards(JwtAuthGuard)
+  async unsubscribe(@Request() req: any, @Param('targetId') targetId: string) {
+    const customerId = req.user?.userId || req.user?.id;
+    return this.discoveryService.unsubscribe(customerId, targetId);
   }
 }

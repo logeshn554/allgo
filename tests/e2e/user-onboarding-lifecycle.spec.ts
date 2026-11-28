@@ -150,7 +150,7 @@ describe('Real-App Phone Authentication & 3-Role Onboarding Lifecycle', () => {
       }
 
       const webApps = [
-        'apps/customer-web/app/page.tsx',
+        'apps/customer-web/app/(public)/page.tsx',
         'apps/partner-web/app/page.tsx',
         'apps/merchant-web/app/page.tsx',
         'apps/hub-web/app/page.tsx',

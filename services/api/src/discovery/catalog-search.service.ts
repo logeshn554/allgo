@@ -45,7 +45,7 @@ export class CatalogSearchService {
 
     const [items, outlets, categories] = await Promise.all([
       this.discoveryRepo.searchItems(dto, rawQ, lat, lng, radiusKm, limit, offset),
-      this.discoveryRepo.searchOutlets(rawQ, lat, lng, radiusKm),
+      this.discoveryRepo.searchOutlets(rawQ, lat, lng, radiusKm, customerId),
       this.discoveryRepo.searchCategories(rawQ, vertical),
     ]);
 

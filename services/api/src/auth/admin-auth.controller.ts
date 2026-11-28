@@ -45,6 +45,18 @@ export class AdminAuthController {
     return this.authManagerRepo.updateSettings(body, req.user?.userId);
   }
 
+  @Get('apps')
+  @ApiOperation({ summary: 'List per-app authentication settings (Admin)' })
+  async listAppSettings() {
+    return { apps: await this.authManagerRepo.listAppSettings() };
+  }
+
+  @Patch('apps/:appId')
+  @ApiOperation({ summary: 'Update per-app authentication settings (Admin)' })
+  async updateAppSettings(@Param('appId') appId: string, @Body() body: any, @Req() req: any) {
+    return this.authManagerRepo.upsertAppSettings(appId, body, req.user?.userId);
+  }
+
   @Get('providers')
   @ApiOperation({ summary: 'List all configured OAuth/OIDC providers (Admin)' })
   async listProviders() {
@@ -136,6 +148,58 @@ export class AdminAuthController {
   @ApiOperation({ summary: 'Reset / disable 2FA for a user (Admin emergency override)' })
   async resetUserTwoFactor(@Param('userId') userId: string) {
     return this.twoFactorService.adminDisableTwoFactor(userId);
+  }
+
+  @Get('users/:userId/apps')
+  @ApiOperation({
+    summary: 'List per-app credentials (password/2FA/last login) for a user (Admin)',
+  })
+  async listUserAppCredentials(@Param('userId') userId: string) {
+    const credentials = await this.authManagerRepo.listUserAppCredentials(userId);
+    return {
+      apps: credentials.map((c) => ({
+        id: c.id,
+        userId: c.userId,
+        appId: c.appId,
+        hasPassword: Boolean(c.passwordHash),
+        twoFactorEnabled: c.twoFactorEnabled,
+        twoFactorMethod: c.twoFactorMethod,
+        twoFactorEnabledAt: c.twoFactorEnabledAt,
+        backupCodesRemaining: Array.isArray(c.twoFactorBackupCodesHash)
+          ? c.twoFactorBackupCodesHash.length
+          : 0,
+        lastLoginAt: c.lastLoginAt,
+        lastLoginMethod: c.lastLoginMethod,
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
+      })),
+    };
+  }
+
+  @Patch('users/:userId/apps/:appId/password')
+  @ApiOperation({ summary: 'Set or reset a per-app password for a user (Admin)' })
+  async setUserAppPassword(
+    @Param('userId') userId: string,
+    @Param('appId') appId: string,
+    @Body() body: { password?: string },
+  ) {
+    const password = String(body?.password || '');
+    if (password.length < 8) {
+      throw new BadRequestException('Password must be at least 8 characters.');
+    }
+    const hash = await this.emailAuthService.hashPassword(password);
+    const updated = await this.authManagerRepo.upsertUserAppPassword(userId, appId, hash);
+    return {
+      success: true,
+      appId: updated.appId,
+      hasPassword: Boolean(updated.passwordHash),
+    };
+  }
+
+  @Delete('users/:userId/apps/:appId/2fa')
+  @ApiOperation({ summary: 'Reset / disable per-app 2FA for a user (Admin)' })
+  async resetUserAppTwoFactor(@Param('userId') userId: string, @Param('appId') appId: string) {
+    return this.twoFactorService.adminDisableTwoFactor(userId, appId);
   }
 
   @Post('users')

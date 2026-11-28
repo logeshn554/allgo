@@ -3,6 +3,7 @@ import { ConfigService } from '../config/config.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { LocalOtpDeliveryAdapter } from './adapters/local-otp-delivery.adapter.js';
+import { AppAuthPolicyService, normalizeAppId } from './app-auth-policy.service.js';
 import { AuthManagerRepository } from './data/auth-manager.repository.js';
 import { AuthRepository, UserEntity } from './data/auth.repository.js';
 import { SendOtpDto } from './dto/send-otp.dto.js';
@@ -29,6 +30,7 @@ export class AuthService {
     @Optional() tokenSessionService?: TokenSessionService,
     @Optional() private readonly authManagerRepo?: AuthManagerRepository,
     @Optional() private readonly twoFactorService?: TwoFactorService,
+    @Optional() private readonly appPolicyService?: AppAuthPolicyService,
   ) {
     if (authRepo && otpService && tokenSessionService) {
       this.authRepo = authRepo;
@@ -53,8 +55,11 @@ export class AuthService {
   async sendOtp(
     dto: SendOtpDto,
     clientIp = '127.0.0.1',
+    rawAppId?: string,
   ): Promise<{ status: string; cooldownSeconds: number }> {
-    if (this.authManagerRepo) {
+    if (this.appPolicyService) {
+      await this.appPolicyService.assertPhoneOtpAllowed(rawAppId);
+    } else if (this.authManagerRepo) {
       const settings = await this.authManagerRepo.getSettings();
       if (!settings.phoneOtpEnabled) {
         throw new ForbiddenException('Phone OTP authentication is currently disabled.');
@@ -65,20 +70,36 @@ export class AuthService {
 
   async verifyOtp(
     dto: VerifyOtpDto,
-    meta?: { ipAddress?: string | null; userAgent?: string | null },
+    meta?: { ipAddress?: string | null; userAgent?: string | null; appId?: string },
   ): Promise<AuthTokens | TwoFactorChallengeResponse> {
+    const appId = normalizeAppId(meta?.appId);
+    if (this.appPolicyService) {
+      await this.appPolicyService.assertPhoneOtpAllowed(appId);
+    }
     if (this.twoFactorService && this.authManagerRepo) {
+      const policy = this.appPolicyService
+        ? await this.appPolicyService.getEffectivePolicy(appId)
+        : null;
       const settings = await this.authManagerRepo.getSettings();
-      if (!settings.phoneOtpEnabled) {
+      if (!(policy ? policy.phoneOtpEnabled : settings.phoneOtpEnabled)) {
         throw new ForbiddenException('Phone OTP authentication is currently disabled.');
       }
-      const user = await this.tokenSessionService.verifyOtpAndLoadUser(dto);
+      const user = await this.tokenSessionService.verifyOtpAndLoadUser(dto, {
+        allowSelfSignup: policy ? policy.allowSelfSignup : settings.allowSelfSignup,
+      });
       const extUser = await this.authManagerRepo.findUserById(user.id);
+      const appCred =
+        extUser && appId !== 'default'
+          ? await this.authManagerRepo.getUserAppCredential(extUser.id, appId)
+          : null;
+      const twoFactorPolicy = policy?.twoFactorPolicy || settings.twoFactorPolicy;
+
       if (
         extUser &&
-        this.twoFactorService.isTwoFactorRequiredForLogin(extUser, settings.twoFactorPolicy)
+        this.twoFactorService.isTwoFactorRequiredForLogin(extUser, twoFactorPolicy, appCred)
       ) {
         return this.twoFactorService.createLoginChallenge(extUser, {
+          appId,
           deviceId: dto.deviceId,
           platform: dto.platform || 'WEB',
           ipAddress: meta?.ipAddress || null,
@@ -87,6 +108,9 @@ export class AuthService {
         });
       }
       await this.authManagerRepo.recordLoginAudit(user.id, 'PHONE_OTP', 'phone', user.phone);
+      if (appId !== 'default') {
+        await this.authManagerRepo.recordUserAppLogin(user.id, appId, 'PHONE_OTP');
+      }
       return this.tokenSessionService.issueSessionTokens(extUser || user, dto, {
         ipAddress: meta?.ipAddress,
         userAgent: meta?.userAgent,
@@ -114,11 +138,13 @@ export class AuthService {
     user: any,
     meta: {
       deviceId?: string;
+      appId?: string;
       platform?: string;
       ipAddress?: string | null;
       userAgent?: string | null;
       loginMethod: string;
       refreshToken?: string | null;
+      trustDevice?: boolean;
     },
   ) {
     return this.tokenSessionService.createWebSession(user, meta);
@@ -167,5 +193,50 @@ export class AuthService {
     await this.authRepo.deleteDeviceSession(userId);
     await this.tokenSessionService.invalidateAllUserSessions(userId, revokedDevices);
     return { success: true };
+  }
+
+  async revokeOtherSessions(
+    userId: string,
+    currentDeviceId?: string | null,
+  ): Promise<{ success: boolean; revokedCount: number }> {
+    if (!currentDeviceId) {
+      await this.revokeSession(userId);
+      return { success: true, revokedCount: 0 };
+    }
+    let revokedDevices: Array<{ deviceId: string; sessionTokenHash?: string | null }> = [];
+    if (this.authManagerRepo) {
+      const res = await this.authManagerRepo.revokeOtherDevicesForUser(userId, currentDeviceId);
+      revokedDevices = res.revokedDevices;
+    }
+    for (const d of revokedDevices) {
+      await this.tokenSessionService.invalidateDeviceSession(
+        userId,
+        d.deviceId,
+        d.sessionTokenHash,
+      );
+    }
+    return { success: true, revokedCount: revokedDevices.length };
+  }
+
+  async setDeviceTrust(
+    userId: string,
+    deviceId: string,
+    trusted: boolean,
+  ): Promise<{ success: boolean; deviceId: string; isTrusted: boolean }> {
+    if (!this.authManagerRepo) {
+      return { success: true, deviceId, isTrusted: trusted };
+    }
+    const res = await this.authManagerRepo.setDeviceTrust(userId, deviceId, trusted);
+    await this.authManagerRepo.recordSecurityEvent({
+      userId,
+      deviceId,
+      eventType: trusted ? 'DEVICE_TRUSTED' : 'DEVICE_UNTRUSTED',
+    });
+    return res;
+  }
+
+  async listSecurityEvents(userId: string, limit = 20) {
+    if (!this.authManagerRepo) return [];
+    return this.authManagerRepo.listSecurityEventsForUser(userId, limit);
   }
 }

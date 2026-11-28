@@ -1,4 +1,4 @@
-import { createApiClient, getCookie } from '@allgo/api-client';
+import { createAllGoAuthClient, createApiClient } from '@allgo/api-client';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
 
@@ -6,24 +6,43 @@ const client = createApiClient({
   baseUrl: API_BASE,
   role: 'MERCHANT',
   client: 'web',
-  getAuthToken: () => {
-    if (typeof window === 'undefined') return null;
-    return localStorage.getItem('allgo_merchant_token') || getCookie('allgo_merchant_token');
-  },
+  appId: 'merchant',
+  credentials: 'include',
+});
+
+const authClient = createAllGoAuthClient(client, {
+  baseUrl: API_BASE,
+  appId: 'merchant',
+  platform: 'WEB',
 });
 
 export const merchantApi = {
   // Auth
-  sendOtp: (phone: string) => client.post('/v1/auth/otp/send', { phone }),
-  verifyOtp: (phone: string, code: string) =>
-    client.post<{ accessToken?: string }>('/v1/auth/otp/verify', {
-      phone,
-      code,
-      platform: 'WEB',
-    }),
-  getMe: () => client.get<any>('/v1/auth/me'),
+  sendOtp: (phone: string) => authClient.sendPhoneOtp(phone),
+  verifyOtp: (phone: string, code: string) => authClient.verifyPhoneOtp(phone, code),
+  getMe: () => authClient.getMe(),
+  logout: () => authClient.logout(),
+  listSessions: () => authClient.listSessions(),
+  trustDevice: (deviceId: string) => authClient.trustDevice(deviceId),
+  untrustDevice: (deviceId: string) => authClient.untrustDevice(deviceId),
+  revokeSession: (deviceId: string) => authClient.revokeSession(deviceId),
+  revokeOtherSessions: () => authClient.revokeOtherSessions(),
 
   // Dashboard & Orders
+  getProfile: () => client.get<any>('/v1/merchants/profile'),
+  updateChannelProfile: (payload: {
+    handle?: string;
+    brandTagline?: string;
+    description?: string;
+    logoUrl?: string;
+    bannerUrl?: string;
+    websiteUrl?: string;
+    categoryTags?: string[];
+  }) => client.patch<any>('/v1/merchants/channel', payload),
+  checkHandleAvailability: (handle: string) =>
+    client.get<{ available: boolean; normalized: string; reason?: string }>(
+      `/v1/users/handle/available?handle=${encodeURIComponent(handle)}`,
+    ),
   getDashboard: () => client.get<any>('/v1/merchants/dashboard'),
   listOrders: (status?: string) => {
     const q = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';

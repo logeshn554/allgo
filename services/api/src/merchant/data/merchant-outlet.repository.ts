@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { generateUniqueHandle } from '../../common/utils/name-generator.js';
 import { DatabaseService } from '../../database/database.service.js';
 import { CreateOutletDto } from '../dto/create-outlet.dto.js';
 import { RegisterMerchantDto } from '../dto/register-merchant.dto.js';
@@ -56,16 +57,18 @@ export class MerchantOutletRepository {
   }
 
   async insertOutlet(merchantId: string, zoneId: string, dto: RegisterMerchantDto): Promise<any> {
+    const handle = await generateUniqueHandle(this.db, dto.outletName, 'store');
     const res = await this.db.query(
       `INSERT INTO outlets (
-         merchant_id, zone_id, outlet_name, address_line1, address_line2,
+         merchant_id, zone_id, outlet_name, handle, address_line1, address_line2,
          postal_code, location, phone, default_prep_time_minutes, packaging_fee_inr, is_open
-       ) VALUES ($1, $2, $3, $4, $5, $6, ST_SetSRID(ST_MakePoint($7, $8), 4326), $9, $10, $11, TRUE)
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, ST_SetSRID(ST_MakePoint($8, $9), 4326), $10, $11, $12, TRUE)
        RETURNING *, ST_Y(location::geometry) as latitude, ST_X(location::geometry) as longitude;`,
       [
         merchantId,
         zoneId,
         dto.outletName,
+        handle,
         dto.addressLine1,
         dto.addressLine2 || null,
         dto.postalCode,
@@ -86,15 +89,17 @@ export class MerchantOutletRepository {
     dto: CreateOutletDto,
   ): Promise<void> {
     try {
+      const handle = await generateUniqueHandle(this.db, dto.outletName, 'store');
       await this.db.query(
         `INSERT INTO outlets 
-          (id, merchant_id, zone_id, outlet_name, address_line1, address_line2, postal_code, location, is_open, outlet_status, default_prep_time_minutes, packaging_fee_inr, phone)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, ST_SetSRID(ST_MakePoint($8, $9), 4326), FALSE, 'PENDING_APPROVAL', $10, $11, $12);`,
+          (id, merchant_id, zone_id, outlet_name, handle, address_line1, address_line2, postal_code, location, is_open, outlet_status, default_prep_time_minutes, packaging_fee_inr, phone)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, ST_SetSRID(ST_MakePoint($9, $10), 4326), FALSE, 'PENDING_APPROVAL', $11, $12, $13);`,
         [
           outletId,
           merchantId,
           zoneId,
           dto.outletName.trim(),
+          handle,
           dto.addressLine1.trim(),
           dto.addressLine2 ? dto.addressLine2.trim() : null,
           dto.postalCode.trim(),

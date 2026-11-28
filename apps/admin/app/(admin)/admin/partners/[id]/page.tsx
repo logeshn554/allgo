@@ -41,7 +41,7 @@ export default function PartnerDossierPage() {
         setPartner({
           id: partnerId,
           full_name: 'Murugan S',
-          phone: '+919876543210',
+          phone: 'Not available',
           status: 'DOCS_SUBMITTED',
           vehicle: {
             vehicle_type: 'MOTORCYCLE',

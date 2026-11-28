@@ -14,6 +14,7 @@ import { CreateProductDto } from './dto/create-product.dto.js';
 import { RegisterMerchantDto } from './dto/register-merchant.dto.js';
 import { SubmitMerchantDocumentDto } from './dto/submit-merchant-doc.dto.js';
 import { UpdateInventoryDto } from './dto/update-inventory.dto.js';
+import { UpdateMerchantChannelDto } from './dto/update-merchant-channel.dto.js';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto.js';
 import { UpdateOutletStatusDto } from './dto/update-outlet-status.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
@@ -109,6 +110,10 @@ export class MerchantService {
   }
   getProfile(userId: string) {
     return this.profileService.getProfile(userId);
+  }
+
+  updateChannelProfile(userId: string, dto: UpdateMerchantChannelDto) {
+    return this.profileService.updateChannelProfile(userId, dto);
   }
   submitForReview(userId: string) {
     return this.profileService.submitForReview(userId);

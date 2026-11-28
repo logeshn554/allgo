@@ -1,4 +1,11 @@
-import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { isHandleTaken, validateHandle } from '../../common/utils/name-generator.js';
 import { DatabaseService } from '../../database/database.service.js';
 
 export interface UserSummary {
@@ -6,6 +13,12 @@ export interface UserSummary {
   phone: string;
   email?: string;
   fullName?: string;
+  handle?: string | null;
+  bio?: string | null;
+  avatarUrl?: string | null;
+  bannerUrl?: string | null;
+  isPublicProfile?: boolean;
+  isAutoName?: boolean;
   status: string;
   roles: string[];
   defaultLanguage: string;
@@ -14,6 +27,11 @@ export interface UserSummary {
 
 export interface UpdateUserProfileParams {
   fullName?: string;
+  handle?: string;
+  bio?: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  isPublicProfile?: boolean;
   defaultLanguage?: string;
   email?: string;
 }
@@ -27,7 +45,9 @@ export class UserRepository {
   async findUserById(id: string): Promise<UserSummary | null> {
     try {
       const res = await this.db.query(
-        `SELECT u.id, u.phone, u.email, u.full_name, u.status, u.default_language, u.created_at,
+        `SELECT u.id, u.phone, u.email, u.full_name, u.handle, u.bio,
+                u.avatar_url, u.banner_url, u.is_public_profile, u.is_auto_name,
+                u.status, u.default_language, u.created_at,
                 COALESCE(json_agg(r.name) FILTER (WHERE r.name IS NOT NULL), '[]') as roles
          FROM users u
          LEFT JOIN user_roles ur ON ur.user_id = u.id
@@ -47,6 +67,12 @@ export class UserRepository {
         phone: row.phone,
         email: row.email,
         fullName: row.full_name,
+        handle: row.handle || null,
+        bio: row.bio || null,
+        avatarUrl: row.avatar_url || null,
+        bannerUrl: row.banner_url || null,
+        isPublicProfile: row.is_public_profile ?? true,
+        isAutoName: Boolean(row.is_auto_name),
         status: row.status,
         roles: Array.isArray(row.roles) ? row.roles : ['CUSTOMER'],
         defaultLanguage: row.default_language || 'en',
@@ -68,18 +94,48 @@ export class UserRepository {
   }
 
   async updateUserProfile(userId: string, data: UpdateUserProfileParams): Promise<UserSummary> {
+    let normalizedHandle: string | undefined;
+    if (data.handle !== undefined) {
+      const check = validateHandle(data.handle);
+      if (!check.valid) {
+        throw new BadRequestException(check.reason || 'Invalid handle');
+      }
+      const taken = await isHandleTaken(this.db, check.normalized, {
+        table: 'users',
+        id: userId,
+      });
+      if (taken) {
+        throw new ConflictException(`Handle "@${check.normalized}" is already taken.`);
+      }
+      normalizedHandle = check.normalized;
+    }
+
+    const trimmedFullName =
+      data.fullName !== undefined ? data.fullName.trim() || undefined : undefined;
+
     try {
       const updateQuery = `
         UPDATE users
         SET full_name = COALESCE($2, full_name),
-            default_language = COALESCE($3, default_language),
-            email = COALESCE($4, email),
+            is_auto_name = CASE WHEN $2::text IS NOT NULL THEN FALSE ELSE is_auto_name END,
+            handle = COALESCE($3, handle),
+            bio = COALESCE($4, bio),
+            avatar_url = COALESCE($5, avatar_url),
+            banner_url = COALESCE($6, banner_url),
+            is_public_profile = COALESCE($7, is_public_profile),
+            default_language = COALESCE($8, default_language),
+            email = COALESCE($9, email),
             updated_at = NOW()
         WHERE id = $1;
       `;
       const params = [
         userId,
-        data.fullName !== undefined ? data.fullName : null,
+        trimmedFullName !== undefined ? trimmedFullName : null,
+        normalizedHandle !== undefined ? normalizedHandle : null,
+        data.bio !== undefined ? data.bio : null,
+        data.avatarUrl !== undefined ? data.avatarUrl : null,
+        data.bannerUrl !== undefined ? data.bannerUrl : null,
+        data.isPublicProfile !== undefined ? data.isPublicProfile : null,
         data.defaultLanguage !== undefined ? data.defaultLanguage : null,
         data.email !== undefined ? data.email : null,
       ];
@@ -94,7 +150,16 @@ export class UserRepository {
       this.memUsers.set(userId, user);
       return user;
     } catch (err: any) {
-      if (err instanceof NotFoundException) throw err;
+      if (
+        err instanceof NotFoundException ||
+        err instanceof BadRequestException ||
+        err instanceof ConflictException
+      ) {
+        throw err;
+      }
+      if (err?.code === '23505' && String(err?.constraint || '').includes('handle')) {
+        throw new ConflictException(`Handle "@${normalizedHandle}" is already taken.`);
+      }
       if (
         err?.code === 'ECONNREFUSED' ||
         err?.message?.includes('offline') ||
@@ -112,7 +177,14 @@ export class UserRepository {
 
         const updated: UserSummary = {
           ...existing,
-          fullName: data.fullName !== undefined ? data.fullName : existing.fullName,
+          fullName: trimmedFullName !== undefined ? trimmedFullName : existing.fullName,
+          isAutoName: trimmedFullName !== undefined ? false : existing.isAutoName,
+          handle: normalizedHandle !== undefined ? normalizedHandle : existing.handle,
+          bio: data.bio !== undefined ? data.bio : existing.bio,
+          avatarUrl: data.avatarUrl !== undefined ? data.avatarUrl : existing.avatarUrl,
+          bannerUrl: data.bannerUrl !== undefined ? data.bannerUrl : existing.bannerUrl,
+          isPublicProfile:
+            data.isPublicProfile !== undefined ? data.isPublicProfile : existing.isPublicProfile,
           defaultLanguage:
             data.defaultLanguage !== undefined ? data.defaultLanguage : existing.defaultLanguage,
           email: data.email !== undefined ? data.email : existing.email,
