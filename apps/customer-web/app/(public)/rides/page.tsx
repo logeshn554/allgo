@@ -736,7 +736,7 @@ function CustomerRidesContent() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  {/* Rapido-style Quick Vehicle Mode Selector */}
+                  {/* Quick Vehicle Mode Selector */}
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {RAPIDO_VEHICLES.map((v) => {
                       const active = selectedCategory === v.key;

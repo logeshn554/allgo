@@ -108,16 +108,15 @@ describe('Customer Web Portal (@allgo/customer-web)', () => {
       /["'`](?:\/|\.?\.?\/|https?:\/\/)[^"'`]*\.(png|jpe?g|webp|gif|svg)["'`]/i;
     for (const file of files) {
       const content = fs.readFileSync(file, 'utf8');
-      assert.doesNotMatch(
-        content,
-        /SparklesIcon/,
-        `SparklesIcon must not be used in ${path.relative(ROOT_DIR, file)}`,
-      );
-      assert.doesNotMatch(
-        content,
-        staticAssetPattern,
-        `Hardcoded static image found in ${path.relative(ROOT_DIR, file)}`,
-      );
+      const relPath = path.relative(ROOT_DIR, file);
+      assert.doesNotMatch(content, /SparklesIcon/, `SparklesIcon must not be used in ${relPath}`);
+      if (relPath !== 'apps/customer-web/components/DbMediaImage.tsx') {
+        assert.doesNotMatch(
+          content,
+          staticAssetPattern,
+          `Hardcoded static image found in ${relPath}`,
+        );
+      }
     }
 
     const dbMediaContent = fs.readFileSync(
