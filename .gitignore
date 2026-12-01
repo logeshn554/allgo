@@ -1,51 +1,70 @@
-node_modules/
-dist/
-!packages/common/dist/
-!packages/common/dist/**
-build/
-.env
-.env*
-.env*.local
-!.env.example
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-.turbo/
-**/.turbo/
-.DS_Store
-.superpowers/
-.agents/
-.next/
-**/.next/
-*.tsbuildinfo
-*.pem
-*.key
-# Secrets and credentials
-*service-account*.json
-**/google-services.json
-google-services.json
-!**/google-services.json.example
-!google-services.json.example
-.gradle/
-**/.gradle/
-secrets/
-.terraform/
-*.tfstate
-*.tfstate.*
-*.tfvars
-!*.tfvars.example
+# See https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
 
-# Flutter & Dart build artifacts
-.dart_tool/
-**/.dart_tool/
-.flutter-plugins
-.flutter-plugins-dependencies
-build/
-**/build/
-**/android/.gradle/
-**/android/local.properties
-**/ios/Flutter/
-**/ios/Runner/GeneratedPluginRegistrant.*
-apks/
-*.apk
+# compiled output
+dist
+tmp
+out-tsc
+
+# dependencies
+node_modules
+
+# IDEs and editors
+/.idea
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+
+# IDE - VSCode
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# misc
+/.sass-cache
+/connect.lock
+/coverage
+/libpeerconnection.log
+npm-debug.log
+yarn-error.log
+testem.log
+/typings
+
+# System Files
+.DS_Store
+Thumbs.db
+
+.nx/cache
+.nx/workspace-data
+.cursor/rules/nx-rules.mdc
+.github/instructions/nx.instructions.md
+
+.claude/worktrees
+.claude/settings.local.json
+.nx/polygraph
+.nx/self-healing
+.nx/migrate-runs
+
+# Next.js
+.next
+out
+
+# Expo
+node_modules/
+.expo/
+.yarn/
+dist/
+npm-debug.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+web-build/
+cache/
+

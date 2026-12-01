@@ -1,11 +1,6 @@
 packages:
-  - "apps/*"
-  - "services/*"
-  - "packages/*"
-
+  - 'packages/*'
 allowBuilds:
-  "@biomejs/biome": true
-  "@firebase/util": true
-  "protobufjs": true
-  "sharp": true
-  "@scarf/scarf": false
+  '@parcel/watcher': false
+  sharp: false
+  unrs-resolver: false

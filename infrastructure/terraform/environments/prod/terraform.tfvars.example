@@ -1,6 +1,0 @@
-project_id         = "allgo-prod"
-region             = "asia-south1"
-billing_account_id = "000000-000000-000000"
-budget_amount_inr  = 100000
-db_password        = "YOUR_SECURE_PROD_PASSWORD"
-enable_prod        = false

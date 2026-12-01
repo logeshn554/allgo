@@ -1,36 +1,23 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "lib": ["ES2022"],
-    "declaration": true,
+    "composite": true,
     "declarationMap": true,
-    "sourceMap": true,
-    "strict": true,
-    "noImplicitAny": true,
-    "strictNullChecks": true,
-    "strictFunctionTypes": true,
-    "strictBindCallApply": true,
-    "strictPropertyInitialization": true,
-    "noImplicitThis": true,
-    "alwaysStrict": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "noImplicitReturns": true,
+    "emitDeclarationOnly": true,
+    "importHelpers": true,
+    "isolatedModules": true,
+    "lib": ["es2022"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "noEmitOnError": true,
     "noFallthroughCasesInSwitch": true,
-    "noUncheckedIndexedAccess": true,
-    "esModuleInterop": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noUnusedLocals": true,
     "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true,
-    "baseUrl": ".",
-    "paths": {
-      "@allgo/common": ["./packages/common/src/index.ts"],
-      "@allgo/common/*": ["./packages/common/src/*"],
-      "@allgo/env": ["./packages/env/src/index.ts"],
-      "@allgo/api-client": ["./packages/api-client/src/index.ts"],
-      "@allgo/ui": ["./packages/ui/src/index.ts"]
-    }
-  },
-  "exclude": ["node_modules", "dist"]
+    "strict": true,
+    "target": "es2022",
+    "customConditions": ["@org/source"],
+    "noUncheckedSideEffectImports": false,
+    "types": ["*"]
+  }
 }

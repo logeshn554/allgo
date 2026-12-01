@@ -7,7 +7,7 @@
 [Learn more about this workspace setup and its capabilities](https://nx.dev/docs/technologies/typescript/introduction?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) or run `npx nx graph` to visually explore what was created. Now, let's get you up to speed!
 ## Finish your Nx platform setup
 
-🚀 [Finish setting up your workspace](https://cloud.nx.app/connect/yQIOdRb2UC) to get faster builds with remote caching and distributed task execution. [Learn more about Nx Cloud](https://nx.dev/ci/intro/why-nx-cloud).
+🚀 [Finish setting up your workspace](https://cloud.nx.app/connect/AZKUOR1veZ) to get faster builds with remote caching and distributed task execution. [Learn more about Nx Cloud](https://nx.dev/ci/intro/why-nx-cloud).
 
 ## Generate a library
 
