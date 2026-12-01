@@ -67,4 +67,6 @@ npm-debug.*
 *.orig.*
 web-build/
 cache/
-
+test-output
+vitest.config.*.timestamp*
+.vitest

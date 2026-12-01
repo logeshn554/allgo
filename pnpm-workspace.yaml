@@ -1,6 +1,12 @@
 packages:
   - 'packages/*'
+  - 'apps/web/*'
+  - 'apps/mobile/*'
+  - 'apps/*'
 allowBuilds:
   '@parcel/watcher': false
   sharp: false
   unrs-resolver: false
+  nx: true
+  '@swc/core': false
+  '@nestjs/core': false

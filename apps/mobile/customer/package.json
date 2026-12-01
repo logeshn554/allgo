@@ -1,0 +1,31 @@
+{
+  "name": "@org/mobile-customer",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "eas-build-pre-install": "cd ../../../ && node tools/scripts/eas-build-pre-install.mjs . apps/mobile/customer",
+    "eas-build-post-install": "cd ../../../ && node tools/scripts/eas-build-post-install.mjs . apps/mobile/customer"
+  },
+  "nx": {
+    "name": "mobile-customer",
+    "tags": [
+      "scope:mobile",
+      "type:app"
+    ]
+  },
+  "dependencies": {
+    "@expo/vector-icons": "*",
+    "@expo/metro": "*",
+    "@testing-library/react-native": "*",
+    "expo": "*",
+    "expo-splash-screen": "*",
+    "expo-status-bar": "*",
+    "expo-system-ui": "*",
+    "jest-expo": "*",
+    "react": "*",
+    "react-native": "*",
+    "react-native-svg": "*",
+    "react-native-svg-transformer": "*",
+    "react-native-web": "*"
+  }
+}

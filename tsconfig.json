@@ -2,6 +2,37 @@
   "extends": "./tsconfig.base.json",
   "compileOnSave": false,
   "files": [],
-  "references": [],
+  "references": [
+    {
+      "path": "./apps/web/merchant-e2e"
+    },
+    {
+      "path": "./apps/web/merchant"
+    },
+    {
+      "path": "./apps/web/admin-e2e"
+    },
+    {
+      "path": "./apps/web/admin"
+    },
+    {
+      "path": "./apps/mobile/customer"
+    },
+    {
+      "path": "./apps/mobile/merchant"
+    },
+    {
+      "path": "./apps/mobile/driver"
+    },
+    {
+      "path": "./apps/api"
+    },
+    {
+      "path": "./apps/web/customer-e2e"
+    },
+    {
+      "path": "./apps/web/customer"
+    }
+  ],
   "compilerOptions": {}
 }
