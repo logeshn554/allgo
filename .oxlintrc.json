@@ -6,6 +6,7 @@
     "**/out-tsc/**",
     "**/node_modules/**",
     "**/test-output/**",
+    "**/src/generated/**",
     "**/next-env.d.ts",
     "**/.expo/**",
     "**/expo-env.d.ts",
@@ -16,7 +17,8 @@
     ".cursor/**",
     ".gemini/**",
     ".github/**",
-    ".opencode/**"
+    ".opencode/**",
+    ".windsurf/**"
   ],
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise"],
   "categories": {
@@ -25,16 +27,31 @@
     "perf": "error"
   },
   "rules": {
-    "eslint/no-console": ["warn", { "allow": ["warn", "error"] }],
+    "eslint/no-console": [
+      "warn",
+      {
+        "allow": ["warn", "error"]
+      }
+    ],
     "eslint/no-debugger": "error",
     "eslint/eqeqeq": "error",
     "eslint/no-var": "error",
     "eslint/prefer-const": "error",
     "typescript/no-explicit-any": "error",
     "typescript/consistent-type-imports": "error",
-    "typescript/no-extraneous-class": ["error", { "allowWithDecorator": true }],
+    "typescript/no-extraneous-class": [
+      "error",
+      {
+        "allowWithDecorator": true
+      }
+    ],
     "import/no-duplicates": "error",
-    "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }],
+    "import/no-unassigned-import": [
+      "error",
+      {
+        "allow": ["**/*.css"]
+      }
+    ],
     "import/no-named-as-default": "off"
   },
   "env": {
@@ -71,7 +88,7 @@
       }
     },
     {
-      "files": ["apps/api/**/*.{ts,js}"],
+      "files": ["apps/api/**/*.{ts,js}", "database/**/*.{ts,js}"],
       "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise", "node"],
       "env": {
         "node": true
@@ -81,15 +98,20 @@
       }
     },
     {
-      "files": ["tools/scripts/**/*.{js,mjs,ts}"],
+      "files": ["libs/**/*.{ts,js}"],
+      "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise"],
+      "rules": {
+        "typescript/consistent-type-imports": "error"
+      }
+    },
+    {
+      "files": ["tools/scripts/**/*.{js,mjs,ts}", "tools/generators/**/*.{js,mjs,ts}"],
       "plugins": ["eslint", "unicorn", "oxc", "import", "promise", "node"],
       "env": {
         "node": true
       },
       "rules": {
-        "typescript/consistent-type-imports": "off"
-      },
-      "rules": {
+        "typescript/consistent-type-imports": "off",
         "eslint/no-console": "off"
       }
     }

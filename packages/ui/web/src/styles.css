@@ -6,15 +6,15 @@
  * HeroUI Theme Customization
  * @see https://heroui.com/docs/react/getting-started/theming
  */
-:root,
+/* :root,
 .light,
 .default,
 [data-theme='light'],
 [data-theme='default'] {
-  color-scheme: light;
+  color-scheme: light; */
 
-  /* Theme Colors (Light Mode) */
-  --accent: oklch(0.0822 0.0329 9.432);
+/* Theme Colors (Light Mode) */
+/* --accent: oklch(0.0822 0.0329 9.432);
   --accent-foreground: oklch(0.9962 0.0183 106.728);
   --background: oklch(0.9962 0.0183 106.728);
   --border: oklch(0.9 0.012 106.728);
@@ -44,22 +44,22 @@
   --surface-tertiary: oklch(0.945 0.014 106.728);
   --surface-tertiary-foreground: oklch(0.0822 0.0329 9.432);
   --warning: oklch(78.19% 0.159 72.33);
-  --warning-foreground: oklch(21.03% 0.0059 72.33);
+  --warning-foreground: oklch(21.03% 0.0059 72.33); */
 
-  /* Border Radius */
-  --radius: 0.5rem;
-  --field-radius: 1rem;
+/* Border Radius */
+/* --radius: 0.5rem;
+  --field-radius: 1rem; */
 
-  /* Font Family */
-  --font-sans: var(--font-inter, ui-sans-serif, system-ui, sans-serif);
-}
+/* Font Family */
+/* --font-sans: var(--font-inter, ui-sans-serif, system-ui, sans-serif);
+} */
 
-.dark,
+/* .dark,
 [data-theme='dark'] {
-  color-scheme: dark;
+  color-scheme: dark; */
 
-  /* Theme Colors (Dark Mode) */
-  --accent: oklch(0.9962 0.0183 106.728);
+/* Theme Colors (Dark Mode) */
+/* --accent: oklch(0.9962 0.0183 106.728);
   --accent-foreground: oklch(0.0822 0.0329 9.432);
   --background: oklch(0.0822 0.0329 9.432);
   --border: oklch(0.27 0.018 9.432);
@@ -90,4 +90,4 @@
   --surface-tertiary-foreground: oklch(0.9962 0.0183 106.728);
   --warning: oklch(82.03% 0.1392 76.34);
   --warning-foreground: oklch(21.03% 0.0059 76.34);
-}
+} */

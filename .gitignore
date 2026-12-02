@@ -68,3 +68,7 @@ npm-debug.*
 web-build/
 cache/
 test-output
+
+# Environment and generated Prisma client
+.env
+database/src/generated

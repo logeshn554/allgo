@@ -1,0 +1,187 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  MERCHANT
+  DRIVER
+  ADMIN
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  READY_FOR_PICKUP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum ServiceVertical {
+  FOOD
+  INSTANT_GROCERY
+  PARCEL_DELIVERY
+  RIDE_HAILING
+}
+
+enum TwoFactorPolicy {
+  DISABLED
+  OPTIONAL
+  REQUIRED_FOR_ADMINS
+  REQUIRED_FOR_ALL
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  phone        String?  @unique
+  passwordHash String?
+  name         String
+  role         Role     @default(CUSTOMER)
+  isBlocked    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  merchant   Merchant?
+  orders     Order[]          @relation("CustomerOrders")
+  deliveries Order[]          @relation("DriverDeliveries")
+  sessions   RefreshSession[]
+}
+
+model AuthSettings {
+  id                   String          @id @default("global")
+  phoneOtpEnabled      Boolean         @default(true)
+  emailOtpEnabled      Boolean         @default(true)
+  emailPasswordEnabled Boolean         @default(true)
+  oauthEnabled         Boolean         @default(true)
+  allowSelfSignup      Boolean         @default(true)
+  twoFactorPolicy      TwoFactorPolicy @default(OPTIONAL)
+  updatedAt            DateTime        @updatedAt
+}
+
+model AppAuthSettings {
+  appId                 String          @id
+  phoneEnabled          Boolean         @default(true)
+  emailEnabled          Boolean         @default(true)
+  passwordEnabled       Boolean         @default(true)
+  otpEnabled            Boolean         @default(true)
+  oauthEnabled          Boolean         @default(true)
+  allowedOAuthProviders String[]        @default(["google"])
+  allowSelfSignup       Boolean         @default(true)
+  twoFactorPolicy       TwoFactorPolicy @default(OPTIONAL)
+  twoStepMethods        String[]        @default(["totp", "phone_otp", "email_otp"])
+  updatedAt             DateTime        @updatedAt
+}
+
+model RefreshSession {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  appId     String    @default("default")
+  deviceId  String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model OtpChallenge {
+  id         String    @id @default(uuid())
+  target     String
+  channel    String
+  codeHash   String
+  appId      String    @default("default")
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([target, channel])
+}
+
+model Merchant {
+  id                String   @id @default(uuid())
+  ownerId           String   @unique
+  name              String
+  address           String
+  isOpen            Boolean  @default(false)
+  commissionPercent Int      @default(15)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  owner    User      @relation(fields: [ownerId], references: [id])
+  products Product[]
+  orders   Order[]
+}
+
+model Product {
+  id             String   @id @default(uuid())
+  merchantId     String
+  sku            String?
+  name           String
+  description    String?
+  priceCents     Int
+  taxRatePercent Int      @default(0)
+  isAvailable    Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  merchant Merchant    @relation(fields: [merchantId], references: [id])
+  items    OrderItem[]
+
+  @@index([merchantId])
+}
+
+model Order {
+  id               String          @id @default(uuid())
+  customerId       String
+  merchantId       String
+  driverId         String?
+  vertical         ServiceVertical @default(FOOD)
+  status           OrderStatus     @default(PENDING)
+  subtotalCents    Int             @default(0)
+  taxCents         Int             @default(0)
+  deliveryFeeCents Int             @default(0)
+  platformFeeCents Int             @default(0)
+  discountCents    Int             @default(0)
+  totalCents       Int
+  deliveryAddress  String
+  pickupOtp        String?
+  deliveryPin      String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  customer User        @relation("CustomerOrders", fields: [customerId], references: [id])
+  driver   User?       @relation("DriverDeliveries", fields: [driverId], references: [id])
+  merchant Merchant    @relation(fields: [merchantId], references: [id])
+  items    OrderItem[]
+
+  @@index([customerId])
+  @@index([merchantId])
+  @@index([driverId])
+  @@index([status])
+}
+
+model OrderItem {
+  id             String @id @default(uuid())
+  orderId        String
+  productId      String
+  quantity       Int
+  unitPriceCents Int
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
+}

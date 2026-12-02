@@ -48,6 +48,9 @@
   "references": [
     {
       "path": "../../../packages/ui/web"
+    },
+    {
+      "path": "../../../libs/constants"
     }
   ]
 }

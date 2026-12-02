@@ -9,6 +9,20 @@ module.exports = {
       devtoolModuleFilenameTemplate: '[absolute-resource-path]',
     }),
   },
+  externals: [
+    ({ request }, callback) => {
+      if (
+        !request ||
+        request.startsWith('.') ||
+        request.startsWith('/') ||
+        request.startsWith('!') ||
+        /^[a-zA-Z]:[\\/]/.test(request)
+      ) {
+        return callback();
+      }
+      return callback(null, `commonjs ${request}`);
+    },
+  ],
   plugins: [
     new NxAppWebpackPlugin({
       target: 'node',
@@ -16,6 +30,8 @@ module.exports = {
       main: './src/main.ts',
       tsConfig: './tsconfig.app.json',
       assets: ['./src/assets'],
+      externalDependencies: 'none',
+      mergeExternals: true,
       optimization: false,
       outputHashing: 'none',
       generatePackageJson: false,

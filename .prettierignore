@@ -12,4 +12,9 @@
 **/.expo
 **/expo-env.d.ts
 **/uniwind-types.d.ts
+**/src/generated
 pnpm-lock.yaml
+.agents
+.claude
+.windsurf
+skills-lock.json

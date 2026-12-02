@@ -44,6 +44,27 @@
     },
     {
       "path": "./packages/ui/mobile"
+    },
+    {
+      "path": "./database"
+    },
+    {
+      "path": "./libs/api-client"
+    },
+    {
+      "path": "./libs/validation"
+    },
+    {
+      "path": "./libs/constants"
+    },
+    {
+      "path": "./libs/types"
+    },
+    {
+      "path": "./libs/utils"
+    },
+    {
+      "path": "./packages/notifications"
     }
   ],
   "compilerOptions": {}

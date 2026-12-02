@@ -1,0 +1,30 @@
+{
+  "name": "@org/notifications",
+  "version": "0.0.1",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "@org/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "nx": {
+    "name": "notifications",
+    "tags": [
+      "scope:api",
+      "type:notifications"
+    ]
+  },
+  "dependencies": {
+    "nodemailer": "^7.0.3",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^6.4.17"
+  }
+}

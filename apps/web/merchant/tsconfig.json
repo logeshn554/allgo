@@ -47,7 +47,13 @@
   ],
   "references": [
     {
+      "path": "../../../libs/utils"
+    },
+    {
       "path": "../../../packages/ui/web"
+    },
+    {
+      "path": "../../../libs/types"
     }
   ]
 }

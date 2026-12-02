@@ -1,0 +1,27 @@
+{
+  "name": "@org/constants",
+  "version": "0.0.1",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "@org/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "nx": {
+    "name": "constants",
+    "tags": [
+      "scope:shared",
+      "type:constants"
+    ]
+  },
+  "dependencies": {
+    "@org/types": "workspace:*",
+    "tslib": "^2.3.0"
+  }
+}

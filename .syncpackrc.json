@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/syncpack/dist/schema.json",
+  "versionGroups": [
+    {
+      "label": "Ignore workspace protocol dependencies",
+      "specifierTypes": ["workspace-protocol"],
+      "isIgnored": true
+    },
+    {
+      "label": "Ignore wildcard specifiers in Expo mobile apps",
+      "packages": ["@org/mobile-*"],
+      "specifierTypes": ["latest"],
+      "isIgnored": true
+    }
+  ]
+}
