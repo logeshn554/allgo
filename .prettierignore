@@ -4,3 +4,12 @@
 /.nx/cache
 /.nx/workspace-data
 .nx/self-healing
+**/.next
+**/dist
+**/out-tsc
+**/test-output
+**/playwright-report
+**/.expo
+**/expo-env.d.ts
+**/uniwind-types.d.ts
+pnpm-lock.yaml

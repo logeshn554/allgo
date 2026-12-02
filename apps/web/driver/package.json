@@ -1,0 +1,19 @@
+{
+  "name": "@org/web-driver",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "web-driver",
+    "sourceRoot": "apps/web/driver/src",
+    "tags": [
+      "scope:web",
+      "type:app"
+    ]
+  },
+  "dependencies": {
+    "@org/ui-web": "workspace:*",
+    "next": "~16.4.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}

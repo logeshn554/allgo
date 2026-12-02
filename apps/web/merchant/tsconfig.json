@@ -44,5 +44,10 @@
     "src/**/*.spec.ts",
     "src/**/*.test.ts",
     ".next"
+  ],
+  "references": [
+    {
+      "path": "../../../packages/ui/web"
+    }
   ]
 }

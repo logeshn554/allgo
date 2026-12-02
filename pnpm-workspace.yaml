@@ -3,10 +3,12 @@ packages:
   - 'apps/web/*'
   - 'apps/mobile/*'
   - 'apps/*'
+  - 'tools/e2e/*'
+  - 'packages/ui/*'
 allowBuilds:
   '@parcel/watcher': false
   sharp: false
   unrs-resolver: false
-  nx: true
   '@swc/core': false
+  nx: true
   '@nestjs/core': false

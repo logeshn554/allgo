@@ -1,0 +1,107 @@
+@import 'tailwindcss';
+@import 'uniwind';
+@import 'heroui-native/styles';
+@source './';
+
+/*
+ * HeroUI Native Theme Customization
+ * Uses Uniwind @layer theme + @variant light / @variant dark
+ * @see https://heroui.com/en/docs/native/getting-started/theming
+ */
+@layer theme {
+  :root {
+    @variant light {
+      /* Base Colors */
+      --accent: oklch(0.0822 0.0329 9.432);
+      --accent-foreground: oklch(0.9962 0.0183 106.728);
+      --background: oklch(0.9962 0.0183 106.728);
+      --foreground: oklch(0.0822 0.0329 9.432);
+
+      /* Surface */
+      --surface: oklch(100% 0 0);
+      --surface-foreground: oklch(0.0822 0.0329 9.432);
+      --surface-secondary: oklch(0.968 0.012 106.728);
+      --surface-secondary-foreground: oklch(0.0822 0.0329 9.432);
+      --surface-tertiary: oklch(0.945 0.014 106.728);
+      --surface-tertiary-foreground: oklch(0.0822 0.0329 9.432);
+
+      /* Overlay */
+      --overlay: oklch(100% 0 0);
+      --overlay-foreground: oklch(0.0822 0.0329 9.432);
+      --backdrop: oklch(0% 0 0 / 20%);
+
+      --muted: oklch(0.48 0.012 9.432);
+      --default: oklch(0.955 0.012 106.728);
+      --default-foreground: oklch(0.0822 0.0329 9.432);
+
+      /* Form Fields */
+      --field-background: oklch(100% 0 0);
+      --field-foreground: oklch(0.0822 0.0329 9.432);
+      --field-placeholder: oklch(0.52 0.01 9.432);
+      --field-border: transparent;
+
+      /* Status Colors */
+      --success: oklch(73.29% 0.1941 150.81);
+      --success-foreground: oklch(21.03% 0.0059 150.81);
+      --warning: oklch(78.19% 0.159 72.33);
+      --warning-foreground: oklch(21.03% 0.0059 72.33);
+      --danger: oklch(65.32% 0.2335 25.74);
+      --danger-foreground: oklch(99.11% 0 0);
+
+      /* Component & Misc Colors */
+      --segment: oklch(100% 0 0);
+      --segment-foreground: oklch(0.0822 0.0329 9.432);
+      --border: oklch(0.9 0.012 106.728);
+      --separator: oklch(0.92 0.01 106.728);
+      --focus: var(--accent);
+      --link: var(--foreground);
+    }
+
+    @variant dark {
+      /* Base Colors */
+      --accent: oklch(0.9962 0.0183 106.728);
+      --accent-foreground: oklch(0.0822 0.0329 9.432);
+      --background: oklch(0.0822 0.0329 9.432);
+      --foreground: oklch(0.9962 0.0183 106.728);
+
+      /* Surface */
+      --surface: oklch(0.145 0.024 9.432);
+      --surface-foreground: oklch(0.9962 0.0183 106.728);
+      --surface-secondary: oklch(0.195 0.02 9.432);
+      --surface-secondary-foreground: oklch(0.9962 0.0183 106.728);
+      --surface-tertiary: oklch(0.235 0.018 9.432);
+      --surface-tertiary-foreground: oklch(0.9962 0.0183 106.728);
+
+      /* Overlay */
+      --overlay: oklch(0.165 0.022 9.432);
+      --overlay-foreground: oklch(0.9962 0.0183 106.728);
+      --backdrop: oklch(0% 0 0 / 20%);
+
+      --muted: oklch(0.72 0.012 106.728);
+      --default: oklch(0.24 0.018 9.432);
+      --default-foreground: oklch(0.9962 0.0183 106.728);
+
+      /* Form Fields */
+      --field-background: oklch(0.18 0.02 9.432);
+      --field-foreground: oklch(0.9962 0.0183 106.728);
+      --field-placeholder: oklch(0.7 0.012 106.728);
+      --field-border: transparent;
+
+      /* Status Colors */
+      --success: oklch(73.29% 0.1941 150.81);
+      --success-foreground: oklch(21.03% 0.0059 150.81);
+      --warning: oklch(82.03% 0.1392 76.34);
+      --warning-foreground: oklch(21.03% 0.0059 76.34);
+      --danger: oklch(59.4% 0.1973 24.63);
+      --danger-foreground: oklch(99.11% 0 0);
+
+      /* Component & Misc Colors */
+      --segment: oklch(0.32 0.018 9.432);
+      --segment-foreground: oklch(0.9962 0.0183 106.728);
+      --border: oklch(0.27 0.018 9.432);
+      --separator: oklch(0.24 0.016 9.432);
+      --focus: var(--accent);
+      --link: var(--foreground);
+    }
+  }
+}

@@ -4,13 +4,13 @@
   "files": [],
   "references": [
     {
-      "path": "./apps/web/merchant-e2e"
+      "path": "./tools/e2e/web-merchant-e2e"
     },
     {
       "path": "./apps/web/merchant"
     },
     {
-      "path": "./apps/web/admin-e2e"
+      "path": "./tools/e2e/web-admin-e2e"
     },
     {
       "path": "./apps/web/admin"
@@ -28,10 +28,22 @@
       "path": "./apps/api"
     },
     {
-      "path": "./apps/web/customer-e2e"
+      "path": "./tools/e2e/web-customer-e2e"
     },
     {
       "path": "./apps/web/customer"
+    },
+    {
+      "path": "./tools/e2e/web-driver-e2e"
+    },
+    {
+      "path": "./apps/web/driver"
+    },
+    {
+      "path": "./packages/ui/web"
+    },
+    {
+      "path": "./packages/ui/mobile"
     }
   ],
   "compilerOptions": {}

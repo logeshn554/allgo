@@ -1,6 +1,7 @@
 {
   "name": "@org/mobile-customer",
   "version": "0.0.1",
+  "main": "expo-router/entry",
   "private": true,
   "scripts": {
     "eas-build-pre-install": "cd ../../../ && node tools/scripts/eas-build-pre-install.mjs . apps/mobile/customer",
@@ -14,18 +15,34 @@
     ]
   },
   "dependencies": {
-    "@expo/vector-icons": "*",
     "@expo/metro": "*",
+    "@expo/vector-icons": "*",
+    "@org/ui-mobile": "workspace:*",
     "@testing-library/react-native": "*",
     "expo": "*",
+    "expo-constants": "~56.0.27",
+    "expo-linking": "~56.0.19",
+    "expo-router": "~56.2.22",
     "expo-splash-screen": "*",
-    "expo-status-bar": "*",
+    "expo-status-bar": "^56.0.4",
     "expo-system-ui": "*",
+    "heroui-native": "^1.1.1",
     "jest-expo": "*",
     "react": "*",
     "react-native": "*",
-    "react-native-svg": "*",
+    "react-native-gesture-handler": "~2.31.2",
+    "react-native-reanimated": "4.3.1",
+    "react-native-safe-area-context": "~5.7.0",
+    "react-native-screens": "~4.26.2",
+    "react-native-svg": "^15.15.4",
     "react-native-svg-transformer": "*",
-    "react-native-web": "*"
+    "react-native-web": "*",
+    "react-native-worklets": "0.8.3",
+    "tailwind-merge": "^3.7.2",
+    "tailwind-variants": "^3.3.1",
+    "uniwind": "^1.14.0"
+  },
+  "devDependencies": {
+    "tailwindcss": "^4.3.5"
   }
 }

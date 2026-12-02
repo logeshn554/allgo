@@ -2,11 +2,7 @@
   "$schema": "./node_modules/nx/schemas/nx-schema.json",
   "namedInputs": {
     "default": ["{projectRoot}/**/*", "sharedGlobals"],
-    "production": [
-      "default",
-      "!{projectRoot}/**/?(*.)+(spec|test).[jt]s?(x)?(.snap)",
-      "!{projectRoot}/tsconfig.spec.json"
-    ],
+    "production": ["default"],
     "sharedGlobals": []
   },
   "plugins": [
@@ -69,15 +65,13 @@
       }
     },
     {
-      "plugin": "@nx/vitest",
+      "plugin": "@nx/oxlint",
       "options": {
-        "testTargetName": "test",
-        "ciTargetName": "test-ci",
-        "testMode": "watch"
+        "targetName": "lint"
       }
     }
   ],
-  "nxCloudId": "6b0ed01f84b7d3d04d21bdcf",
+  "nxCloudId": "6b0f88c3c0d956c81fb8119d",
   "analytics": false,
   "generators": {
     "@nx/next": {
@@ -85,11 +79,11 @@
         "style": "css",
         "linter": "none"
       }
-    }
-  },
-  "targetDefaults": {
-    "test": {
-      "dependsOn": ["^build"]
+    },
+    "@nx/react": {
+      "library": {
+        "unitTestRunner": "none"
+      }
     }
   }
 }
