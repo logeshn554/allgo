@@ -1,12 +1,11 @@
 packages:
   - 'packages/*'
+  - 'libs/*'
   - 'apps/web/*'
   - 'apps/mobile/*'
   - 'apps/*'
   - 'tools/e2e/*'
   - 'packages/ui/*'
-  - 'libs/*'
-  - 'database'
 allowBuilds:
   '@parcel/watcher': false
   sharp: false
@@ -14,9 +13,7 @@ allowBuilds:
   '@swc/core': false
   nx: true
   '@nestjs/core': false
-  '@scarf/scarf': false
-  msgpackr-extract: false
-  argon2: true
-  '@prisma/engines': true
   esbuild: true
-  prisma: true
+  '@prisma/client': false
+  better-sqlite3: false
+  '@scarf/scarf': false

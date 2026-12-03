@@ -4,11 +4,11 @@
 const nextConfig = {
   transpilePackages: [
     '@org/ui-web',
-    '@org/types',
-    '@org/constants',
-    '@org/validation',
-    '@org/utils',
+    '@org/auth',
     '@org/api-client',
+    '@org/constants',
+    '@org/types',
+    '@org/utils',
   ],
 };
 

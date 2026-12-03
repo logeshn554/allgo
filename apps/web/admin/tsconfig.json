@@ -47,10 +47,25 @@
   ],
   "references": [
     {
-      "path": "../../../libs/types"
+      "path": "../../../libs/utils"
     },
     {
       "path": "../../../packages/ui/web"
+    },
+    {
+      "path": "../../../libs/types"
+    },
+    {
+      "path": "../../../libs/permissions"
+    },
+    {
+      "path": "../../../libs/constants"
+    },
+    {
+      "path": "../../../libs/auth"
+    },
+    {
+      "path": "../../../libs/api-client"
     }
   ]
 }

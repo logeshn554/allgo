@@ -46,7 +46,10 @@
       "path": "./packages/ui/mobile"
     },
     {
-      "path": "./database"
+      "path": "./packages/notifications"
+    },
+    {
+      "path": "./libs/permissions"
     },
     {
       "path": "./libs/api-client"
@@ -58,13 +61,28 @@
       "path": "./libs/constants"
     },
     {
+      "path": "./libs/database"
+    },
+    {
+      "path": "./libs/location"
+    },
+    {
+      "path": "./libs/payments"
+    },
+    {
+      "path": "./libs/domain"
+    },
+    {
       "path": "./libs/types"
     },
     {
       "path": "./libs/utils"
     },
     {
-      "path": "./packages/notifications"
+      "path": "./libs/auth"
+    },
+    {
+      "path": "./libs/env"
     }
   ],
   "compilerOptions": {}

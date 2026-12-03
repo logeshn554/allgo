@@ -2,14 +2,14 @@
   "name": "@org/utils",
   "version": "0.0.1",
   "private": true,
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
   "exports": {
     ".": {
       "@org/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "default": "./dist/index.js"
+      "import": "./src/index.ts",
+      "default": "./src/index.ts"
     },
     "./package.json": "./package.json"
   },
@@ -17,13 +17,11 @@
     "name": "utils",
     "tags": [
       "scope:shared",
-      "type:utils"
+      "type:lib"
     ]
   },
   "dependencies": {
     "@org/constants": "workspace:*",
-    "@org/types": "workspace:*",
-    "date-fns": "^4.4.0",
-    "tslib": "^2.3.0"
+    "@org/types": "workspace:*"
   }
 }

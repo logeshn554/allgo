@@ -1,0 +1,248 @@
+import {
+  DEFAULT_CURRENCY,
+  DELIVERY_JOB_STATUSES,
+  ORDER_STATUSES,
+  RIDE_STATUSES,
+  type DeliveryJobStatus,
+  type OrderStatus,
+  type PartnerCapability,
+  type RideStatus,
+} from '@org/constants';
+import { calculateCommissionBreakdown } from '@org/payments';
+import type { FareEstimateResult, GeoPoint } from '@org/types';
+import { haversineDistanceKm, roundMoney } from '@org/utils';
+
+export const ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
+  [ORDER_STATUSES.CREATED]: [
+    ORDER_STATUSES.PAYMENT_PENDING,
+    ORDER_STATUSES.CONFIRMED,
+    ORDER_STATUSES.CANCELLED,
+  ],
+  [ORDER_STATUSES.PAYMENT_PENDING]: [ORDER_STATUSES.CONFIRMED, ORDER_STATUSES.CANCELLED],
+  [ORDER_STATUSES.CONFIRMED]: [ORDER_STATUSES.MERCHANT_ACCEPTED, ORDER_STATUSES.CANCELLED],
+  [ORDER_STATUSES.MERCHANT_ACCEPTED]: [
+    ORDER_STATUSES.PREPARING,
+    ORDER_STATUSES.READY_FOR_PICKUP,
+    ORDER_STATUSES.CANCELLED,
+  ],
+  [ORDER_STATUSES.PREPARING]: [ORDER_STATUSES.READY_FOR_PICKUP, ORDER_STATUSES.CANCELLED],
+  [ORDER_STATUSES.READY_FOR_PICKUP]: [
+    ORDER_STATUSES.PARTNER_ASSIGNED,
+    ORDER_STATUSES.PICKED_UP,
+    ORDER_STATUSES.CANCELLED,
+  ],
+  [ORDER_STATUSES.PARTNER_ASSIGNED]: [ORDER_STATUSES.PICKED_UP, ORDER_STATUSES.CANCELLED],
+  [ORDER_STATUSES.PICKED_UP]: [
+    ORDER_STATUSES.IN_TRANSIT,
+    ORDER_STATUSES.DELIVERED,
+    ORDER_STATUSES.FAILED_DELIVERY,
+  ],
+  [ORDER_STATUSES.IN_TRANSIT]: [ORDER_STATUSES.DELIVERED, ORDER_STATUSES.FAILED_DELIVERY],
+  [ORDER_STATUSES.DELIVERED]: [ORDER_STATUSES.REFUNDED],
+  [ORDER_STATUSES.FAILED_DELIVERY]: [
+    ORDER_STATUSES.PARTNER_ASSIGNED,
+    ORDER_STATUSES.CANCELLED,
+    ORDER_STATUSES.REFUNDED,
+  ],
+  [ORDER_STATUSES.CANCELLED]: [ORDER_STATUSES.REFUNDED],
+  [ORDER_STATUSES.REFUNDED]: [],
+};
+
+export function canTransitionOrderStatus(from: OrderStatus, to: OrderStatus): boolean {
+  return ORDER_TRANSITIONS[from].includes(to);
+}
+
+export function assertOrderTransition(from: OrderStatus, to: OrderStatus): void {
+  if (!canTransitionOrderStatus(from, to)) {
+    throw new Error(`Invalid order transition from "${from}" to "${to}"`);
+  }
+}
+
+export const DELIVERY_JOB_TRANSITIONS: Record<DeliveryJobStatus, readonly DeliveryJobStatus[]> = {
+  [DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT]: [
+    DELIVERY_JOB_STATUSES.OFFERED,
+    DELIVERY_JOB_STATUSES.ACCEPTED,
+    DELIVERY_JOB_STATUSES.CANCELLED,
+  ],
+  [DELIVERY_JOB_STATUSES.OFFERED]: [
+    DELIVERY_JOB_STATUSES.ACCEPTED,
+    DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT,
+    DELIVERY_JOB_STATUSES.CANCELLED,
+  ],
+  [DELIVERY_JOB_STATUSES.ACCEPTED]: [
+    DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT,
+    DELIVERY_JOB_STATUSES.PICKED_UP,
+    DELIVERY_JOB_STATUSES.CANCELLED,
+  ],
+  [DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT]: [
+    DELIVERY_JOB_STATUSES.PICKED_UP,
+    DELIVERY_JOB_STATUSES.CANCELLED,
+  ],
+  [DELIVERY_JOB_STATUSES.PICKED_UP]: [
+    DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER,
+    DELIVERY_JOB_STATUSES.DELIVERED,
+    DELIVERY_JOB_STATUSES.FAILED,
+  ],
+  [DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER]: [
+    DELIVERY_JOB_STATUSES.DELIVERED,
+    DELIVERY_JOB_STATUSES.FAILED,
+  ],
+  [DELIVERY_JOB_STATUSES.DELIVERED]: [],
+  [DELIVERY_JOB_STATUSES.FAILED]: [],
+  [DELIVERY_JOB_STATUSES.CANCELLED]: [],
+};
+
+export function canTransitionDeliveryJob(from: DeliveryJobStatus, to: DeliveryJobStatus): boolean {
+  return DELIVERY_JOB_TRANSITIONS[from].includes(to);
+}
+
+export const RIDE_TRANSITIONS: Record<RideStatus, readonly RideStatus[]> = {
+  [RIDE_STATUSES.REQUESTED]: [
+    RIDE_STATUSES.SEARCHING_PARTNER,
+    RIDE_STATUSES.PARTNER_ASSIGNED,
+    RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+    RIDE_STATUSES.CANCELLED_BY_SYSTEM,
+  ],
+  [RIDE_STATUSES.SEARCHING_PARTNER]: [
+    RIDE_STATUSES.PARTNER_ASSIGNED,
+    RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+    RIDE_STATUSES.CANCELLED_BY_SYSTEM,
+  ],
+  [RIDE_STATUSES.PARTNER_ASSIGNED]: [
+    RIDE_STATUSES.PARTNER_ARRIVING,
+    RIDE_STATUSES.PARTNER_ARRIVED,
+    RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+    RIDE_STATUSES.CANCELLED_BY_PARTNER,
+  ],
+  [RIDE_STATUSES.PARTNER_ARRIVING]: [
+    RIDE_STATUSES.PARTNER_ARRIVED,
+    RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+    RIDE_STATUSES.CANCELLED_BY_PARTNER,
+  ],
+  [RIDE_STATUSES.PARTNER_ARRIVED]: [
+    RIDE_STATUSES.IN_PROGRESS,
+    RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+    RIDE_STATUSES.CANCELLED_BY_PARTNER,
+  ],
+  [RIDE_STATUSES.IN_PROGRESS]: [RIDE_STATUSES.COMPLETED, RIDE_STATUSES.CANCELLED_BY_SYSTEM],
+  [RIDE_STATUSES.COMPLETED]: [],
+  [RIDE_STATUSES.CANCELLED_BY_CUSTOMER]: [],
+  [RIDE_STATUSES.CANCELLED_BY_PARTNER]: [],
+  [RIDE_STATUSES.CANCELLED_BY_SYSTEM]: [],
+};
+
+export function canTransitionRideStatus(from: RideStatus, to: RideStatus): boolean {
+  return RIDE_TRANSITIONS[from].includes(to);
+}
+
+export interface RideFareConfig {
+  categoryId: string;
+  categoryName: string;
+  vehicleType: string;
+  baseFare: number;
+  perKmRate: number;
+  perMinuteRate: number;
+  minimumFare: number;
+  platformCommissionPercent: number;
+  waitingChargePerMinute?: number;
+  currency?: string;
+}
+
+export function calculateRideFare(
+  config: RideFareConfig,
+  distanceKm: number,
+  durationMin: number,
+  waitingMinutes = 0,
+): FareEstimateResult {
+  const safeDist = Math.max(0, distanceKm);
+  const safeMin = Math.max(1, durationMin);
+  const baseFare = roundMoney(config.baseFare);
+  const distanceFare = roundMoney(safeDist * config.perKmRate);
+  const timeFare = roundMoney(safeMin * config.perMinuteRate);
+  const waitingFare = roundMoney(
+    Math.max(0, waitingMinutes) * (config.waitingChargePerMinute ?? 0),
+  );
+  const rawTotal = baseFare + distanceFare + timeFare + waitingFare;
+  const totalFare = roundMoney(Math.max(config.minimumFare, rawTotal));
+  const breakdown = calculateCommissionBreakdown(totalFare, config.platformCommissionPercent);
+
+  return {
+    categoryId: config.categoryId,
+    categoryName: config.categoryName,
+    vehicleType: config.vehicleType,
+    distanceKm: roundMoney(safeDist),
+    estimatedDurationMin: Math.ceil(safeMin),
+    baseFare,
+    distanceFare,
+    timeFare,
+    minimumFare: roundMoney(config.minimumFare),
+    platformCommission: breakdown.platformCommission,
+    totalFare,
+    partnerEarnings: breakdown.netPayableAmount,
+    currency: config.currency ?? DEFAULT_CURRENCY,
+  };
+}
+
+export interface PartnerCandidate {
+  partnerId: string;
+  isOnline: boolean;
+  verificationStatus: string;
+  capabilities: PartnerCapability[];
+  activeCapability: PartnerCapability | null;
+  activeDeliveryJobsCount: number;
+  activeRidesCount: number;
+  maxConcurrentDeliveries: number;
+  location: GeoPoint;
+  serviceRadiusKm: number;
+  ratingAverage: number;
+}
+
+export function isPartnerEligibleForDelivery(
+  candidate: PartnerCandidate,
+  pickupLocation: GeoPoint,
+): boolean {
+  if (!candidate.isOnline || candidate.verificationStatus !== 'approved') {
+    return false;
+  }
+  if (!candidate.capabilities.includes('delivery')) {
+    return false;
+  }
+  if (candidate.activeRidesCount > 0) {
+    return false;
+  }
+  if (candidate.activeDeliveryJobsCount >= candidate.maxConcurrentDeliveries) {
+    return false;
+  }
+  const distance = haversineDistanceKm(candidate.location, pickupLocation);
+  return distance <= candidate.serviceRadiusKm;
+}
+
+export function isPartnerEligibleForRide(
+  candidate: PartnerCandidate,
+  pickupLocation: GeoPoint,
+): boolean {
+  if (!candidate.isOnline || candidate.verificationStatus !== 'approved') {
+    return false;
+  }
+  if (!candidate.capabilities.includes('ride')) {
+    return false;
+  }
+  if (candidate.activeRidesCount > 0 || candidate.activeDeliveryJobsCount > 0) {
+    return false;
+  }
+  const distance = haversineDistanceKm(candidate.location, pickupLocation);
+  return distance <= candidate.serviceRadiusKm;
+}
+
+export function rankPartnerCandidates(
+  candidates: PartnerCandidate[],
+  pickupLocation: GeoPoint,
+): Array<PartnerCandidate & { distanceKm: number; score: number }> {
+  return candidates
+    .map((c) => {
+      const distanceKm = haversineDistanceKm(c.location, pickupLocation);
+      const score = 100 - distanceKm * 8 + c.ratingAverage * 5 - c.activeDeliveryJobsCount * 10;
+      return { ...c, distanceKm, score };
+    })
+    .toSorted((a, b) => b.score - a.score);
+}

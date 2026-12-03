@@ -54,6 +54,15 @@
     },
     {
       "path": "../../../libs/types"
+    },
+    {
+      "path": "../../../libs/constants"
+    },
+    {
+      "path": "../../../libs/auth"
+    },
+    {
+      "path": "../../../libs/api-client"
     }
   ]
 }

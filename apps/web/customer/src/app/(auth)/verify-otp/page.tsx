@@ -1,0 +1,84 @@
+'use client';
+
+import { Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Card, Link } from '@heroui/react';
+import type { AuthenticatedIdentity } from '@org/types';
+import {
+  AuthCard,
+  AuthFooter,
+  AuthHeader,
+  AuthLoadingState,
+  OTPVerificationForm,
+  appToast,
+  renderNextLink,
+} from '@org/ui-web';
+import { customerApi, customerAuthClient } from '../../../lib/auth';
+
+function CustomerVerifyOtpContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const phone = searchParams.get('phone') || '';
+  const nextPath = searchParams.get('next');
+  const safeNext =
+    nextPath && nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '/dashboard';
+
+  if (!phone) {
+    return (
+      <AuthCard>
+        <AuthHeader
+          title="Phone number required"
+          subtitle="Enter your phone number to receive a verification code."
+        />
+        <AuthFooter>
+          <Link href="/login" render={renderNextLink('/login')} className="text-xs font-medium">
+            Go to Sign In
+          </Link>
+        </AuthFooter>
+      </AuthCard>
+    );
+  }
+
+  return (
+    <AuthCard>
+      <AuthHeader title="Verify your phone" subtitle="Enter the 6-digit code sent via SMS." />
+      <Card.Content>
+        <OTPVerificationForm
+          phoneNumber={phone}
+          onVerify={async (code) => {
+            const res = await customerAuthClient.phoneNumber.verify({
+              phoneNumber: phone,
+              code,
+            });
+            if (res.error) {
+              throw new Error(res.error.message || 'Invalid verification code');
+            }
+            const me = await customerApi.get<AuthenticatedIdentity>('/me');
+            appToast.success('Phone verified');
+            if (!me.customerProfile) {
+              router.replace('/complete-profile');
+              return;
+            }
+            router.replace(safeNext);
+          }}
+          onResend={async () => {
+            const res = await customerAuthClient.phoneNumber.sendOtp({ phoneNumber: phone });
+            if (res.error) {
+              throw new Error(res.error.message || 'Failed to resend code');
+            }
+            appToast.info('Code resent', `A new code was sent to ${phone}`);
+          }}
+          onChangeNumber={() => router.push('/login')}
+        />
+      </Card.Content>
+    </AuthCard>
+  );
+}
+
+export default function CustomerVerifyOtpPage() {
+  return (
+    <Suspense fallback={<AuthLoadingState />}>
+      <CustomerVerifyOtpContent />
+    </Suspense>
+  );
+}

@@ -21,23 +21,3 @@
 - The `nx-generate` skill handles generator discovery internally - don't call nx_docs just to look up generator syntax
 
 <!-- nx configuration end-->
-
-# UI & Component Library Rules (HeroUI Only)
-
-- **Web (`apps/web/*`, `packages/ui/web`)**: ALWAYS use `@heroui/react` (HeroUI v3) and `@org/ui-web` components (`Card`, `Button`, `Input`, `TextField`, `Label`, `Form`, `Tabs`, `Alert`, `Table`, `Chip`, etc.). NEVER use raw HTML form controls (`<input>`, `<button>`, `<select>`, `<textarea>`) or other component libraries (MUI, Chakra, shadcn/ui, Ant Design).
-- **Mobile (`apps/mobile/*`, `packages/ui/mobile`)**: ALWAYS use `heroui-native` and `@org/ui-mobile` components styled with Uniwind (`className`) — NEVER import `@heroui/react` or web UI into mobile apps.
-
-# Fixed Application Ports
-
-Keep these non-overlapping local development ports across all apps, CORS configs, and Playwright E2E suites:
-
-| App               | Port   | Command                    |
-| ----------------- | ------ | -------------------------- |
-| `api`             | `3333` | `pnpm dev:api`             |
-| `web-customer`    | `3000` | `pnpm dev:web:customer`    |
-| `web-merchant`    | `3001` | `pnpm dev:web:merchant`    |
-| `web-driver`      | `3002` | `pnpm dev:web:driver`      |
-| `web-admin`       | `3003` | `pnpm dev:web:admin`       |
-| `mobile-customer` | `8081` | `pnpm dev:mobile:customer` |
-| `mobile-merchant` | `8082` | `pnpm dev:mobile:merchant` |
-| `mobile-driver`   | `8083` | `pnpm dev:mobile:driver`   |

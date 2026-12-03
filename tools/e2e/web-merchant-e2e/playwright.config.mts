@@ -4,7 +4,7 @@ import { getReadyUrl, workspaceRoot } from '@nx/devkit';
 
 const isCI = !!process.env['CI'];
 // getReadyUrl moves the address to the port the server task reported.
-const webServerAddress = getReadyUrl(isCI ? 'http://localhost:3001' : 'http://127.0.0.1:3001');
+const webServerAddress = getReadyUrl(isCI ? 'http://localhost:3000' : 'http://127.0.0.1:3000');
 
 // For CI, you may want to set BASE_URL to the deployed application.
 const baseURL = process.env['BASE_URL'] || webServerAddress;

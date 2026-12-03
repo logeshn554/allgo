@@ -1,0 +1,37 @@
+{
+  "name": "@org/auth",
+  "version": "0.0.1",
+  "private": true,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "@org/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./client": {
+      "@org/source": "./src/client.ts",
+      "types": "./dist/client.d.ts",
+      "import": "./src/client.ts",
+      "default": "./src/client.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "nx": {
+    "name": "auth",
+    "tags": [
+      "scope:shared",
+      "type:lib"
+    ]
+  },
+  "dependencies": {
+    "@org/constants": "workspace:*",
+    "@org/database": "workspace:*",
+    "@org/env": "workspace:*",
+    "@org/notifications": "workspace:*",
+    "@org/types": "workspace:*",
+    "@org/utils": "workspace:*"
+  }
+}

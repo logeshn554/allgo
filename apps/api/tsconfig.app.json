@@ -2,6 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "dist",
+    "lib": ["es2023"],
     "types": ["node"],
     "rootDir": "src",
     "tsBuildInfoFile": "dist/tsconfig.app.tsbuildinfo",
@@ -10,7 +11,7 @@
     "target": "es2021"
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/**/*.spec.ts", "src/**/*.test.ts"],
+  "exclude": [],
   "references": [
     {
       "path": "../../libs/validation/tsconfig.lib.json"
@@ -22,13 +23,31 @@
       "path": "../../libs/types/tsconfig.lib.json"
     },
     {
+      "path": "../../libs/permissions/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/payments/tsconfig.lib.json"
+    },
+    {
       "path": "../../packages/notifications/tsconfig.lib.json"
     },
     {
-      "path": "../../database/tsconfig.lib.json"
+      "path": "../../libs/location/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/env/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/domain/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/database/tsconfig.lib.json"
     },
     {
       "path": "../../libs/constants/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/auth/tsconfig.lib.json"
     }
   ]
 }

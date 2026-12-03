@@ -69,6 +69,7 @@ web-build/
 cache/
 test-output
 
-# Environment and generated Prisma client
+# Environment variables
 .env
-database/src/generated
+.env.local
+.env.*.local

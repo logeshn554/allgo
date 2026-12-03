@@ -12,40 +12,22 @@
     "tags": [
       "scope:mobile",
       "type:app"
-    ],
-    "targets": {
-      "start": {
-        "options": {
-          "command": "expo start --port 8083"
-        }
-      },
-      "serve": {
-        "options": {
-          "command": "expo start --web --port 8083"
-        }
-      }
-    }
+    ]
   },
   "dependencies": {
     "@expo/metro": "*",
     "@expo/vector-icons": "*",
     "@org/ui-mobile": "workspace:*",
-    "@tanstack/react-form": "^1.33.6",
-    "@tanstack/react-query": "^5.108.4",
     "@testing-library/react-native": "*",
-    "date-fns": "^4.4.0",
     "expo": "*",
     "expo-constants": "~56.0.27",
     "expo-linking": "~56.0.19",
-    "expo-notifications": "~56.0.26",
     "expo-router": "~56.2.22",
     "expo-splash-screen": "*",
     "expo-status-bar": "^56.0.4",
     "expo-system-ui": "*",
     "heroui-native": "^1.1.1",
-    "i18next": "^27.2.10",
     "jest-expo": "*",
-    "openapi-fetch": "^0.17.0",
     "react": "*",
     "react-native": "*",
     "react-native-gesture-handler": "~2.31.2",
@@ -58,9 +40,7 @@
     "react-native-worklets": "0.8.3",
     "tailwind-merge": "^3.7.2",
     "tailwind-variants": "^3.3.1",
-    "uniwind": "^1.14.0",
-    "zod": "^4.6.7",
-    "zustand": "^5.1.0"
+    "uniwind": "^1.14.0"
   },
   "devDependencies": {
     "tailwindcss": "^4.3.5"
