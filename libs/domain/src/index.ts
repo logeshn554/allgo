@@ -135,6 +135,20 @@ export function canTransitionRideStatus(from: RideStatus, to: RideStatus): boole
   return RIDE_TRANSITIONS[from].includes(to);
 }
 
+/**
+ * Sum road-segment distances across ordered GPS tracking points.
+ */
+export function calculateTrackedDistanceKm(points: readonly GeoPoint[]): number {
+  if (points.length < 2) {
+    return 0;
+  }
+  let total = 0;
+  for (let i = 1; i < points.length; i++) {
+    total += haversineDistanceKm(points[i - 1], points[i]);
+  }
+  return Math.round(total * 100) / 100;
+}
+
 export interface RideFareConfig {
   categoryId: string;
   categoryName: string;
