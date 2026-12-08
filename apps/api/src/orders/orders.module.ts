@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
-import { OrdersController } from './orders.controller';
+import { OrdersController, PaymentsWebhookController } from './orders.controller';
 
 @Module({
-  controllers: [OrdersController],
+  controllers: [OrdersController, PaymentsWebhookController],
 })
 export class OrdersModule {}
