@@ -2,15 +2,11 @@ import { DEFAULT_CURRENCY } from '@org/constants';
 import type { GeoPoint, PaginationMeta, PaginationParams } from '@org/types';
 
 export function normalizePhoneNumber(phone: string): string {
-  const trimmed = phone.trim();
-  const digits = trimmed.replace(/[^\d+]/g, '');
-  if (digits.startsWith('+')) {
-    return digits;
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length >= 10) {
+    return digits.slice(-10);
   }
-  if (digits.length === 10) {
-    return `+91${digits}`;
-  }
-  return `+${digits}`;
+  return digits;
 }
 
 export function formatCurrency(

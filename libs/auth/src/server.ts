@@ -316,7 +316,7 @@ export function createAuthServer() {
         otpLength: OTP_LENGTH,
         expiresIn: OTP_EXPIRY_SECONDS,
         allowedAttempts: OTP_MAX_ATTEMPTS,
-        phoneNumberValidator: (phone) => /^\+?[1-9]\d{7,14}$/.test(normalizePhoneNumber(phone)),
+        phoneNumberValidator: (phone) => /^\d{10}$/.test(normalizePhoneNumber(phone)),
         sendOTP: async ({ phoneNumber: rawPhone, code }) => {
           const normalized = normalizePhoneNumber(rawPhone);
           await sendOtpSms(normalized, code);

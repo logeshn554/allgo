@@ -308,8 +308,8 @@ describe('Environment, CORS, Payments & Validation', () => {
   });
 
   it('normalizes phone numbers, detects placeholder emails, and validates payloads', () => {
-    expect(normalizePhoneNumber('9876543210')).toBe('+919876543210');
-    const placeholder = generatePlaceholderEmail('+919876543210');
+    expect(normalizePhoneNumber('9876543210')).toBe('9876543210');
+    const placeholder = generatePlaceholderEmail('9876543210');
     expect(isPlaceholderEmail(placeholder)).toBe(true);
     expect(isPlaceholderEmail('alice@example.com')).toBe(false);
 
@@ -322,7 +322,7 @@ describe('Environment, CORS, Payments & Validation', () => {
 
     expect(
       sendOtpSchema.safeParse({
-        phoneNumber: '+919876543210',
+        phoneNumber: '9876543210',
         appId: APP_IDS.CUSTOMER,
       }).success,
     ).toBe(true);

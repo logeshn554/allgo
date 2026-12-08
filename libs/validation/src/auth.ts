@@ -4,7 +4,7 @@ import { APP_IDS, PLATFORM_ROLES } from '@org/constants';
 export const phoneNumberSchema = z
   .string()
   .trim()
-  .regex(/^\+?[1-9]\d{7,14}$/, 'Invalid phone number (use E.164 format)');
+  .regex(/^\d{10}$/, 'Phone number must be 10 digits');
 
 export const sendOtpSchema = z.object({
   phoneNumber: phoneNumberSchema,

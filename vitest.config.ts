@@ -14,6 +14,7 @@ export default defineConfig({
       '@org/payments': resolve(__dirname, 'libs/payments/src/index.ts'),
       '@org/domain': resolve(__dirname, 'libs/domain/src/index.ts'),
       '@org/app-core': resolve(__dirname, 'libs/app-core/src/index.ts'),
+      '@org/database': resolve(__dirname, 'libs/database/src/index.ts'),
     },
   },
   test: {
