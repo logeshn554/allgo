@@ -13,6 +13,7 @@ export default defineConfig({
       '@org/location': resolve(__dirname, 'libs/location/src/index.ts'),
       '@org/payments': resolve(__dirname, 'libs/payments/src/index.ts'),
       '@org/domain': resolve(__dirname, 'libs/domain/src/index.ts'),
+      '@org/app-core': resolve(__dirname, 'libs/app-core/src/index.ts'),
     },
   },
   test: {

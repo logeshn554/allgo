@@ -83,6 +83,9 @@
     },
     {
       "path": "./libs/env"
+    },
+    {
+      "path": "./libs/app-core"
     }
   ],
   "compilerOptions": {}
