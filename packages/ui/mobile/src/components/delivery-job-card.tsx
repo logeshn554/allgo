@@ -1,26 +1,12 @@
 import { Text, View } from 'react-native';
-import {
-  DELIVERY_JOB_STATUSES,
-  getDeliveryStatusLabel,
-  type DeliveryJobCardProps,
-} from '@org/app-core';
-import type { DeliveryJobStatus } from '@org/constants';
+import { getDeliveryStatusLabel, type DeliveryJobCardProps } from '@org/app-core';
 import { formatCurrency } from '@org/utils';
 import { Button } from 'heroui-native/button';
 
-const NEXT_STATUS_MAP: Partial<Record<DeliveryJobStatus, DeliveryJobStatus>> = {
-  [DELIVERY_JOB_STATUSES.ACCEPTED]: DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT,
-  [DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT]: DELIVERY_JOB_STATUSES.PICKED_UP,
-  [DELIVERY_JOB_STATUSES.PICKED_UP]: DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER,
-  [DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER]: DELIVERY_JOB_STATUSES.DELIVERED,
-};
-
 /**
- * Delivery partner job card with accept and status-advancement actions.
+ * Delivery partner job card with caller-supplied actions.
  */
-export function DeliveryJobCard({ job, onAccept, onAdvanceStatus }: DeliveryJobCardProps) {
-  const nextStatus = NEXT_STATUS_MAP[job.status];
-
+export function DeliveryJobCard({ job, actions = [] }: DeliveryJobCardProps) {
   return (
     <View className="border-divider gap-3 rounded-2xl border bg-surface p-4">
       <View className="flex-row items-start justify-between gap-3">
@@ -35,18 +21,20 @@ export function DeliveryJobCard({ job, onAccept, onAdvanceStatus }: DeliveryJobC
         </Text>
       </View>
 
-      <View className="flex-row gap-2">
-        {job.status === DELIVERY_JOB_STATUSES.OFFERED && onAccept ? (
-          <Button size="sm" onPress={() => onAccept(job.id)}>
-            Accept Job
-          </Button>
-        ) : null}
-        {nextStatus && onAdvanceStatus ? (
-          <Button size="sm" variant="secondary" onPress={() => onAdvanceStatus(job.id, nextStatus)}>
-            Mark {getDeliveryStatusLabel(nextStatus)}
-          </Button>
-        ) : null}
-      </View>
+      {actions.length > 0 ? (
+        <View className="flex-row flex-wrap gap-2">
+          {actions.map((action) => (
+            <Button
+              key={action.label}
+              size="sm"
+              variant={action.variant === 'danger' ? 'danger' : action.variant ?? 'primary'}
+              onPress={action.onPress}
+            >
+              {action.label}
+            </Button>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }

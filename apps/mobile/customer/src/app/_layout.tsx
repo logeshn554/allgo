@@ -1,6 +1,6 @@
 import '../../global.css';
 import { Stack } from 'expo-router';
-import { MobileProviders, useMobileStackScreenOptions } from '@org/ui-mobile';
+import { MobileProviders, ToastHost, useMobileStackScreenOptions } from '@org/ui-mobile';
 
 function CustomerNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
@@ -22,7 +22,9 @@ function CustomerNavigator() {
 export default function RootLayout() {
   return (
     <MobileProviders>
-      <CustomerNavigator />
+      <ToastHost>
+        <CustomerNavigator />
+      </ToastHost>
     </MobileProviders>
   );
 }

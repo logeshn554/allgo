@@ -7,6 +7,21 @@
       "path": "../../../packages/ui/mobile"
     },
     {
+      "path": "../../../libs/types"
+    },
+    {
+      "path": "../../../libs/constants"
+    },
+    {
+      "path": "../../../libs/auth"
+    },
+    {
+      "path": "../../../libs/api-client"
+    },
+    {
+      "path": "../../../libs/app-core"
+    },
+    {
       "path": "./tsconfig.app.json"
     }
   ]

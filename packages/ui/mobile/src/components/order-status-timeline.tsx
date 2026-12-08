@@ -1,10 +1,45 @@
 import { Text, View } from 'react-native';
-import { getOrderTimelineSteps, type OrderStatusTimelineProps } from '@org/app-core';
+import {
+  getOrderStatusLabel,
+  getOrderTimelineSteps,
+  type OrderStatusTimelineProps,
+} from '@org/app-core';
+import { ORDER_STATUSES } from '@org/constants';
+
+const TERMINAL_STATUSES = new Set<string>([
+  ORDER_STATUSES.CANCELLED,
+  ORDER_STATUSES.FAILED_DELIVERY,
+  ORDER_STATUSES.REFUNDED,
+]);
 
 /**
- * Vertical order status timeline driven by @org/app-core view-model steps.
+ * Vertical order status timeline with terminal state banner for cancelled/failed/refunded orders.
  */
 export function OrderStatusTimeline({ status, steps }: OrderStatusTimelineProps) {
+  if (TERMINAL_STATUSES.has(status)) {
+    const isWarning = status === ORDER_STATUSES.REFUNDED;
+    return (
+      <View
+        accessibilityRole="text"
+        accessibilityLabel={`Order status: ${getOrderStatusLabel(status)}`}
+        className={`rounded-xl border p-4 ${
+          isWarning ? 'border-warning/40 bg-warning/10' : 'border-danger/40 bg-danger/10'
+        }`}
+      >
+        <Text className={`text-sm font-semibold ${isWarning ? 'text-warning' : 'text-danger'}`}>
+          {getOrderStatusLabel(status)}
+        </Text>
+        <Text className="mt-1 text-xs text-muted">
+          {status === ORDER_STATUSES.CANCELLED
+            ? 'This order was cancelled.'
+            : status === ORDER_STATUSES.FAILED_DELIVERY
+              ? 'Delivery could not be completed.'
+              : 'Payment for this order has been refunded.'}
+        </Text>
+      </View>
+    );
+  }
+
   const resolvedSteps = steps ?? getOrderTimelineSteps(status);
 
   return (

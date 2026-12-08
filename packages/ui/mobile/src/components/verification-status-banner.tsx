@@ -12,7 +12,7 @@ const STATUS_CONFIG: Record<
     containerClass: 'border-warning/40 bg-warning/10',
     textClass: 'text-warning',
   },
-  in_review: {
+  under_review: {
     title: 'Under Review',
     containerClass: 'border-accent/40 bg-accent/10',
     textClass: 'text-accent',
@@ -24,6 +24,11 @@ const STATUS_CONFIG: Record<
   },
   rejected: {
     title: 'Verification Rejected',
+    containerClass: 'border-danger/40 bg-danger/10',
+    textClass: 'text-danger',
+  },
+  suspended: {
+    title: 'Account Suspended',
     containerClass: 'border-danger/40 bg-danger/10',
     textClass: 'text-danger',
   },

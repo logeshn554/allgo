@@ -57,6 +57,10 @@
     "react-native": "0.85.3"
   },
   "dependencies": {
+    "@org/app-core": "workspace:*",
+    "@org/constants": "workspace:*",
+    "@org/types": "workspace:*",
+    "@org/utils": "workspace:*",
     "heroui-native": "^1.1.1",
     "tailwind-merge": "^3.7.2",
     "tailwind-variants": "^3.3.1",

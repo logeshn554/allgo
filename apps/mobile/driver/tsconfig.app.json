@@ -27,6 +27,15 @@
   "include": ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", ".expo/types/**/*.ts", "expo-env.d.ts"],
   "references": [
     {
+      "path": "../../../libs/constants/tsconfig.lib.json"
+    },
+    {
+      "path": "../../../libs/auth/tsconfig.lib.json"
+    },
+    {
+      "path": "../../../libs/api-client/tsconfig.lib.json"
+    },
+    {
       "path": "../../../packages/ui/mobile/tsconfig.lib.json"
     }
   ]

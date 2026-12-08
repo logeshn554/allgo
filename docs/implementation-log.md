@@ -48,6 +48,10 @@
 
 ## 3. Completed Changelog
 
+### 2026-12-08 — Shared Mobile UI Kit (`@org/ui-mobile`) & Expo App Migrations
+- **Summary**: Fixed existing `@org/ui-mobile` components (`StoreCard`, `DeliveryJobCard`, `OrderStatusTimeline`, `DataTable`), built all primitives, navigation (`TabBarIcon`), and domain components (`feedback/`, `account/`, `onboarding/`, `orders/`, `delivery/`, `rides/`, `catalog/`, `money/`, `location/`), migrated all screens in `mobile-customer`, `mobile-driver`, and `mobile-merchant` away from `MobileHomePage` placeholders, and added the dev-only gallery route `apps/mobile/customer/src/app/__components.tsx`.
+- **Verification**: `pnpm nx sync` and `tsc --noEmit` passed across `ui-mobile`, `mobile-customer`, `mobile-driver`, and `mobile-merchant`.
+
 ### 2026-12-08 — Full Codebase Documentation & Living Log Setup
 
 - **Summary**: Audited the entire AllGo monorepo and created structured project documentation and a living implementation log.

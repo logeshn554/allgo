@@ -2,7 +2,6 @@ import type {
   DeliveryJobStatus,
   OrderStatus,
   PartnerCapability,
-  RideStatus,
   VerificationStatus,
 } from '@org/constants';
 import type {
@@ -167,8 +166,15 @@ export interface LocationPickerProps {
   isLocating?: boolean;
 }
 
+export interface DeliveryJobAction {
+  label: string;
+  onPress: () => void;
+  variant?: 'primary' | 'secondary' | 'danger';
+}
+
 export interface DeliveryJobCardProps {
   job: DeliveryJobSummary;
+  actions?: DeliveryJobAction[];
   onAccept?: (jobId: string) => void;
   onAdvanceStatus?: (jobId: string, nextStatus: DeliveryJobStatus) => void;
 }

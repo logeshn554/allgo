@@ -28,6 +28,21 @@
   "references": [
     {
       "path": "../../../packages/ui/mobile/tsconfig.lib.json"
+    },
+    {
+      "path": "../../../libs/types/tsconfig.lib.json"
+    },
+    {
+      "path": "../../../libs/constants/tsconfig.lib.json"
+    },
+    {
+      "path": "../../../libs/auth/tsconfig.lib.json"
+    },
+    {
+      "path": "../../../libs/api-client/tsconfig.lib.json"
+    },
+    {
+      "path": "../../../libs/app-core/tsconfig.lib.json"
     }
   ]
 }

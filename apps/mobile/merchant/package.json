@@ -17,6 +17,9 @@
   "dependencies": {
     "@expo/metro": "*",
     "@expo/vector-icons": "*",
+    "@org/api-client": "workspace:*",
+    "@org/auth": "workspace:*",
+    "@org/constants": "workspace:*",
     "@org/ui-mobile": "workspace:*",
     "@testing-library/react-native": "*",
     "expo": "*",
