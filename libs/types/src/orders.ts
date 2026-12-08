@@ -17,3 +17,35 @@ export interface OrderSummary {
   currency: string;
   createdAt: string;
 }
+
+export interface CartItemSummary {
+  id: string;
+  cartId: string;
+  catalogItemId: string;
+  variantId: string | null;
+  quantity: number;
+  unitPrice: string;
+  notes: string | null;
+  itemName?: string;
+}
+
+export interface RefundSummary {
+  id: string;
+  orderId: string;
+  orderPaymentId: string | null;
+  amount: string;
+  reason: string;
+  status: string;
+  processedByUserId: string | null;
+  createdAt: string;
+}
+
+export interface CustomerReviewSummary {
+  id: string;
+  customerId: string;
+  storeId: string | null;
+  orderId: string | null;
+  rating: number;
+  comment: string | null;
+  createdAt: string;
+}

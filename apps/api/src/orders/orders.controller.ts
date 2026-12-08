@@ -3,11 +3,15 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
+  Headers,
   NotFoundException,
   Param,
   Patch,
   Post,
+  Req,
+  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { DELIVERY_JOB_STATUSES, ORDER_STATUSES, type OrderStatus } from '@org/constants';
@@ -16,27 +20,45 @@ import {
   cartItems,
   catalogItems,
   customerAddresses,
+  customerReviews,
   deliveryJobs,
   desc,
   eq,
   getDb,
+  gte,
   inAppNotifications,
+  inventory,
+  inventoryMovements,
+  lte,
+  offers,
   orderItems,
   orderPayments,
   orders,
   orderStatusHistory,
   paymentTransactions,
+  refunds,
   shoppingCarts,
   storeLocations,
   stores,
 } from '@org/database';
 import { assertOrderTransition } from '@org/domain';
 import { getServerEnv } from '@org/env';
-import { calculateCommissionBreakdown, createMockOrProviderPaymentIntent } from '@org/payments';
+import {
+  calculateCommissionBreakdown,
+  createMockOrProviderPaymentIntent,
+  verifyWebhookSignature,
+} from '@org/payments';
 import { assertCustomerOwnership, assertMerchantAccess } from '@org/permissions';
 import type { AuthenticatedIdentity } from '@org/types';
 import { generateOrderNumber, haversineDistanceKm, roundMoney, toMoneyString } from '@org/utils';
-import { addToCartSchema, createOrderSchema } from '@org/validation';
+import {
+  addToCartSchema,
+  createOrderSchema,
+  createRefundSchema,
+  createReviewSchema,
+  paymentWebhookSchema,
+  updateCartItemSchema,
+} from '@org/validation';
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -262,9 +284,46 @@ export class OrdersController {
       : 2;
 
     const deliveryFee = roundMoney(Math.max(25, distanceKm * 8));
-    const taxAmount = roundMoney(subtotal * 0.05);
-    const totalAmount = roundMoney(subtotal + deliveryFee + taxAmount);
-    const commission = calculateCommissionBreakdown(subtotal, 15);
+
+    let discountAmount = 0;
+    if (body.offerCode) {
+      const now = new Date();
+      const [offer] = await db
+        .select()
+        .from(offers)
+        .where(
+          and(
+            eq(offers.storeId, store.id),
+            eq(offers.code, body.offerCode),
+            eq(offers.isActive, true),
+            lte(offers.startsAt, now),
+            gte(offers.endsAt, now),
+          ),
+        )
+        .limit(1);
+
+      if (!offer) {
+        throw new BadRequestException('Invalid or expired offer code');
+      }
+
+      const minOrder = offer.minOrderAmount ? Number.parseFloat(offer.minOrderAmount) : 0;
+      if (subtotal < minOrder) {
+        throw new BadRequestException(
+          `Minimum order amount of ${minOrder} required for this offer`,
+        );
+      }
+
+      const discountVal = Number.parseFloat(offer.discountValue);
+      discountAmount =
+        offer.discountType === 'percentage'
+          ? roundMoney(subtotal * (discountVal / 100))
+          : roundMoney(Math.min(subtotal, discountVal));
+    }
+
+    const discountedSubtotal = roundMoney(Math.max(0, subtotal - discountAmount));
+    const taxAmount = roundMoney(discountedSubtotal * 0.05);
+    const totalAmount = roundMoney(discountedSubtotal + deliveryFee + taxAmount);
+    const commission = calculateCommissionBreakdown(discountedSubtotal, 15);
 
     const paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
       amount: totalAmount,
@@ -303,7 +362,7 @@ export class OrdersController {
           subtotal: toMoneyString(subtotal),
           deliveryFee: toMoneyString(deliveryFee),
           taxAmount: toMoneyString(taxAmount),
-          discountAmount: '0.00',
+          discountAmount: toMoneyString(discountAmount),
           platformCommission: toMoneyString(commission.platformCommission),
           totalAmount: toMoneyString(totalAmount),
           notes: body.notes ?? null,
@@ -320,6 +379,51 @@ export class OrdersController {
           unitPrice: toMoneyString(li.unitPrice),
           lineTotal: toMoneyString(li.lineTotal),
         })),
+      );
+
+      await Promise.all(
+        lineItems.map(async (li) => {
+          const [inv] = await tx
+            .select()
+            .from(inventory)
+            .where(eq(inventory.catalogItemId, li.catalogItemId))
+            .limit(1);
+
+          if (!inv) {
+            return;
+          }
+
+          const available = inv.quantityOnHand - inv.reservedQuantity;
+          if (available < li.quantity) {
+            throw new BadRequestException(`Insufficient stock for ${li.itemName}`);
+          }
+
+          if (paymentResult.status === 'captured') {
+            await tx
+              .update(inventory)
+              .set({ quantityOnHand: inv.quantityOnHand - li.quantity })
+              .where(eq(inventory.id, inv.id));
+
+            await tx.insert(inventoryMovements).values({
+              inventoryId: inv.id,
+              delta: -li.quantity,
+              reason: 'order_deducted',
+              referenceId: createdOrder.id,
+            });
+          } else {
+            await tx
+              .update(inventory)
+              .set({ reservedQuantity: inv.reservedQuantity + li.quantity })
+              .where(eq(inventory.id, inv.id));
+
+            await tx.insert(inventoryMovements).values({
+              inventoryId: inv.id,
+              delta: -li.quantity,
+              reason: 'order_reserved',
+              referenceId: createdOrder.id,
+            });
+          }
+        }),
       );
 
       await tx.insert(orderStatusHistory).values({
@@ -469,5 +573,205 @@ export class OrdersController {
 
       return updated;
     });
+  }
+
+  @Patch('cart/items/:itemId')
+  async updateCartItem(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('itemId') itemId: string,
+    @Body(new ZodValidationPipe(updateCartItemSchema))
+    body: z.infer<typeof updateCartItemSchema>,
+  ) {
+    const db = getDb();
+    const [existing] = await db
+      .select({
+        id: cartItems.id,
+        cartId: cartItems.cartId,
+        customerId: shoppingCarts.customerId,
+      })
+      .from(cartItems)
+      .innerJoin(shoppingCarts, eq(cartItems.cartId, shoppingCarts.id))
+      .where(eq(cartItems.id, itemId))
+      .limit(1);
+
+    if (!existing) {
+      throw new NotFoundException('Cart item not found');
+    }
+
+    assertCustomerOwnership(identity, existing.customerId);
+
+    const [updated] = await db
+      .update(cartItems)
+      .set({
+        quantity: body.quantity,
+        notes: body.notes ?? null,
+      })
+      .where(eq(cartItems.id, itemId))
+      .returning();
+
+    return updated;
+  }
+
+  @Delete('cart/items/:itemId')
+  async removeCartItem(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('itemId') itemId: string,
+  ) {
+    const db = getDb();
+    const [existing] = await db
+      .select({
+        id: cartItems.id,
+        customerId: shoppingCarts.customerId,
+      })
+      .from(cartItems)
+      .innerJoin(shoppingCarts, eq(cartItems.cartId, shoppingCarts.id))
+      .where(eq(cartItems.id, itemId))
+      .limit(1);
+
+    if (!existing) {
+      throw new NotFoundException('Cart item not found');
+    }
+
+    assertCustomerOwnership(identity, existing.customerId);
+
+    await db.delete(cartItems).where(eq(cartItems.id, itemId));
+    return { removed: true };
+  }
+
+  @Post('orders/:orderId/refund')
+  async refundOrder(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('orderId') orderId: string,
+    @Body(new ZodValidationPipe(createRefundSchema))
+    body: z.infer<typeof createRefundSchema>,
+  ) {
+    const db = getDb();
+    const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+
+    assertMerchantAccess(identity, order.merchantAccountId, 'orders:refund', {
+      storeId: order.storeId,
+    });
+
+    const total = Number.parseFloat(order.totalAmount);
+    if (body.amount > total) {
+      throw new BadRequestException('Refund amount exceeds order total');
+    }
+
+    return db.transaction(async (tx) => {
+      const [payment] = await tx
+        .select()
+        .from(orderPayments)
+        .where(eq(orderPayments.orderId, order.id))
+        .limit(1);
+
+      const [refund] = await tx
+        .insert(refunds)
+        .values({
+          orderId: order.id,
+          orderPaymentId: payment?.id ?? null,
+          amount: toMoneyString(body.amount),
+          reason: body.reason,
+          status: 'processed',
+          processedByUserId: identity.userId,
+        })
+        .returning();
+
+      if (body.amount >= total) {
+        await tx.update(orders).set({ paymentStatus: 'refunded' }).where(eq(orders.id, order.id));
+      }
+
+      if (payment) {
+        await tx.insert(paymentTransactions).values({
+          orderPaymentId: payment.id,
+          provider: payment.provider,
+          providerTransactionId: `ref_${refund.id}`,
+          transactionType: 'refund',
+          amount: toMoneyString(body.amount),
+          status: 'refunded',
+        });
+      }
+
+      return refund;
+    });
+  }
+
+  @Post('orders/:orderId/review')
+  async reviewOrder(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('orderId') orderId: string,
+    @Body(new ZodValidationPipe(createReviewSchema))
+    body: z.infer<typeof createReviewSchema>,
+  ) {
+    const db = getDb();
+    const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+
+    assertCustomerOwnership(identity, order.customerId);
+
+    const [review] = await db
+      .insert(customerReviews)
+      .values({
+        customerId: order.customerId,
+        storeId: order.storeId,
+        orderId: order.id,
+        rating: body.rating,
+        comment: body.comment ?? null,
+      })
+      .returning();
+
+    return review;
+  }
+}
+
+@ApiTags('Payments')
+@Controller('payments')
+export class PaymentsWebhookController {
+  @Post('webhook/:provider')
+  async handleWebhook(
+    @Param('provider') provider: string,
+    @Headers('x-webhook-signature') signature: string | undefined,
+    @Req() req: { rawBody?: Buffer },
+    @Body(new ZodValidationPipe(paymentWebhookSchema))
+    body: z.infer<typeof paymentWebhookSchema>,
+  ) {
+    const env = getServerEnv();
+    const secret = env.PAYMENT_WEBHOOK_SECRET ?? 'allgo-dev-webhook-secret';
+    const rawPayload = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(body);
+
+    if (!signature || !verifyWebhookSignature(rawPayload, signature, secret)) {
+      throw new UnauthorizedException('Invalid webhook signature');
+    }
+
+    const db = getDb();
+    if (body.orderId) {
+      await db
+        .update(orders)
+        .set({
+          paymentStatus: body.status,
+          status: body.status === 'captured' ? ORDER_STATUSES.CONFIRMED : undefined,
+        })
+        .where(eq(orders.id, body.orderId));
+    }
+
+    await db
+      .insert(paymentTransactions)
+      .values({
+        provider,
+        providerTransactionId: body.providerTransactionId,
+        transactionType: body.status === 'refunded' ? 'refund' : 'charge',
+        amount: toMoneyString(body.amount ?? 0),
+        status: body.status,
+        rawPayload: body.rawPayload ?? null,
+      })
+      .onConflictDoNothing();
+
+    return { received: true };
   }
 }
