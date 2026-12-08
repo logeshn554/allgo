@@ -4,6 +4,7 @@
 const nextConfig = {
   transpilePackages: [
     '@org/ui-web',
+    '@org/app-core',
     '@org/auth',
     '@org/api-client',
     '@org/constants',

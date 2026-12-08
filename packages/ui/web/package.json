@@ -53,6 +53,10 @@
     ]
   },
   "dependencies": {
+    "@org/app-core": "workspace:*",
+    "@org/constants": "workspace:*",
+    "@org/types": "workspace:*",
+    "@org/utils": "workspace:*",
     "@heroui/react": "^3.2.8",
     "@heroui/styles": "^3.2.8",
     "@hugeicons/core-free-icons": "^4.4.0",
