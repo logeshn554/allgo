@@ -1,110 +1,67 @@
-# New Nx Repository
+# AllGo Platform
 
-<a alt="Nx logo" href="https://nx.dev" target="_blank" rel="noreferrer"><img src="https://raw.githubusercontent.com/nrwl/nx/master/images/nx-logo.png" width="45"></a>
+AllGo (`@org/source`) is a multi-sided hyperlocal commerce, food/home-kitchen delivery, and ride-hailing platform built as an **Nx 24.1.0 + pnpm 11.25.0** TypeScript monorepo.
 
-✨ Your new, shiny [Nx workspace](https://nx.dev) is ready ✨.
+## Quick Start
 
-[Learn more about this workspace setup and its capabilities](https://nx.dev/docs/technologies/typescript/introduction?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) or run `npx nx graph` to visually explore what was created. Now, let's get you up to speed!
-## Finish your Nx platform setup
+### Prerequisites
 
-🚀 [Finish setting up your workspace](https://cloud.nx.app/setup/connect-workspace/manual?source=create-nx-workspace-success-cache-setup) to get faster builds with remote caching and distributed task execution. [Learn more about Nx Cloud](https://nx.dev/ci/intro/why-nx-cloud).
+- **Node.js 24+** and **pnpm 11.25+**
+- **PostgreSQL** (default connection in `.env.example`: `postgresql://postgres:postgres@localhost:5432/allgo_platform`)
+- **Redis** (optional/configured via `REDIS_URL`)
 
-## Generate a library
+### Setup & Run
 
-```sh
-npx nx g @nx/js:lib packages/pkg1 --publishable --importPath=@my-org/pkg1
-```
+1. Copy `.env.example` to `.env` and configure `DATABASE_URL` and `BETTER_AUTH_SECRET` (minimum 32 characters).
+2. Install dependencies:
+   ```sh
+   pnpm install
+   ```
+3. Push/migrate database schema and seed reference data (`merchant_business_types`, `merchant_plans`, `ride_categories`):
+   ```sh
+   pnpm drizzle-kit push
+   pnpm tsx database/seeds/seed.ts
+   ```
+4. Start backend API + all 4 web apps in parallel:
+   ```sh
+   pnpm dev
+   ```
 
-## Run tasks
+## Applications & Ports
 
-To build the library use:
+| App                | Nx Project        | Stack                                     | Default Port | Path                   |
+| ------------------ | ----------------- | ----------------------------------------- | ------------ | ---------------------- |
+| Backend API        | `api`             | NestJS 12, Drizzle ORM, Better Auth       | `3000`       | `apps/api`             |
+| Admin Console      | `web-admin`       | Next.js 16, HeroUI v3                     | `3100`       | `apps/web/admin`       |
+| Customer Web       | `web-customer`    | Next.js 16, HeroUI v3                     | `3101`       | `apps/web/customer`    |
+| Merchant Web       | `web-merchant`    | Next.js 16, HeroUI v3                     | `3102`       | `apps/web/merchant`    |
+| Driver/Partner Web | `web-driver`      | Next.js 16, HeroUI v3                     | `3103`       | `apps/web/driver`      |
+| Customer Mobile    | `mobile-customer` | Expo 56, React Native 0.85, HeroUI Native | Metro        | `apps/mobile/customer` |
+| Merchant Mobile    | `mobile-merchant` | Expo 56, React Native 0.85, HeroUI Native | Metro        | `apps/mobile/merchant` |
+| Driver Mobile      | `mobile-driver`   | Expo 56, React Native 0.85, HeroUI Native | Metro        | `apps/mobile/driver`   |
 
-```sh
-npx nx run pkg1:build
-```
-
-To run any task with Nx use:
-
-```sh
-npx nx run <project-name>:<target>
-```
-
-These targets are either [inferred automatically](https://nx.dev/docs/concepts/inferred-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) or defined in the `project.json` or `package.json` files.
-
-[More about running tasks in the docs &raquo;](https://nx.dev/docs/features/run-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## Versioning and releasing
-
-To version and release the library use
-
-```
-npx nx release
-```
-
-Pass `--dry-run` to see what would happen without actually releasing the library.
-
-[Learn more about Nx release &raquo;](https://nx.dev/docs/features/manage-releases?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## Keep TypeScript project references up to date
-
-Nx automatically updates TypeScript [project references](https://www.typescriptlang.org/docs/handbook/project-references.html) in `tsconfig.json` files to ensure they remain accurate based on your project dependencies (`import` or `require` statements). This sync is automatically done when running tasks such as `build` or `typecheck`, which require updated references to function correctly.
-
-To manually trigger the process to sync the project graph dependencies information to the TypeScript project references, run the following command:
+## Common Commands
 
 ```sh
-npx nx sync
+# Development
+pnpm dev                  # Run API + all 4 web apps
+pnpm dev:api              # Run NestJS API only
+pnpm dev:web              # Run all 4 web apps
+pnpm dev:mobile:customer  # Start Expo customer app
+
+# Quality & Verification
+pnpm check                # format:check && sync:check && lint && typecheck
+pnpm lint                 # Run oxlint across workspace
+pnpm typecheck            # TypeScript project-reference checks
+pnpm vitest run           # Run unit tests (tests/platform.spec.ts)
+pnpm e2e                  # Run Playwright E2E suites (tools/e2e/*)
+pnpm build                # Build API and all web apps
 ```
 
-You can enforce that the TypeScript project references are always in the correct state when running in CI by adding a step to your CI job configuration that runs the following command:
+## Documentation Index
 
-```sh
-npx nx sync:check
-```
-
-[Learn more about nx sync](https://nx.dev/reference/nx-commands#sync)
-
-## Nx Cloud
-
-Nx Cloud ensures a [fast and scalable CI](https://nx.dev/nx-cloud?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) pipeline. It includes features such as:
-
-- [Remote caching](https://nx.dev/docs/features/ci-features/remote-cache?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Task distribution across multiple machines](https://nx.dev/docs/features/ci-features/distribute-task-execution?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Automated e2e test splitting](https://nx.dev/docs/features/ci-features/split-e2e-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Task flakiness detection and rerunning](https://nx.dev/docs/features/ci-features/flaky-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-### Set up CI (non-Github Actions CI)
-
-**Note:** This is only required if your CI provider is not GitHub Actions.
-
-Use the following command to configure a CI workflow for your workspace:
-
-```sh
-npx nx g ci-workflow
-```
-
-[Learn more about Nx on CI](https://nx.dev/docs/features/ci-features?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## Install Nx Console
-
-Nx Console is an editor extension that enriches your developer experience. It lets you run tasks, generate code, and improves code autocompletion in your IDE. It is available for VSCode and IntelliJ.
-
-[Install Nx Console &raquo;](https://nx.dev/docs/getting-started/editor-setup?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## 🔗 Learn More
-
-- [Nx Documentation](https://nx.dev/docs)
-- [Crafting Your Workspace Tutorial](https://nx.dev/docs/getting-started/tutorials/crafting-your-workspace)
-- [Module Boundaries](https://nx.dev/docs/features/enforce-module-boundaries)
-- [Releasing Packages](https://nx.dev/docs/features/manage-releases)
-- [Nx Plugins](https://nx.dev/docs/concepts/nx-plugins)
-- [Nx Cloud](https://nx.dev/nx-cloud)
-
-## 💬 Community
-
-Join the Nx community:
-
-- [Discord](https://go.nx.dev/community)
-- [X (Twitter)](https://twitter.com/nxdevtools)
-- [LinkedIn](https://www.linkedin.com/company/nrwl)
-- [YouTube](https://www.youtube.com/@nxdevtools)
-- [Blog](https://nx.dev/blog)
+- **[Architecture & Workspace Map](docs/architecture.md)** — Nx project graph, shared libraries (`libs/*`, `packages/*`), environment config, and domain engines.
+- **[Backend API Reference](docs/backend-api.md)** — NestJS bootstrap, middleware, guards, validation, and all 12 feature modules & endpoints.
+- **[Database, Auth & Permissions](docs/database-and-auth.md)** — Drizzle PostgreSQL schema, Better Auth configuration, session/device tracking, and RBAC/ABAC matrices.
+- **[Web, Mobile & Testing](docs/frontend-and-mobile.md)** — Next.js apps, HeroUI v3 design system (`DESIGN.md`), Expo mobile apps, Vitest, Playwright, and CI.
+- **[Implementation Log & Status](docs/implementation-log.md)** — Living record of completed work, known gaps, and the update workflow for future changes.
