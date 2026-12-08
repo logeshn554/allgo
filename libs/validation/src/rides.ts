@@ -14,3 +14,13 @@ export const rideRequestSchema = rideEstimateSchema.extend({
   paymentMethod: z.enum(['online', 'cash', 'wallet']).default('cash'),
   idempotencyKey: z.string().trim().min(8).max(128),
 });
+
+export const startRideTripSchema = z.object({
+  startPin: z.string().trim().length(4),
+});
+
+export const completeRideTripSchema = z.object({
+  actualDistanceKm: z.number().nonnegative().optional(),
+  actualDurationMin: z.number().nonnegative().optional(),
+  waitingMinutes: z.number().nonnegative().optional(),
+});

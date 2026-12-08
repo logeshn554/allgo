@@ -22,3 +22,21 @@ export const partnerAvailabilitySchema = z.object({
   latitude: z.number().min(-90).max(90).optional(),
   longitude: z.number().min(-180).max(180).optional(),
 });
+
+export const uploadPartnerDocumentSchema = z.object({
+  documentType: z.enum(['driving_license', 'national_id', 'police_clearance']),
+  documentNumber: z.string().trim().min(2).max(60).optional(),
+  documentUrl: z.string().url(),
+});
+
+export const requestPayoutSchema = z.object({
+  amount: z.number().positive(),
+  currency: z.string().trim().length(3).optional(),
+});
+
+export const deliveryProofSchema = z.object({
+  recipientName: z.string().trim().min(1).max(120).optional(),
+  photoUrl: z.string().url().optional(),
+  otpVerified: z.string().trim().min(4).max(12).optional(),
+  notes: z.string().trim().max(300).optional(),
+});

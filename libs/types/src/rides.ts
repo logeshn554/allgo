@@ -30,3 +30,15 @@ export interface RideTripSummary {
   currency: string;
   createdAt: string;
 }
+
+export interface RideQuoteSummary {
+  id: string;
+  categoryId: string;
+  categoryName: string;
+  vehicleType: string;
+  distanceKm: number;
+  estimatedDurationMin: number;
+  totalFare: string;
+  currency: string;
+  expiresAt: string;
+}

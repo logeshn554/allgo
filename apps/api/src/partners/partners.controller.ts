@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -29,16 +30,32 @@ import {
   orders,
   orderStatusHistory,
   partnerAvailability,
+  partnerDocuments,
   partnerEarnings,
   partnerLocationUpdates,
+  partnerPayouts,
+  partnerRatings,
   partnerServiceCapabilities,
   partnerVehicles,
   userAppAccess,
 } from '@org/database';
 import { canTransitionDeliveryJob } from '@org/domain';
 import { assertPartnerOwnership } from '@org/permissions';
-import type { AuthenticatedIdentity } from '@org/types';
-import { partnerAvailabilitySchema, partnerOnboardingSchema } from '@org/validation';
+import type {
+  AuthenticatedIdentity,
+  PartnerDocumentSummary,
+  PartnerPayoutSummary,
+  PartnerRatingSummary,
+} from '@org/types';
+import { toMoneyString } from '@org/utils';
+import {
+  deliveryProofSchema,
+  paginationQuerySchema,
+  partnerAvailabilitySchema,
+  partnerOnboardingSchema,
+  requestPayoutSchema,
+  uploadPartnerDocumentSchema,
+} from '@org/validation';
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -50,12 +67,6 @@ const locationUpdateSchema = z.object({
   speedKmh: z.number().optional(),
   activeJobType: z.enum(['delivery', 'ride']).optional(),
   activeJobId: z.string().uuid().optional(),
-});
-
-const deliveryProofSchema = z.object({
-  recipientName: z.string().min(1).max(120).optional(),
-  photoUrl: z.string().url().optional(),
-  notes: z.string().max(300).optional(),
 });
 
 @ApiTags('Partners')
@@ -271,6 +282,13 @@ export class PartnersController {
         .set({ status: ORDER_STATUSES.PARTNER_ASSIGNED })
         .where(eq(orders.id, job.orderId));
 
+      await tx.insert(orderStatusHistory).values({
+        orderId: job.orderId,
+        fromStatus: ORDER_STATUSES.READY_FOR_PICKUP,
+        toStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
+        changedByUserId: identity.userId,
+      });
+
       await tx.insert(deliveryTrackingEvents).values({
         deliveryJobId: job.id,
         status: DELIVERY_JOB_STATUSES.ACCEPTED,
@@ -325,6 +343,12 @@ export class PartnersController {
         changedByUserId: identity.userId,
       });
 
+      await tx.insert(deliveryTrackingEvents).values({
+        deliveryJobId: job.id,
+        status: DELIVERY_JOB_STATUSES.PICKED_UP,
+        note: 'Partner picked up delivery job',
+      });
+
       return updated;
     });
   }
@@ -347,6 +371,12 @@ export class PartnersController {
     }
     assertPartnerOwnership(identity, job.partnerId);
 
+    if (
+      !canTransitionDeliveryJob(job.status as DeliveryJobStatus, DELIVERY_JOB_STATUSES.DELIVERED)
+    ) {
+      throw new BadRequestException('Cannot mark job delivered from current state');
+    }
+
     return db.transaction(async (tx) => {
       const [updated] = await tx
         .update(deliveryJobs)
@@ -361,6 +391,7 @@ export class PartnersController {
         deliveryJobId: job.id,
         recipientName: body.recipientName ?? null,
         photoUrl: body.photoUrl ?? null,
+        otpVerified: body.otpVerified ?? null,
         notes: body.notes ?? null,
       });
 
@@ -368,6 +399,19 @@ export class PartnersController {
         .update(orders)
         .set({ status: ORDER_STATUSES.DELIVERED })
         .where(eq(orders.id, job.orderId));
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: job.orderId,
+        fromStatus: ORDER_STATUSES.PICKED_UP,
+        toStatus: ORDER_STATUSES.DELIVERED,
+        changedByUserId: identity.userId,
+      });
+
+      await tx.insert(deliveryTrackingEvents).values({
+        deliveryJobId: job.id,
+        status: DELIVERY_JOB_STATUSES.DELIVERED,
+        note: body.notes ?? 'Delivery completed',
+      });
 
       await tx.insert(partnerEarnings).values({
         partnerId: job.partnerId!,
@@ -395,5 +439,128 @@ export class PartnersController {
       .where(eq(partnerEarnings.partnerId, identity.mobilityPartner.id))
       .orderBy(desc(partnerEarnings.createdAt))
       .limit(50);
+  }
+
+  @Post('documents')
+  async uploadDocument(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(uploadPartnerDocumentSchema))
+    body: z.infer<typeof uploadPartnerDocumentSchema>,
+  ): Promise<PartnerDocumentSummary> {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const db = getDb();
+    const [doc] = await db
+      .insert(partnerDocuments)
+      .values({
+        partnerId: identity.mobilityPartner.id,
+        documentType: body.documentType,
+        documentNumber: body.documentNumber ?? null,
+        documentUrl: body.documentUrl,
+        status: 'pending',
+      })
+      .returning();
+
+    return {
+      id: doc.id,
+      partnerId: doc.partnerId,
+      documentType: doc.documentType,
+      documentNumber: doc.documentNumber,
+      documentUrl: doc.documentUrl,
+      status: doc.status,
+      createdAt: doc.createdAt.toISOString(),
+    };
+  }
+
+  @Get('payouts')
+  async listPayouts(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Query(new ZodValidationPipe(paginationQuerySchema))
+    query: z.infer<typeof paginationQuerySchema>,
+  ): Promise<PartnerPayoutSummary[]> {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(partnerPayouts)
+      .where(eq(partnerPayouts.partnerId, identity.mobilityPartner.id))
+      .orderBy(desc(partnerPayouts.createdAt))
+      .limit(query.limit)
+      .offset((query.page - 1) * query.limit);
+
+    return rows.map((row) => ({
+      id: row.id,
+      partnerId: row.partnerId,
+      amount: row.amount,
+      currency: row.currency,
+      status: row.status,
+      referenceNumber: row.referenceNumber,
+      processedAt: row.processedAt ? row.processedAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+    }));
+  }
+
+  @Post('payouts/request')
+  async requestPayout(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(requestPayoutSchema))
+    body: z.infer<typeof requestPayoutSchema>,
+  ): Promise<PartnerPayoutSummary> {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    if (identity.mobilityPartner.verificationStatus !== 'approved') {
+      throw new BadRequestException('Partner account must be approved by admin');
+    }
+    const db = getDb();
+    const [payout] = await db
+      .insert(partnerPayouts)
+      .values({
+        partnerId: identity.mobilityPartner.id,
+        amount: toMoneyString(body.amount),
+        currency: body.currency ?? 'INR',
+        status: 'pending',
+      })
+      .returning();
+
+    return {
+      id: payout.id,
+      partnerId: payout.partnerId,
+      amount: payout.amount,
+      currency: payout.currency,
+      status: payout.status,
+      referenceNumber: payout.referenceNumber,
+      processedAt: payout.processedAt ? payout.processedAt.toISOString() : null,
+      createdAt: payout.createdAt.toISOString(),
+    };
+  }
+
+  @Get('ratings')
+  async listRatings(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+  ): Promise<PartnerRatingSummary[]> {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(partnerRatings)
+      .where(eq(partnerRatings.partnerId, identity.mobilityPartner.id))
+      .orderBy(desc(partnerRatings.createdAt))
+      .limit(50);
+
+    return rows.map((row) => ({
+      id: row.id,
+      partnerId: row.partnerId,
+      sourceType: row.sourceType,
+      sourceId: row.sourceId,
+      rating: row.rating,
+      feedback: row.feedback,
+      createdAt: row.createdAt.toISOString(),
+    }));
   }
 }

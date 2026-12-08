@@ -3,35 +3,52 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { RIDE_STATUSES } from '@org/constants';
+import { RIDE_STATUSES, type RideStatus } from '@org/constants';
 import {
   and,
+  asc,
   desc,
   eq,
   getDb,
   partnerEarnings,
+  partnerLocationUpdates,
   rideAssignments,
   rideCancellations,
   rideCategories,
   rideFares,
   ridePayments,
+  rideQuotes,
   rideRequests,
   rideSafetyEvents,
   rideStatusHistory,
   rideTrips,
 } from '@org/database';
-import { calculateRideFare } from '@org/domain';
+import {
+  calculateRideFare,
+  calculateTrackedDistanceKm,
+  canTransitionRideStatus,
+} from '@org/domain';
 import { calculateRoadAdjustedDistanceKm, estimateTravelMinutes } from '@org/location';
 import { assertCustomerOwnership, assertPartnerOwnership } from '@org/permissions';
-import type { AuthenticatedIdentity } from '@org/types';
+import type {
+  AuthenticatedIdentity,
+  RideQuoteSummary,
+  RideTripSummary,
+} from '@org/types';
 import { toMoneyString } from '@org/utils';
-import { rideEstimateSchema, rideRequestSchema } from '@org/validation';
+import {
+  completeRideTripSchema,
+  rideEstimateSchema,
+  rideRequestSchema,
+  startRideTripSchema,
+} from '@org/validation';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
@@ -92,6 +109,75 @@ export class RidesController {
         durationMin,
       ),
     );
+  }
+
+  @Post('quotes')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async createQuotes(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(rideEstimateSchema))
+    body: z.infer<typeof rideEstimateSchema>,
+  ): Promise<RideQuoteSummary[]> {
+    const db = getDb();
+    const categories = await db
+      .select()
+      .from(rideCategories)
+      .where(eq(rideCategories.isActive, true));
+
+    const distanceKm = calculateRoadAdjustedDistanceKm(
+      { latitude: body.pickupLatitude, longitude: body.pickupLongitude },
+      { latitude: body.dropoffLatitude, longitude: body.dropoffLongitude },
+    );
+    const durationMin = estimateTravelMinutes(distanceKm, 28);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+    const quotes: RideQuoteSummary[] = [];
+    for (const cat of categories) {
+      const fare = calculateRideFare(
+        {
+          categoryId: cat.id,
+          categoryName: cat.name,
+          vehicleType: cat.vehicleType,
+          baseFare: Number.parseFloat(cat.baseFare),
+          perKmRate: Number.parseFloat(cat.perKmRate),
+          perMinuteRate: Number.parseFloat(cat.perMinuteRate),
+          minimumFare: Number.parseFloat(cat.minimumFare),
+          platformCommissionPercent: Number.parseFloat(cat.platformCommissionPercent),
+          waitingChargePerMinute: Number.parseFloat(cat.waitingChargePerMinute),
+          currency: cat.currency,
+        },
+        distanceKm,
+        durationMin,
+      );
+
+      const [inserted] = await db
+        .insert(rideQuotes)
+        .values({
+          customerId: identity.customerProfile?.id ?? null,
+          categoryId: cat.id,
+          distanceKm,
+          estimatedDurationMin: durationMin,
+          totalFare: toMoneyString(fare.totalFare),
+          expiresAt,
+        })
+        .returning();
+
+      quotes.push({
+        id: inserted.id,
+        categoryId: cat.id,
+        categoryName: cat.name,
+        vehicleType: cat.vehicleType,
+        distanceKm,
+        estimatedDurationMin: durationMin,
+        totalFare: inserted.totalFare,
+        currency: fare.currency,
+        expiresAt: inserted.expiresAt.toISOString(),
+      });
+    }
+
+    return quotes;
   }
 
   @Post('request')
@@ -262,6 +348,8 @@ export class RidesController {
   async startTrip(
     @CurrentIdentity() identity: AuthenticatedIdentity,
     @Param('tripId') tripId: string,
+    @Body(new ZodValidationPipe(startRideTripSchema))
+    body: z.infer<typeof startRideTripSchema>,
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -273,6 +361,17 @@ export class RidesController {
       throw new NotFoundException('Trip not found');
     }
     assertPartnerOwnership(identity, trip.partnerId);
+
+    const canStart =
+      trip.status === RIDE_STATUSES.PARTNER_ASSIGNED ||
+      trip.status === RIDE_STATUSES.PARTNER_ARRIVING ||
+      canTransitionRideStatus(trip.status as RideStatus, RIDE_STATUSES.IN_PROGRESS);
+    if (!canStart) {
+      throw new BadRequestException('Trip cannot be started from current status');
+    }
+    if (trip.startPin !== body.startPin) {
+      throw new BadRequestException('Invalid start PIN');
+    }
 
     const [updated] = await db
       .update(rideTrips)
@@ -300,6 +399,8 @@ export class RidesController {
   async completeTrip(
     @CurrentIdentity() identity: AuthenticatedIdentity,
     @Param('tripId') tripId: string,
+    @Body(new ZodValidationPipe(completeRideTripSchema))
+    body?: z.infer<typeof completeRideTripSchema>,
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -311,6 +412,10 @@ export class RidesController {
       throw new NotFoundException('Trip not found');
     }
     assertPartnerOwnership(identity, trip.partnerId);
+
+    if (!canTransitionRideStatus(trip.status as RideStatus, RIDE_STATUSES.COMPLETED)) {
+      throw new BadRequestException('Trip must be in progress to complete');
+    }
 
     const [reqRow] = await db
       .select()
@@ -328,6 +433,30 @@ export class RidesController {
       throw new NotFoundException('Ride metadata missing');
     }
 
+    const locationPoints = await db
+      .select({
+        latitude: partnerLocationUpdates.latitude,
+        longitude: partnerLocationUpdates.longitude,
+      })
+      .from(partnerLocationUpdates)
+      .where(
+        and(
+          eq(partnerLocationUpdates.activeJobType, 'ride'),
+          eq(partnerLocationUpdates.activeJobId, trip.id),
+        ),
+      )
+      .orderBy(asc(partnerLocationUpdates.recordedAt));
+
+    const trackedDistanceKm = calculateTrackedDistanceKm(locationPoints);
+    const actualDistanceKm =
+      trackedDistanceKm > 0
+        ? trackedDistanceKm
+        : (body?.actualDistanceKm ?? reqRow.estimatedDistanceKm);
+
+    const actualDurationMin = trip.startedAt
+      ? Math.max(1, Math.round((Date.now() - trip.startedAt.getTime()) / 60000))
+      : (body?.actualDurationMin ?? reqRow.estimatedDurationMin);
+
     const fare = calculateRideFare(
       {
         categoryId: category.id,
@@ -338,9 +467,12 @@ export class RidesController {
         perMinuteRate: Number.parseFloat(category.perMinuteRate),
         minimumFare: Number.parseFloat(category.minimumFare),
         platformCommissionPercent: Number.parseFloat(category.platformCommissionPercent),
+        waitingChargePerMinute: Number.parseFloat(category.waitingChargePerMinute),
+        currency: category.currency,
       },
-      reqRow.estimatedDistanceKm,
-      reqRow.estimatedDurationMin,
+      actualDistanceKm,
+      actualDurationMin,
+      body?.waitingMinutes ?? 0,
     );
 
     return db.transaction(async (tx) => {
@@ -349,8 +481,8 @@ export class RidesController {
         .set({
           status: RIDE_STATUSES.COMPLETED,
           completedAt: new Date(),
-          actualDistanceKm: reqRow.estimatedDistanceKm,
-          actualDurationMin: reqRow.estimatedDurationMin,
+          actualDistanceKm,
+          actualDurationMin,
           finalFare: toMoneyString(fare.totalFare),
         })
         .where(eq(rideTrips.id, trip.id))
@@ -360,6 +492,13 @@ export class RidesController {
         .update(rideRequests)
         .set({ status: RIDE_STATUSES.COMPLETED })
         .where(eq(rideRequests.id, reqRow.id));
+
+      await tx.insert(rideStatusHistory).values({
+        rideTripId: trip.id,
+        fromStatus: trip.status,
+        toStatus: RIDE_STATUSES.COMPLETED,
+        changedByUserId: identity.userId,
+      });
 
       await tx.insert(rideFares).values({
         rideTripId: trip.id,
@@ -442,6 +581,16 @@ export class RidesController {
     body: z.infer<typeof safetyEventSchema>,
   ) {
     const db = getDb();
+    const [trip] = await db.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);
+    if (!trip) {
+      throw new NotFoundException('Trip not found');
+    }
+    const isCustomer = identity.customerProfile?.id === trip.customerId;
+    const isPartner = Boolean(trip.partnerId && identity.mobilityPartner?.id === trip.partnerId);
+    if (!isCustomer && !isPartner) {
+      throw new ForbiddenException('You are not a participant of this trip');
+    }
+
     const [event] = await db
       .insert(rideSafetyEvents)
       .values({
@@ -454,6 +603,47 @@ export class RidesController {
       })
       .returning();
     return event;
+  }
+
+  @Get('trips/:tripId')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async getTrip(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('tripId') tripId: string,
+  ): Promise<RideTripSummary> {
+    const db = getDb();
+    const [trip] = await db.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);
+    if (!trip) {
+      throw new NotFoundException('Trip not found');
+    }
+    const isCustomer = identity.customerProfile?.id === trip.customerId;
+    const isPartner = Boolean(trip.partnerId && identity.mobilityPartner?.id === trip.partnerId);
+    if (!isCustomer && !isPartner) {
+      throw new ForbiddenException('You are not a participant of this trip');
+    }
+
+    const [reqRow] = await db
+      .select()
+      .from(rideRequests)
+      .where(eq(rideRequests.id, trip.rideRequestId))
+      .limit(1);
+
+    return {
+      id: trip.id,
+      rideRequestId: trip.rideRequestId,
+      customerId: trip.customerId,
+      partnerId: trip.partnerId,
+      categoryId: trip.categoryId,
+      status: trip.status as RideStatus,
+      pickupAddress: reqRow?.pickupAddress ?? '',
+      dropoffAddress: reqRow?.dropoffAddress ?? '',
+      estimatedFare: reqRow?.estimatedFare ?? '0.00',
+      finalFare: trip.finalFare,
+      currency: trip.currency,
+      createdAt: trip.createdAt.toISOString(),
+    };
   }
 
   @Get('mine')
