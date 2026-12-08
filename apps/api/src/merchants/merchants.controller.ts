@@ -1,26 +1,52 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
-import { APP_IDS, MERCHANT_BUSINESS_TYPES, MERCHANT_ROLES } from '@org/constants';
 import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Post,
+  Put,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
+import {
+  APP_IDS,
+  MERCHANT_BUSINESS_TYPES,
+  MERCHANT_ROLES,
+  NOTIFICATION_CHANNELS,
+} from '@org/constants';
+import {
+  and,
   brands,
+  businessHours,
   eq,
   getDb,
   homeKitchenProfiles,
   merchantAccounts,
+  merchantContent,
   merchantInvitations,
   merchantMembers,
+  merchantVerificationDocuments,
+  serviceAreas,
   storeLocations,
   stores,
   userAppAccess,
 } from '@org/database';
+import { dispatchNotification } from '@org/notifications';
 import { assertMerchantAccess } from '@org/permissions';
 import type { AuthenticatedIdentity } from '@org/types';
 import { slugify } from '@org/utils';
 import {
+  acceptInvitationSchema,
   createBrandSchema,
+  createMerchantContentSchema,
   createStoreSchema,
   inviteMerchantMemberSchema,
   merchantOnboardingSchema,
+  uploadMerchantDocumentSchema,
+  upsertBusinessHoursSchema,
+  upsertServiceAreasSchema,
 } from '@org/validation';
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
@@ -240,6 +266,203 @@ export class MerchantsController {
         expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 7),
       })
       .returning();
+
+    await dispatchNotification({
+      channel: NOTIFICATION_CHANNELS.SMS,
+      templateKey: 'merchant_staff_invitation',
+      recipient: body.phoneNumber,
+      body: `Hi ${body.name}, you have been invited to join AllGo Merchant as ${body.role}. Use invitation token: ${inv.id}`,
+      metadata: { invitationId: inv.id, merchantAccountId: merchantId },
+    });
+
     return inv;
+  }
+
+  @Post('invitations/accept')
+  async acceptInvitation(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(acceptInvitationSchema))
+    body: z.infer<typeof acceptInvitationSchema>,
+  ) {
+    const db = getDb();
+    const [inv] = await db
+      .select()
+      .from(merchantInvitations)
+      .where(
+        and(
+          eq(merchantInvitations.id, body.token),
+          eq(merchantInvitations.status, 'pending'),
+        ),
+      )
+      .limit(1);
+
+    if (!inv) {
+      throw new NotFoundException('Invitation not found or already used');
+    }
+    if (inv.expiresAt < new Date()) {
+      throw new BadRequestException('Invitation has expired');
+    }
+
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(merchantMembers)
+        .values({
+          merchantAccountId: inv.merchantAccountId,
+          userId: identity.userId,
+          role: inv.role,
+          brandId: inv.brandId,
+          storeId: inv.storeId,
+          status: 'active',
+        })
+        .onConflictDoUpdate({
+          target: [
+            merchantMembers.merchantAccountId,
+            merchantMembers.userId,
+            merchantMembers.storeId,
+          ],
+          set: { role: inv.role, status: 'active' },
+        });
+
+      await tx
+        .update(merchantInvitations)
+        .set({ status: 'accepted' })
+        .where(eq(merchantInvitations.id, inv.id));
+
+      await tx
+        .insert(userAppAccess)
+        .values({
+          userId: identity.userId,
+          appId: APP_IDS.MERCHANT,
+          status: 'active',
+          onboardingCompleted: true,
+        })
+        .onConflictDoUpdate({
+          target: [userAppAccess.userId, userAppAccess.appId],
+          set: { status: 'active', onboardingCompleted: true },
+        });
+    });
+
+    return { accepted: true };
+  }
+
+  @Post(':merchantId/documents')
+  async uploadDocument(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('merchantId') merchantId: string,
+    @Body(new ZodValidationPipe(uploadMerchantDocumentSchema))
+    body: z.infer<typeof uploadMerchantDocumentSchema>,
+  ) {
+    assertMerchantAccess(identity, merchantId, 'merchant:update');
+    const db = getDb();
+    const [doc] = await db
+      .insert(merchantVerificationDocuments)
+      .values({
+        merchantAccountId: merchantId,
+        documentType: body.documentType,
+        documentNumber: body.documentNumber ?? null,
+        documentUrl: body.documentUrl,
+        status: 'pending',
+      })
+      .returning();
+    return doc;
+  }
+
+  @Put('stores/:storeId/hours')
+  async upsertBusinessHours(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('storeId') storeId: string,
+    @Body(new ZodValidationPipe(upsertBusinessHoursSchema))
+    body: z.infer<typeof upsertBusinessHoursSchema>,
+  ) {
+    const db = getDb();
+    const [store] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+    assertMerchantAccess(identity, store.merchantAccountId, 'store:manage', {
+      storeId: store.id,
+      brandId: store.brandId,
+    });
+
+    return db.transaction(async (tx) => {
+      for (const h of body.hours) {
+        await tx
+          .insert(businessHours)
+          .values({
+            storeId,
+            dayOfWeek: h.dayOfWeek,
+            openTime: h.openTime,
+            closeTime: h.closeTime,
+            isClosed: h.isClosed,
+          })
+          .onConflictDoUpdate({
+            target: [businessHours.storeId, businessHours.dayOfWeek],
+            set: {
+              openTime: h.openTime,
+              closeTime: h.closeTime,
+              isClosed: h.isClosed,
+            },
+          });
+      }
+      return tx.select().from(businessHours).where(eq(businessHours.storeId, storeId));
+    });
+  }
+
+  @Put('stores/:storeId/service-areas')
+  async upsertServiceAreas(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('storeId') storeId: string,
+    @Body(new ZodValidationPipe(upsertServiceAreasSchema))
+    body: z.infer<typeof upsertServiceAreasSchema>,
+  ) {
+    const db = getDb();
+    const [store] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+    assertMerchantAccess(identity, store.merchantAccountId, 'store:manage', {
+      storeId: store.id,
+      brandId: store.brandId,
+    });
+
+    return db.transaction(async (tx) => {
+      await tx.delete(serviceAreas).where(eq(serviceAreas.storeId, storeId));
+      return tx
+        .insert(serviceAreas)
+        .values(
+          body.areas.map((area) => ({
+            storeId,
+            name: area.name,
+            city: area.city,
+            centerLatitude: area.centerLatitude,
+            centerLongitude: area.centerLongitude,
+            radiusKm: area.radiusKm,
+            isActive: area.isActive,
+          })),
+        )
+        .returning();
+    });
+  }
+
+  @Post(':merchantId/content')
+  async createContent(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('merchantId') merchantId: string,
+    @Body(new ZodValidationPipe(createMerchantContentSchema))
+    body: z.infer<typeof createMerchantContentSchema>,
+  ) {
+    assertMerchantAccess(identity, merchantId, 'catalog:manage');
+    const db = getDb();
+    const [content] = await db
+      .insert(merchantContent)
+      .values({
+        merchantAccountId: merchantId,
+        title: body.title,
+        body: body.body,
+        mediaUrls: body.mediaUrls,
+        isPublished: body.isPublished,
+      })
+      .returning();
+    return content;
   }
 }

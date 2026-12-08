@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { APP_IDS } from '@org/constants';
 import {
@@ -130,24 +130,38 @@ export class UsersController {
     body: z.infer<typeof createAddressSchema>,
   ) {
     if (!identity.customerProfile) {
-      throw new Error('Complete customer onboarding first');
+      throw new BadRequestException('Complete customer onboarding first');
     }
+    const customerId = identity.customerProfile.id;
     const db = getDb();
-    const [addr] = await db
-      .insert(customerAddresses)
-      .values({
-        customerId: identity.customerProfile.id,
-        label: body.label,
-        addressLine1: body.addressLine1,
-        addressLine2: body.addressLine2 ?? null,
-        city: body.city,
-        state: body.state,
-        postalCode: body.postalCode,
-        latitude: body.latitude,
-        longitude: body.longitude,
-        isDefault: body.isDefault,
-      })
-      .returning();
-    return addr;
+    return db.transaction(async (tx) => {
+      if (body.isDefault) {
+        await tx
+          .update(customerAddresses)
+          .set({ isDefault: false })
+          .where(
+            and(
+              eq(customerAddresses.customerId, customerId),
+              eq(customerAddresses.isDefault, true),
+            ),
+          );
+      }
+      const [addr] = await tx
+        .insert(customerAddresses)
+        .values({
+          customerId,
+          label: body.label,
+          addressLine1: body.addressLine1,
+          addressLine2: body.addressLine2 ?? null,
+          city: body.city,
+          state: body.state,
+          postalCode: body.postalCode,
+          latitude: body.latitude,
+          longitude: body.longitude,
+          isDefault: body.isDefault,
+        })
+        .returning();
+      return addr;
+    });
   }
 }

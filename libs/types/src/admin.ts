@@ -9,3 +9,14 @@ export interface NotificationDispatchRequest {
   body: string;
   metadata?: Record<string, unknown>;
 }
+
+export interface AuditLogSummary {
+  id: string;
+  actorUserId: string | null;
+  action: string;
+  resourceType: string;
+  resourceId: string | null;
+  ipAddress: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+}

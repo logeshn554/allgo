@@ -92,3 +92,46 @@ export const nearbyDiscoverySchema = z.object({
   brandId: z.string().uuid().optional(),
   search: z.string().trim().max(120).optional(),
 });
+
+export const uploadMerchantDocumentSchema = z.object({
+  documentType: z.enum(['gst', 'fssai', 'pan', 'trade_license', 'hygiene_cert']),
+  documentNumber: z.string().trim().max(100).optional(),
+  documentUrl: z.string().url(),
+});
+
+export const upsertBusinessHoursSchema = z.object({
+  hours: z
+    .array(
+      z.object({
+        dayOfWeek: z.number().int().min(0).max(6),
+        openTime: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:mm format'),
+        closeTime: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:mm format'),
+        isClosed: z.boolean().default(false),
+      }),
+    )
+    .min(1)
+    .max(7),
+});
+
+export const upsertServiceAreasSchema = z.object({
+  areas: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(120),
+        city: z.string().trim().min(2).max(80),
+        centerLatitude: z.number().min(-90).max(90),
+        centerLongitude: z.number().min(-180).max(180),
+        radiusKm: z.number().min(0.5).max(100).default(5),
+        isActive: z.boolean().default(true),
+      }),
+    )
+    .min(1)
+    .max(20),
+});
+
+export const createMerchantContentSchema = z.object({
+  title: z.string().trim().min(2).max(160),
+  body: z.string().trim().min(1).max(5000),
+  mediaUrls: z.array(z.string().url()).max(10).default([]),
+  isPublished: z.boolean().default(true),
+});

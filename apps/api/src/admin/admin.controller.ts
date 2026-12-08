@@ -15,9 +15,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { getAuthServer } from '@org/auth';
-import { PLATFORM_ROLES } from '@org/constants';
+import { APP_IDS, NOTIFICATION_CHANNELS, PLATFORM_ROLES } from '@org/constants';
 import {
   adminInvitations,
+  and,
   auditLogs,
   brands,
   count,
@@ -32,6 +33,7 @@ import {
   mobilityPartnerProfiles,
   orders,
   or,
+  partnerPayouts,
   partnerServiceCapabilities,
   partnerVehicles,
   platformSettings,
@@ -41,9 +43,16 @@ import {
   session,
   stores,
   user,
+  userAppAccess,
 } from '@org/database';
+import { dispatchNotification } from '@org/notifications';
 import type { AuthenticatedIdentity } from '@org/types';
-import { adminInviteSchema, paginationQuerySchema } from '@org/validation';
+import {
+  acceptInvitationSchema,
+  adminInviteSchema,
+  paginationQuerySchema,
+  processPayoutSchema,
+} from '@org/validation';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { Request as ExpressRequest } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
@@ -583,7 +592,98 @@ export class AdminController {
       metadata: { role: body.role },
     });
 
+    await dispatchNotification({
+      channel: NOTIFICATION_CHANNELS.EMAIL,
+      templateKey: 'admin_invitation',
+      recipient: body.email.toLowerCase(),
+      title: 'AllGo Admin Invitation',
+      body: `Hi ${body.name}, you have been invited to join AllGo Admin as ${body.role}. Use invitation token: ${rawToken}`,
+      metadata: { invitationId: invitation.id, role: body.role },
+    });
+
+    if (body.phoneNumber) {
+      await dispatchNotification({
+        channel: NOTIFICATION_CHANNELS.SMS,
+        templateKey: 'admin_invitation',
+        recipient: body.phoneNumber,
+        body: `Hi ${body.name}, you have been invited to AllGo Admin (${body.role}). Token: ${rawToken}`,
+        metadata: { invitationId: invitation.id },
+      });
+    }
+
     return { invitationId: invitation.id, expiresAt: invitation.expiresAt };
+  }
+
+  @Post('invitations/accept')
+  async acceptInvitation(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(acceptInvitationSchema))
+    body: z.infer<typeof acceptInvitationSchema>,
+  ) {
+    const db = getDb();
+    const tokenHash = createHash('sha256').update(body.token).digest('hex');
+
+    const [inv] = await db
+      .select()
+      .from(adminInvitations)
+      .where(
+        and(
+          eq(adminInvitations.tokenHash, tokenHash),
+          eq(adminInvitations.status, 'pending'),
+        ),
+      )
+      .limit(1);
+
+    if (!inv) {
+      throw new NotFoundException('Invitation not found or already used');
+    }
+    if (inv.expiresAt < new Date()) {
+      throw new BadRequestException('Invitation has expired');
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.update(user).set({ role: inv.role }).where(eq(user.id, identity.userId));
+
+      await tx
+        .insert(platformStaffProfiles)
+        .values({
+          userId: identity.userId,
+          department: inv.department,
+          status: 'active',
+        })
+        .onConflictDoUpdate({
+          target: platformStaffProfiles.userId,
+          set: { department: inv.department, status: 'active' },
+        });
+
+      await tx
+        .insert(userAppAccess)
+        .values({
+          userId: identity.userId,
+          appId: APP_IDS.ADMIN,
+          status: 'active',
+          onboardingCompleted: true,
+        })
+        .onConflictDoUpdate({
+          target: [userAppAccess.userId, userAppAccess.appId],
+          set: { status: 'active', onboardingCompleted: true },
+        });
+
+      await tx
+        .update(adminInvitations)
+        .set({ status: 'accepted', acceptedAt: new Date() })
+        .where(eq(adminInvitations.id, inv.id));
+
+      await tx.insert(auditLogs).values({
+        actorUserId: identity.userId,
+        action: 'admin.invitation_accepted',
+        resourceType: 'admin_invitation',
+        resourceId: inv.id,
+        metadata: { role: inv.role },
+      });
+    });
+
+    return { accepted: true };
   }
 
   @Get('merchants')
@@ -755,5 +855,75 @@ export class AdminController {
       })
       .returning();
     return setting;
+  }
+
+  @Get('audit-logs')
+  @RequirePlatformPermission('admin:dashboard:read')
+  async listAuditLogs(
+    @Query(new ZodValidationPipe(paginationQuerySchema))
+    query: z.infer<typeof paginationQuerySchema>,
+  ) {
+    const db = getDb();
+    const offset = (query.page - 1) * query.limit;
+    return db
+      .select()
+      .from(auditLogs)
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(query.limit)
+      .offset(offset);
+  }
+
+  @Get('payouts')
+  @RequirePlatformPermission('partners:payouts:manage')
+  async listPayouts(
+    @Query(new ZodValidationPipe(paginationQuerySchema))
+    query: z.infer<typeof paginationQuerySchema>,
+  ) {
+    const db = getDb();
+    const offset = (query.page - 1) * query.limit;
+    return db
+      .select()
+      .from(partnerPayouts)
+      .orderBy(desc(partnerPayouts.createdAt))
+      .limit(query.limit)
+      .offset(offset);
+  }
+
+  @Patch('payouts/:payoutId')
+  @RequirePlatformPermission('partners:payouts:manage')
+  async processPayout(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('payoutId') payoutId: string,
+    @Body(new ZodValidationPipe(processPayoutSchema))
+    body: z.infer<typeof processPayoutSchema>,
+  ) {
+    const db = getDb();
+    const [updated] = await db
+      .update(partnerPayouts)
+      .set({
+        status: body.status,
+        referenceNumber: body.referenceNumber ?? null,
+        processedBy: identity.userId,
+        processedAt: new Date(),
+      })
+      .where(eq(partnerPayouts.id, payoutId))
+      .returning();
+
+    if (!updated) {
+      throw new NotFoundException('Payout not found');
+    }
+
+    await db.insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'partner_payout.processed',
+      resourceType: 'partner_payout',
+      resourceId: payoutId,
+      metadata: {
+        status: body.status,
+        referenceNumber: body.referenceNumber ?? null,
+      },
+    });
+
+    return updated;
   }
 }

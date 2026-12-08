@@ -41,6 +41,10 @@ export const adminInviteSchema = z.object({
   department: z.string().trim().max(80).optional(),
 });
 
+export const acceptInvitationSchema = z.object({
+  token: z.string().trim().min(8).max(256),
+});
+
 export const customerOnboardingSchema = z.object({
   displayName: z.string().trim().min(2).max(120),
   contactEmail: z.string().trim().email().optional().or(z.literal('')),
