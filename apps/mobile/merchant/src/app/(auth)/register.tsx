@@ -54,7 +54,10 @@ export default function MerchantRegisterScreen() {
 
       const membership = identity.merchantMemberships?.[0];
       if (membership) {
-        setMerchantId(membership.merchantId);
+        const accountId =
+          (membership as { merchantAccountId?: string; merchantId?: string }).merchantAccountId ??
+          membership.merchantId;
+        if (accountId) setMerchantId(accountId);
         setVerificationStatus(membership.verificationStatus ?? 'pending');
         setStep(2);
       }

@@ -1,43 +1,38 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
-import { useRouter } from 'expo-router';
-import { resolveIdentityRoute } from '@org/auth/client';
-import { mobileDriverApi, mobileDriverAuthClient } from '../lib/auth';
+import { Redirect } from 'expo-router';
+import { useSession } from '../store/session';
 
-export default function IndexScreen() {
-  const router = useRouter();
+export default function Index() {
+  const { bootstrap } = useSession();
+  const [target, setTarget] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    (async () => {
-      try {
-        const token = await mobileDriverAuthClient.getToken();
-        if (!token) {
-          if (active) router.replace('/(auth)/login');
-          return;
-        }
-        const identity = await mobileDriverApi.getMe();
-        if (!active) return;
-        const route = resolveIdentityRoute(identity, 'driver');
-        if (route === 'home') {
-          router.replace('/(tabs)/home');
-        } else if (route === 'login') {
-          router.replace('/(auth)/login');
-        } else {
-          router.replace('/(auth)/register');
-        }
-      } catch {
-        if (active) router.replace('/(auth)/login');
+    void bootstrap().then((res) => {
+      if (!active) return;
+      if (res.crashRecoveryRoute) {
+        setTarget(res.crashRecoveryRoute);
+      } else if (res.target === 'home') {
+        setTarget('/(tabs)/home');
+      } else if (res.target === 'login') {
+        setTarget('/(auth)/login');
+      } else {
+        setTarget('/(auth)/register');
       }
-    })();
+    });
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [bootstrap]);
 
-  return (
-    <View className="flex-1 items-center justify-center bg-background">
-      <ActivityIndicator size="large" />
-    </View>
-  );
+  if (!target) {
+    return (
+      <View className="flex-1 items-center justify-center bg-background">
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  return <Redirect href={target as never} />;
 }

@@ -1,74 +1,120 @@
-import { useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { useCartState } from '@org/app-core';
-import { AddressPicker, CartLineItem, PriceSummary, useToast } from '@org/ui-mobile';
-import { Button } from 'heroui-native/button';
+import { Button } from 'heroui-native';
+import { AddressPicker, AppEmptyState, PriceSummary, useToast } from '@org/ui-mobile';
+import { mobileCustomerApi } from '../../lib/auth';
+import { useSession } from '../../store/session';
 
-const SAVED_ADDRESSES = [
-  {
-    id: 'addr-1',
-    label: 'Home',
-    addressLine1: '42, 100 Feet Road, Indiranagar',
-    city: 'Bengaluru',
-    latitude: 12.9716,
-    longitude: 77.5946,
-    isDefault: true,
-  },
-  {
-    id: 'addr-2',
-    label: 'Work',
-    addressLine1: '9th Floor, Prestige Tech Park, Outer Ring Road',
-    city: 'Bengaluru',
-    latitude: 12.9352,
-    longitude: 77.6245,
-    isDefault: false,
-  },
-];
+interface CustomerAddress {
+  id: string;
+  label: string;
+  addressLine1: string;
+  city: string;
+  state: string;
+  postalCode: string;
+}
 
-export default function CheckoutScreen() {
+export default function CustomerCheckoutScreen() {
   const { showToast } = useToast();
-  const { items, summary, updateQuantity, removeItem, clear } = useCartState([
-    { id: 'cart-1', catalogItemId: 'item-1', name: 'Organic Avocados (2 pcs)', unitPrice: 149, quantity: 1 },
-  ]);
-  const [selectedAddressId, setSelectedAddressId] = useState<string>(SAVED_ADDRESSES[0].id);
+  const { cartItems, cartMerchantId, clearCart } = useSession();
+  const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
 
-  return (
-    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-5 p-4 pb-8">
-      <View className="gap-2">
-        <Text className="text-base font-semibold text-foreground">Delivery Address</Text>
-        <AddressPicker
-          addresses={SAVED_ADDRESSES}
-          selectedId={selectedAddressId}
-          onSelect={setSelectedAddressId}
-          onAddNew={() =>
-            showToast({ title: 'Add Address', description: 'Address form coming soon', tone: 'info' })
-          }
+  useEffect(() => {
+    void mobileCustomerApi
+      .request<CustomerAddress[]>('/customers/addresses')
+      .then((list) => {
+        setAddresses(list);
+        if (list[0]) setSelectedAddressId(list[0].id);
+      })
+      .catch(() => {
+        // ignore transient address fetch errors
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  const subtotalPaise = cartItems.reduce(
+    (sum, item) => sum + item.price * item.quantity,
+    0,
+  );
+  const deliveryFeePaise = cartItems.length > 0 ? 2500 : 0;
+
+  if (loading) {
+    return (
+      <View className="flex-1 items-center justify-center bg-background">
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  if (cartItems.length === 0) {
+    return (
+      <View className="flex-1 justify-center bg-background p-4">
+        <AppEmptyState
+          title="Nothing to checkout"
+          description="Add items to your cart before placing an order."
+          actionLabel="Back to Home"
+          onAction={() => router.replace('/(tabs)/home')}
         />
       </View>
+    );
+  }
 
-      <View className="gap-2.5">
-        <Text className="text-base font-semibold text-foreground">Order Items</Text>
-        {items.map((item) => (
-          <CartLineItem
-            key={item.catalogItemId}
-            item={item}
-            onUpdateQuantity={(qty) => updateQuantity(item.catalogItemId, qty)}
-            onRemove={() => removeItem(item.catalogItemId)}
-          />
-        ))}
-      </View>
+  return (
+    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4 pb-8">
+      <Text className="text-lg font-semibold text-foreground">Delivery Address</Text>
+      <AddressPicker
+        addresses={addresses.map((a) => ({
+          id: a.id,
+          label: a.label,
+          line1: `${a.addressLine1}, ${a.city}`,
+        }))}
+        selectedId={selectedAddressId ?? undefined}
+        onSelect={setSelectedAddressId}
+      />
 
-      <PriceSummary summary={summary} currency="INR" />
+      <PriceSummary
+        subtotalPaise={subtotalPaise}
+        deliveryFeePaise={deliveryFeePaise}
+        totalPaise={subtotalPaise + deliveryFeePaise}
+      />
 
       <Button
-        onPress={() => {
-          clear();
-          showToast({ title: 'Order Placed', description: 'Your order is confirmed!', tone: 'success' });
-          router.replace('/(tabs)/home');
+        isDisabled={submitting || !selectedAddressId}
+        onPress={async () => {
+          if (!selectedAddressId || !cartMerchantId) return;
+          setSubmitting(true);
+          try {
+            const created = await mobileCustomerApi.request<{ id: string }>('/orders', {
+              method: 'POST',
+              body: JSON.stringify({
+                merchantId: cartMerchantId,
+                addressId: selectedAddressId,
+                idempotencyKey: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                items: cartItems.map((i) => ({
+                  itemId: i.id,
+                  quantity: i.quantity,
+                })),
+              }),
+            });
+            clearCart();
+            showToast({ title: 'Order placed', tone: 'success' });
+            router.replace(`/orders/${created.id}`);
+          } catch (err) {
+            showToast({
+              title: 'Order failed',
+              description: err instanceof Error ? err.message : 'Unable to place order',
+              tone: 'danger',
+            });
+          } finally {
+            setSubmitting(false);
+          }
         }}
       >
-        Place Order
+        <Button.Label>{submitting ? 'Placing Order...' : 'Place Order'}</Button.Label>
       </Button>
     </ScrollView>
   );

@@ -1,0 +1,164 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useState,
+  type ReactNode,
+} from 'react';
+import { APP_IDS } from '@org/constants';
+import {
+  performSafeSignOut,
+  resolveBootRoute,
+  type BootRouteResult,
+} from '@org/auth/mobile-gate';
+import type { AuthenticatedIdentity } from '@org/types';
+import { mobileCustomerApi, mobileCustomerAuthClient } from '../lib/auth';
+
+export interface CartItem {
+  id: string;
+  name: string;
+  price: number;
+  quantity: number;
+}
+
+interface SessionContextValue {
+  identity: AuthenticatedIdentity | null;
+  isLoading: boolean;
+  bootstrap: () => Promise<BootRouteResult>;
+  refreshIdentity: () => Promise<AuthenticatedIdentity | null>;
+  signOut: () => Promise<void>;
+  cartItems: CartItem[];
+  cartMerchantId: string | null;
+  addToCart: (item: Omit<CartItem, 'quantity'>, merchantId: string) => boolean;
+  updateCartQuantity: (id: string, quantity: number) => void;
+  clearCart: () => void;
+}
+
+const ACTIVE_ORDER_STATUSES = new Set([
+  'pending',
+  'confirmed',
+  'preparing',
+  'ready_for_pickup',
+  'out_for_delivery',
+]);
+
+const SessionContext = createContext<SessionContextValue | null>(null);
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [cartMerchantId, setCartMerchantId] = useState<string | null>(null);
+
+  const bootstrap = useCallback(async (): Promise<BootRouteResult> => {
+    setIsLoading(true);
+    try {
+      const result = await resolveBootRoute({
+        appId: APP_IDS.CUSTOMER,
+        authClient: mobileCustomerAuthClient,
+        apiClient: mobileCustomerApi,
+        getCrashRecoveryRoute: async () => {
+          try {
+            const orders = await mobileCustomerApi.request<Array<{ id: string; status: string }>>(
+              '/orders/mine',
+            );
+            const active = orders.find((o) => ACTIVE_ORDER_STATUSES.has(o.status));
+            return active ? `/orders/${active.id}` : null;
+          } catch {
+            return null;
+          }
+        },
+      });
+      setIdentity(result.identity);
+      return result;
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const refreshIdentity = useCallback(async (): Promise<AuthenticatedIdentity | null> => {
+    try {
+      const me = await mobileCustomerApi.getMe();
+      setIdentity(me);
+      return me;
+    } catch {
+      setIdentity(null);
+      return null;
+    }
+  }, []);
+
+  const signOut = useCallback(async () => {
+    await performSafeSignOut({
+      authClient: mobileCustomerAuthClient,
+      userId: identity?.userId ?? null,
+    });
+    setIdentity(null);
+    setCartItems([]);
+    setCartMerchantId(null);
+  }, [identity?.userId]);
+
+  const addToCart = useCallback(
+    (item: Omit<CartItem, 'quantity'>, merchantId: string): boolean => {
+      if (cartMerchantId && cartMerchantId !== merchantId && cartItems.length > 0) {
+        return false;
+      }
+      setCartMerchantId(merchantId);
+      setCartItems((prev) => {
+        const existing = prev.find((i) => i.id === item.id);
+        if (existing) {
+          return prev.map((i) =>
+            i.id === item.id ? { ...i, quantity: i.quantity + 1 } : i,
+          );
+        }
+        return [...prev, { ...item, quantity: 1 }];
+      });
+      return true;
+    },
+    [cartItems.length, cartMerchantId],
+  );
+
+  const updateCartQuantity = useCallback((id: string, quantity: number) => {
+    setCartItems((prev) => {
+      const next =
+        quantity <= 0
+          ? prev.filter((i) => i.id !== id)
+          : prev.map((i) => (i.id === id ? { ...i, quantity } : i));
+      if (next.length === 0) {
+        setCartMerchantId(null);
+      }
+      return next;
+    });
+  }, []);
+
+  const clearCart = useCallback(() => {
+    setCartItems([]);
+    setCartMerchantId(null);
+  }, []);
+
+  return (
+    <SessionContext.Provider
+      value={{
+        identity,
+        isLoading,
+        bootstrap,
+        refreshIdentity,
+        signOut,
+        cartItems,
+        cartMerchantId,
+        addToCart,
+        updateCartQuantity,
+        clearCart,
+      }}
+    >
+      {children}
+    </SessionContext.Provider>
+  );
+}
+
+export function useSession(): SessionContextValue {
+  const ctx = useContext(SessionContext);
+  if (!ctx) {
+    throw new Error('useSession must be used within SessionProvider');
+  }
+  return ctx;
+}

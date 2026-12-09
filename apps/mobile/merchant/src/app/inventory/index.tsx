@@ -1,35 +1,99 @@
-import { useState } from 'react';
-import { ScrollView } from 'react-native';
-import { MerchantItemRow, StockAdjuster, useToast } from '@org/ui-mobile';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import { AppEmptyState, StockAdjuster, useToast } from '@org/ui-mobile';
+import { mobileMerchantApi } from '../../lib/auth';
+import { useSession } from '../../store/session';
+
+interface InventoryItem {
+  id: string;
+  name: string;
+  stockQuantity?: number;
+}
 
 export default function MerchantInventoryScreen() {
   const { showToast } = useToast();
-  const [stock, setStock] = useState(24);
-  const [isAvailable, setIsAvailable] = useState(true);
+  const { identity, refreshIdentity } = useSession();
+  const [items, setItems] = useState<InventoryItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const loadInventory = useCallback(async () => {
+    try {
+      const me = identity ?? (await refreshIdentity());
+      const membership = me?.merchantMemberships[0] as
+        | { storeId?: string; merchantAccountId?: string; merchantId?: string }
+        | undefined;
+      let sid = membership?.storeId ?? null;
+      if (!sid) {
+        const accountId = membership?.merchantAccountId ?? membership?.merchantId;
+        if (accountId) {
+          const stores = await mobileMerchantApi.request<Array<{ id: string }>>(
+            `/merchants/${accountId}/stores`,
+          );
+          sid = stores[0]?.id ?? null;
+        }
+      }
+      if (!sid) {
+        setItems([]);
+        return;
+      }
+      const list = await mobileMerchantApi.request<InventoryItem[]>(
+        `/catalog/stores/${sid}/items`,
+      );
+      setItems(list);
+    } catch (err) {
+      showToast({
+        title: 'Failed to load inventory',
+        description: err instanceof Error ? err.message : 'Unable to fetch inventory',
+        tone: 'danger',
+      });
+    }
+  }, [identity, refreshIdentity, showToast]);
+
+  useEffect(() => {
+    setLoading(true);
+    void loadInventory().finally(() => setLoading(false));
+  }, [loadInventory]);
+
+  if (loading) {
+    return (
+      <View className="flex-1 items-center justify-center bg-background">
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
 
   return (
-    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4">
-      <MerchantItemRow
-        id="item-1"
-        name="Masala Dosa"
-        price={180}
-        stock={stock}
-        isAvailable={isAvailable}
-        onToggleAvailability={(_id, next) => setIsAvailable(next)}
-      />
-
-      <StockAdjuster
-        itemName="Masala Dosa"
-        currentStock={stock}
-        onAdjust={(delta, reason) => {
-          setStock((prev) => Math.max(0, prev + delta));
-          showToast({
-            title: 'Stock Adjusted',
-            description: `${delta > 0 ? `+${delta}` : delta} (${reason})`,
-            tone: 'success',
-          });
-        }}
-      />
+    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4 pb-8">
+      <Text className="text-lg font-semibold text-foreground">Inventory Stock</Text>
+      {items.length === 0 ? (
+        <AppEmptyState title="No inventory items" description="Add catalog items first." />
+      ) : (
+        items.map((item) => (
+          <StockAdjuster
+            key={item.id}
+            itemName={item.name}
+            quantity={item.stockQuantity ?? 0}
+            onAdjust={async (delta) => {
+              const nextQty = Math.max(0, (item.stockQuantity ?? 0) + delta);
+              try {
+                await mobileMerchantApi.request(`/catalog/items/${item.id}/inventory`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ stockQuantity: nextQty }),
+                });
+                setItems((prev) =>
+                  prev.map((i) => (i.id === item.id ? { ...i, stockQuantity: nextQty } : i)),
+                );
+              } catch (err) {
+                showToast({
+                  title: 'Stock update failed',
+                  description: err instanceof Error ? err.message : 'Unable to adjust stock',
+                  tone: 'danger',
+                });
+              }
+            }}
+          />
+        ))
+      )}
     </ScrollView>
   );
 }

@@ -1,72 +1,131 @@
-import { useState } from 'react';
-import { ScrollView, View } from 'react-native';
-import { router } from 'expo-router';
-import { Button } from 'heroui-native/button';
-import { ItemForm, MerchantItemRow, useToast, type ItemFormValues } from '@org/ui-mobile';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import { AppEmptyState, ItemForm, MerchantItemRow, useToast } from '@org/ui-mobile';
+import { mobileMerchantApi } from '../../../lib/auth';
+import { useSession } from '../../../store/session';
 
-interface CatalogItem {
+interface MerchantCatalogItem {
   id: string;
   name: string;
-  price: number;
-  stock: number;
-  isAvailable: boolean;
+  pricePaise: number;
+  isAvailable?: boolean;
 }
-
-const INITIAL_ITEMS: CatalogItem[] = [
-  { id: 'item-1', name: 'Masala Dosa', price: 180, stock: 24, isAvailable: true },
-  { id: 'item-2', name: 'Filter Coffee', price: 90, stock: 40, isAvailable: true },
-];
 
 export default function MerchantProductsScreen() {
   const { showToast } = useToast();
-  const [items, setItems] = useState<CatalogItem[]>(INITIAL_ITEMS);
-  const [showForm, setShowForm] = useState(false);
+  const { identity, refreshIdentity } = useSession();
+  const [storeId, setStoreId] = useState<string | null>(
+    (identity?.merchantMemberships[0] as { storeId?: string } | undefined)?.storeId ?? null,
+  );
+  const [items, setItems] = useState<MerchantCatalogItem[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  const handleToggle = (id: string, next: boolean) => {
-    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, isAvailable: next } : item)));
-  };
+  const loadItems = useCallback(async () => {
+    try {
+      let sid = storeId;
+      if (!sid) {
+        const me = identity ?? (await refreshIdentity());
+        const membership = me?.merchantMemberships[0] as
+          | { storeId?: string; merchantAccountId?: string; merchantId?: string }
+          | undefined;
+        sid = membership?.storeId ?? null;
+        if (!sid) {
+          const accountId = membership?.merchantAccountId ?? membership?.merchantId;
+          if (accountId) {
+            const stores = await mobileMerchantApi.request<Array<{ id: string }>>(
+              `/merchants/${accountId}/stores`,
+            );
+            sid = stores[0]?.id ?? null;
+          }
+        }
+        setStoreId(sid);
+      }
+      if (!sid) {
+        setItems([]);
+        return;
+      }
+      const list = await mobileMerchantApi.request<MerchantCatalogItem[]>(
+        `/catalog/stores/${sid}/items`,
+      );
+      setItems(list);
+    } catch (err) {
+      showToast({
+        title: 'Failed to load catalog',
+        description: err instanceof Error ? err.message : 'Unable to fetch items',
+        tone: 'danger',
+      });
+    }
+  }, [identity, refreshIdentity, showToast, storeId]);
 
-  const handleCreateItem = (values: ItemFormValues) => {
-    setItems((prev) => [
-      ...prev,
-      {
-        id: `item-${Date.now()}`,
-        name: values.name,
-        price: values.price,
-        stock: values.stockQuantity,
-        isAvailable: true,
-      },
-    ]);
-    setShowForm(false);
-    showToast({ title: 'Item Added', description: `${values.name} added to catalog`, tone: 'success' });
-  };
+  useEffect(() => {
+    setLoading(true);
+    void loadItems().finally(() => setLoading(false));
+  }, [loadItems]);
+
+  if (loading) {
+    return (
+      <View className="flex-1 items-center justify-center bg-background">
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
 
   return (
-    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4">
-      <View className="flex-row gap-2">
-        <Button className="flex-1" onPress={() => setShowForm((v) => !v)}>
-          {showForm ? 'Cancel' : 'Add Product'}
-        </Button>
-        <Button variant="secondary" onPress={() => router.push('/inventory')}>
-          Inventory
-        </Button>
-      </View>
+    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-5 p-4 pb-8">
+      <Text className="text-lg font-semibold text-foreground">Add Catalog Item</Text>
+      <ItemForm
+        onSubmit={async (values) => {
+          if (!storeId) return;
+          try {
+            await mobileMerchantApi.request('/catalog/items', {
+              method: 'POST',
+              body: JSON.stringify({ ...values, storeId }),
+            });
+            showToast({ title: 'Item created', tone: 'success' });
+            await loadItems();
+          } catch (err) {
+            showToast({
+              title: 'Create failed',
+              description: err instanceof Error ? err.message : 'Unable to create item',
+              tone: 'danger',
+            });
+          }
+        }}
+      />
 
-      {showForm ? <ItemForm onSubmit={handleCreateItem} /> : null}
-
-      <View className="gap-2">
-        {items.map((item) => (
+      <Text className="text-lg font-semibold text-foreground">Catalog Items</Text>
+      {items.length === 0 ? (
+        <AppEmptyState title="No items yet" description="Add your first item above." />
+      ) : (
+        items.map((item) => (
           <MerchantItemRow
             key={item.id}
-            id={item.id}
-            name={item.name}
-            price={item.price}
-            stock={item.stock}
-            isAvailable={item.isAvailable}
-            onToggleAvailability={handleToggle}
+            item={{
+              id: item.id,
+              name: item.name,
+              pricePaise: item.pricePaise,
+              isAvailable: item.isAvailable ?? true,
+            } as never}
+            onToggleAvailability={async (next) => {
+              try {
+                await mobileMerchantApi.request(`/catalog/items/${item.id}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ isAvailable: next }),
+                });
+                setItems((prev) =>
+                  prev.map((i) => (i.id === item.id ? { ...i, isAvailable: next } : i)),
+                );
+              } catch (err) {
+                showToast({
+                  title: 'Update failed',
+                  description: err instanceof Error ? err.message : 'Unable to update item',
+                  tone: 'danger',
+                });
+              }
+            }}
           />
-        ))}
-      </View>
+        ))
+      )}
     </ScrollView>
   );
 }

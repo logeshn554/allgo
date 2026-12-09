@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import type { DeviceSessionSummary } from '@org/types';
@@ -9,19 +9,36 @@ import {
   SignOutButton,
   useToast,
 } from '@org/ui-mobile';
-
-const INITIAL_SESSIONS: DeviceSessionSummary[] = [];
+import { mobileCustomerApi } from '../../../lib/auth';
+import { useSession } from '../../../store/session';
 
 export default function CustomerAccountScreen() {
   const { showToast } = useToast();
-  const [sessions, setSessions] = useState<DeviceSessionSummary[]>(INITIAL_SESSIONS);
+  const { identity, refreshIdentity, signOut } = useSession();
+  const [sessions, setSessions] = useState<DeviceSessionSummary[]>([]);
+
+  useEffect(() => {
+    if (!identity) {
+      void refreshIdentity();
+    }
+    void mobileCustomerApi
+      .request<DeviceSessionSummary[]>('/devices/sessions')
+      .then(setSessions)
+      .catch(() => {
+        // ignore transient session list fetch errors
+      });
+  }, [identity, refreshIdentity]);
+
+  const displayName =
+    identity?.customerProfile?.displayName || identity?.name || 'Customer';
+  const phone = identity?.phoneNumber || '';
 
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-5 p-4 pb-8">
       <ProfileHeader
-        name="Aarav Sharma"
-        phone="+91 98765 43210"
-        verificationStatus="approved"
+        name={displayName}
+        phone={phone}
+        verificationStatus={identity?.phoneNumberVerified ? 'approved' : 'pending'}
       />
 
       <SettingsList
@@ -40,7 +57,10 @@ export default function CustomerAccountScreen() {
           {
             title: 'Switch Account',
             subtitle: 'Sign in with another phone number',
-            onPress: () => router.push('/(auth)/login'),
+            onPress: async () => {
+              await signOut();
+              router.replace('/(auth)/login');
+            },
           },
         ]}
       />
@@ -51,15 +71,27 @@ export default function CustomerAccountScreen() {
         </Text>
         <DeviceSessionsList
           sessions={sessions}
-          onRevoke={(id) => {
-            setSessions((prev) => prev.filter((s) => s.id !== id));
-            showToast({ title: 'Session Revoked', tone: 'info' });
+          onRevoke={async (sessionId) => {
+            try {
+              await mobileCustomerApi.request(`/devices/sessions/${sessionId}`, {
+                method: 'DELETE',
+              });
+              setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+              showToast({ title: 'Session Revoked', tone: 'info' });
+            } catch (err) {
+              showToast({
+                title: 'Revoke Failed',
+                description: err instanceof Error ? err.message : 'Unable to revoke session',
+                tone: 'danger',
+              });
+            }
           }}
         />
       </View>
 
       <SignOutButton
-        onSignOut={() => {
+        onSignOut={async () => {
+          await signOut();
           showToast({ title: 'Signed Out', tone: 'info' });
           router.replace('/(auth)/login');
         }}

@@ -1,6 +1,7 @@
 import '../../global.css';
 import { Stack } from 'expo-router';
 import { MobileProviders, ToastHost, useMobileStackScreenOptions } from '@org/ui-mobile';
+import { SessionProvider } from '../store/session';
 
 function CustomerNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
@@ -10,6 +11,14 @@ function CustomerNavigator() {
       <Stack.Screen name="index" />
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="(auth)" />
+      <Stack.Screen
+        name="stores/[storeId]"
+        options={{ headerShown: true, title: 'Store' }}
+      />
+      <Stack.Screen
+        name="orders/[orderId]"
+        options={{ headerShown: true, title: 'Order Details' }}
+      />
       <Stack.Screen
         name="products/[productId]"
         options={{ headerShown: true, title: 'Product Details' }}
@@ -23,7 +32,9 @@ export default function RootLayout() {
   return (
     <MobileProviders>
       <ToastHost>
-        <CustomerNavigator />
+        <SessionProvider>
+          <CustomerNavigator />
+        </SessionProvider>
       </ToastHost>
     </MobileProviders>
   );

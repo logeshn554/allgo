@@ -41,10 +41,18 @@ export default function CustomerLoginScreen() {
             if (res.error) throw new Error(res.error.message || 'Invalid OTP');
             const identity = await mobileCustomerApi.getMe();
             const routeState = resolveIdentityRoute(identity, 'customer');
+            if (routeState === 'login') {
+              showToast({
+                title: 'Access Denied',
+                description: 'Unable to establish a customer session for this account.',
+                tone: 'danger',
+              });
+              return;
+            }
             showToast({ title: 'Signed in', tone: 'success' });
             if (routeState === 'home') {
               router.replace('/(tabs)/home');
-            } else if (routeState !== 'login') {
+            } else {
               router.replace('/(auth)/register');
             }
           } catch (err) {

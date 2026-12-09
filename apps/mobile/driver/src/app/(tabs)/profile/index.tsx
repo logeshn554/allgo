@@ -1,6 +1,7 @@
-import { useState, type ComponentProps } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView } from 'react-native';
 import { router } from 'expo-router';
+import type { DeviceSessionSummary } from '@org/types';
 import {
   DeviceSessionsList,
   ProfileHeader,
@@ -8,48 +9,43 @@ import {
   SignOutButton,
   useToast,
 } from '@org/ui-mobile';
-
-type SessionItem = ComponentProps<typeof DeviceSessionsList>['sessions'][number];
-
-const INITIAL_SESSIONS: SessionItem[] = [
-  {
-    id: 'sess-current',
-    sessionId: 'sess-current',
-    deviceId: 'dev-1',
-    deviceName: 'Pixel 8 Pro',
-    deviceType: 'android',
-    os: 'Android 15',
-    browser: null,
-    appId: 'driver',
-    appVersion: '1.0.0',
-    ipAddress: '127.0.0.1',
-    lastActiveAt: 'Active now',
-    isCurrent: true,
-    isTrusted: true,
-    expiresAt: '2026-12-31T23:59:59Z',
-  },
-];
+import { mobileDriverApi } from '../../../lib/auth';
+import { useSession } from '../../../store/session';
 
 export default function DriverProfileScreen() {
-  const [sessions, setSessions] = useState<SessionItem[]>(INITIAL_SESSIONS);
+  const [sessions, setSessions] = useState<DeviceSessionSummary[]>([]);
   const { showToast } = useToast();
+  const { identity, refreshIdentity, signOut } = useSession();
+
+  useEffect(() => {
+    if (!identity) {
+      void refreshIdentity();
+    }
+    void mobileDriverApi
+      .request<DeviceSessionSummary[]>('/devices/sessions')
+      .then(setSessions)
+      .catch(() => {
+        // ignore transient session list fetch errors
+      });
+  }, [identity, refreshIdentity]);
+
+  const displayName =
+    identity?.mobilityPartner?.fullName || identity?.name || 'Driver';
+  const phone = identity?.phoneNumber || '';
+  const verificationStatus =
+    identity?.mobilityPartner?.verificationStatus ?? 'pending';
 
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4">
       <ProfileHeader
-        name="Aarav Kumar"
-        phone="+91 98765 43210"
-        verificationStatus="approved"
+        name={displayName}
+        phone={phone}
+        verificationStatus={verificationStatus}
       />
 
       <SettingsList
         title="Driver Settings"
         items={[
-          {
-            title: 'Vehicle & Documents',
-            subtitle: 'Update license, RC, and vehicle info',
-            onPress: () => router.push('/(auth)/register'),
-          },
           {
             title: 'Payouts & Earnings',
             subtitle: 'View daily payouts and trip ledger',
@@ -60,18 +56,38 @@ export default function DriverProfileScreen() {
 
       <DeviceSessionsList
         sessions={sessions}
-        onRevoke={(sessionId) => {
-          setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-          showToast({ title: 'Session revoked', tone: 'info' });
+        onRevoke={async (sessionId) => {
+          try {
+            await mobileDriverApi.request(`/devices/sessions/${sessionId}`, {
+              method: 'DELETE',
+            });
+            setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+            showToast({ title: 'Session revoked', tone: 'info' });
+          } catch (err) {
+            showToast({
+              title: 'Revoke Failed',
+              description: err instanceof Error ? err.message : 'Unable to revoke session',
+              tone: 'danger',
+            });
+          }
         }}
-        onRevokeOthers={() => {
+        onRevokeOthers={async () => {
+          const others = sessions.filter((s) => !s.isCurrent);
+          await Promise.allSettled(
+            others.map((s) =>
+              mobileDriverApi.request(`/devices/sessions/${s.id}`, {
+                method: 'DELETE',
+              }),
+            ),
+          );
           setSessions((prev) => prev.filter((s) => s.isCurrent));
           showToast({ title: 'Other sessions revoked', tone: 'info' });
         }}
       />
 
       <SignOutButton
-        onSignOut={() => {
+        onSignOut={async () => {
+          await signOut();
           showToast({ title: 'Signed out', tone: 'info' });
           router.replace('/(auth)/login');
         }}

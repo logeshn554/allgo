@@ -5,6 +5,7 @@ import { resolveIdentityRoute } from '@org/auth/client';
 import { PARTNER_CAPABILITIES, type PartnerCapability, type VerificationStatus } from '@org/constants';
 import {
   DocumentUploadCard,
+  SignOutButton,
   VehicleForm,
   VerificationStatusBanner,
   WizardShell,
@@ -12,6 +13,7 @@ import {
   type VehicleFormValues,
 } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../lib/auth';
+import { useSession } from '../../store/session';
 
 const ONBOARDING_STEPS = [
   { id: 'profile', label: 'Profile' },
@@ -23,6 +25,7 @@ type PartnerDocumentType = 'driving_license' | 'national_id' | 'police_clearance
 
 export default function DriverRegisterScreen() {
   const { showToast } = useToast();
+  const { signOut } = useSession();
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [verificationStatus, setVerificationStatus] = useState<VerificationStatus | null>(null);
@@ -150,9 +153,20 @@ export default function DriverRegisterScreen() {
       <ScrollView className="flex-1 bg-background" contentContainerClassName="flex-grow justify-center p-6 gap-4">
         <VerificationStatusBanner
           status={verificationStatus}
-          actionLabel="Refresh Status"
+          actionLabel={verificationStatus === 'rejected' ? 'Re-upload Documents' : 'Refresh Status'}
           onAction={() => {
+            if (verificationStatus === 'rejected') {
+              setVerificationStatus(null);
+              setCurrentStep(2);
+              return;
+            }
             void refreshIdentity();
+          }}
+        />
+        <SignOutButton
+          onSignOut={async () => {
+            await signOut();
+            router.replace('/(auth)/login');
           }}
         />
       </ScrollView>
@@ -167,12 +181,17 @@ export default function DriverRegisterScreen() {
         currentStep={currentStep}
         isSubmitting={isSubmitting}
         onBack={currentStep > 0 ? () => setCurrentStep((s) => Math.max(s - 1, 0)) : undefined}
-        onNext={() => {
-          if (currentStep < ONBOARDING_STEPS.length - 1) {
-            setCurrentStep((s) => s + 1);
-            return;
-          }
-          void handleSubmitAll();
+        onNext={
+          currentStep === 1
+            ? undefined
+            : () => {
+                if (currentStep < ONBOARDING_STEPS.length - 1) {
+                  setCurrentStep((s) => s + 1);
+                  return;
+                }
+                void handleSubmitAll();
+              }
+        }
         }}
         nextLabel={currentStep === ONBOARDING_STEPS.length - 1 ? 'Submit Application' : 'Continue'}
       >

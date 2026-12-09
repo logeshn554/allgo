@@ -1,57 +1,38 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
-import { useRouter } from 'expo-router';
-import { resolveIdentityRoute, type IdentityRouteState } from '@org/auth/client';
-import { mobileCustomerApi, mobileCustomerAuthClient } from '../lib/auth';
+import { Redirect } from 'expo-router';
+import { useSession } from '../store/session';
 
-function mapRouteStateToHref(state: IdentityRouteState): '/(auth)/login' | '/(auth)/register' | '/(tabs)/home' {
-  switch (state) {
-    case 'home':
-      return '/(tabs)/home';
-    case 'login':
-      return '/(auth)/login';
-    case 'onboarding':
-    case 'pending_verification':
-    case 'rejected':
-    case 'suspended':
-      return '/(auth)/register';
-  }
-}
-
-export default function IndexScreen() {
-  const router = useRouter();
+export default function Index() {
+  const { bootstrap } = useSession();
+  const [target, setTarget] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-
-    async function restoreSession() {
-      try {
-        const token = await mobileCustomerAuthClient.getToken();
-        if (!token) {
-          if (active) router.replace('/(auth)/login');
-          return;
-        }
-        const identity = await mobileCustomerApi.getMe();
-        const routeState = resolveIdentityRoute(identity, 'customer');
-        if (active) {
-          router.replace(mapRouteStateToHref(routeState));
-        }
-      } catch {
-        if (active) {
-          router.replace('/(auth)/login');
-        }
+    void bootstrap().then((res) => {
+      if (!active) return;
+      if (res.crashRecoveryRoute) {
+        setTarget(res.crashRecoveryRoute);
+      } else if (res.target === 'home') {
+        setTarget('/(tabs)/home');
+      } else if (res.target === 'login') {
+        setTarget('/(auth)/login');
+      } else {
+        setTarget('/(auth)/register');
       }
-    }
-
-    restoreSession();
+    });
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [bootstrap]);
 
-  return (
-    <View className="flex-1 items-center justify-center bg-background">
-      <ActivityIndicator size="large" />
-    </View>
-  );
+  if (!target) {
+    return (
+      <View className="flex-1 items-center justify-center bg-background">
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  return <Redirect href={target as never} />;
 }

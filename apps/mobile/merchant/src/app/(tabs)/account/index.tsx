@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView } from 'react-native';
 import { router } from 'expo-router';
+import type { DeviceSessionSummary } from '@org/types';
 import {
   DeviceSessionsList,
   ProfileHeader,
@@ -8,36 +9,38 @@ import {
   SignOutButton,
   useToast,
 } from '@org/ui-mobile';
-
-const INITIAL_SESSIONS = [
-  {
-    id: 'sess-1',
-    sessionId: 'sess-1',
-    deviceId: 'dev-1',
-    deviceName: 'Pixel 8 Pro',
-    deviceType: 'mobile',
-    os: 'Android',
-    browser: null,
-    appId: 'merchant' as const,
-    appVersion: '1.0.0',
-    ipAddress: null,
-    isCurrent: true,
-    isTrusted: true,
-    lastActiveAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 86400000).toISOString(),
-  },
-];
+import { mobileMerchantApi } from '../../../lib/auth';
+import { useSession } from '../../../store/session';
 
 export default function MerchantAccountScreen() {
   const { showToast } = useToast();
-  const [sessions, setSessions] = useState(INITIAL_SESSIONS);
+  const { identity, refreshIdentity, signOut } = useSession();
+  const [sessions, setSessions] = useState<DeviceSessionSummary[]>([]);
+
+  useEffect(() => {
+    if (!identity) {
+      void refreshIdentity();
+    }
+    void mobileMerchantApi
+      .request<DeviceSessionSummary[]>('/devices/sessions')
+      .then(setSessions)
+      .catch(() => {
+        // ignore transient session list fetch errors
+      });
+  }, [identity, refreshIdentity]);
+
+  const primaryMerchant = identity?.merchantMemberships[0];
+  const displayName =
+    primaryMerchant?.businessName || identity?.name || 'Merchant';
+  const phone = identity?.phoneNumber || '';
+  const verificationStatus = primaryMerchant?.verificationStatus ?? 'pending';
 
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4">
       <ProfileHeader
-        name="Aarav Sharma"
-        phone="+91 98765 43210"
-        verificationStatus="approved"
+        name={displayName}
+        phone={phone}
+        verificationStatus={verificationStatus}
       />
 
       <SettingsList
@@ -58,13 +61,30 @@ export default function MerchantAccountScreen() {
 
       <DeviceSessionsList
         sessions={sessions}
-        onRevoke={(id) => {
-          setSessions((prev) => prev.filter((s) => s.id !== id));
-          showToast({ title: 'Session Revoked', tone: 'info' });
+        onRevoke={async (sessionId) => {
+          try {
+            await mobileMerchantApi.request(`/devices/sessions/${sessionId}`, {
+              method: 'DELETE',
+            });
+            setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+            showToast({ title: 'Session Revoked', tone: 'info' });
+          } catch (err) {
+            showToast({
+              title: 'Revoke Failed',
+              description: err instanceof Error ? err.message : 'Unable to revoke session',
+              tone: 'danger',
+            });
+          }
         }}
       />
 
-      <SignOutButton onSignOut={() => router.replace('/(auth)/login')} />
+      <SignOutButton
+        onSignOut={async () => {
+          await signOut();
+          showToast({ title: 'Signed Out', tone: 'info' });
+          router.replace('/(auth)/login');
+        }}
+      />
     </ScrollView>
   );
 }

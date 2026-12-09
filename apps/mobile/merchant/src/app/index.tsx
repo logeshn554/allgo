@@ -1,50 +1,36 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
-import { useRouter } from 'expo-router';
-import { resolveIdentityRoute } from '@org/auth/client';
-import { mobileMerchantApi, mobileMerchantAuthClient } from '../lib/auth';
+import { Redirect } from 'expo-router';
+import { useSession } from '../store/session';
 
-export default function IndexScreen() {
-  const router = useRouter();
+export default function Index() {
+  const { bootstrap } = useSession();
+  const [target, setTarget] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-
-    async function restoreSession() {
-      try {
-        const token = await mobileMerchantAuthClient.getToken();
-        if (!token) {
-          if (!cancelled) router.replace('/(auth)/login');
-          return;
-        }
-
-        const identity = await mobileMerchantApi.getMe();
-        if (cancelled) return;
-
-        const route = resolveIdentityRoute(identity, 'merchant');
-        if (route === 'home') {
-          router.replace('/(tabs)/dashboard');
-        } else if (route === 'login') {
-          router.replace('/(auth)/login');
-        } else {
-          router.replace('/(auth)/register');
-        }
-      } catch {
-        if (!cancelled) {
-          router.replace('/(auth)/login');
-        }
+    let active = true;
+    void bootstrap().then((res) => {
+      if (!active) return;
+      if (res.target === 'home') {
+        setTarget('/(tabs)/dashboard');
+      } else if (res.target === 'login') {
+        setTarget('/(auth)/login');
+      } else {
+        setTarget('/(auth)/register');
       }
-    }
-
-    void restoreSession();
+    });
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [router]);
+  }, [bootstrap]);
 
-  return (
-    <View className="flex-1 items-center justify-center bg-background">
-      <ActivityIndicator size="large" />
-    </View>
-  );
+  if (!target) {
+    return (
+      <View className="flex-1 items-center justify-center bg-background">
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  return <Redirect href={target as never} />;
 }

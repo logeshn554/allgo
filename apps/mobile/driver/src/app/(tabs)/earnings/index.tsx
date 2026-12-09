@@ -1,49 +1,83 @@
-import { useState, type ComponentProps } from 'react';
-import { ScrollView } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { EarningsList, PayoutCard, useToast } from '@org/ui-mobile';
+import { mobileDriverApi } from '../../../lib/auth';
 
-const SAMPLE_EARNINGS: ComponentProps<typeof EarningsList>['items'] = [
-  {
-    id: 'earn-1',
-    sourceType: 'delivery',
-    sourceId: 'deliv-1001',
-    grossAmount: '180.00',
-    platformCommission: '20.00',
-    netAmount: '160.00',
-    createdAt: 'Today, 10:30 AM',
-  },
-  {
-    id: 'earn-2',
-    sourceType: 'delivery',
-    sourceId: 'deliv-1002',
-    grossAmount: '230.00',
-    platformCommission: '20.00',
-    netAmount: '210.00',
-    createdAt: 'Today, 12:15 PM',
-  },
-];
+interface EarningsSummary {
+  availableBalancePaise?: number;
+  items?: Array<{ id: string; title: string; amountPaise: number; date: string }>;
+}
 
 export default function DriverEarningsScreen() {
-  const [isRequesting, setIsRequesting] = useState(false);
   const { showToast } = useToast();
+  const [earnings, setEarnings] = useState<EarningsSummary>({});
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadData = useCallback(async () => {
+    try {
+      const [e] = await Promise.all([
+        mobileDriverApi.request<EarningsSummary>('/partners/earnings'),
+        mobileDriverApi.request<unknown[]>('/partners/payouts').catch(() => []),
+      ]);
+      setEarnings(e);
+    } catch (err) {
+      showToast({
+        title: 'Failed to load earnings',
+        description: err instanceof Error ? err.message : 'Unable to fetch earnings',
+        tone: 'danger',
+      });
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    setLoading(true);
+    void loadData().finally(() => setLoading(false));
+  }, [loadData]);
+
+  if (loading) {
+    return (
+      <View className="flex-1 items-center justify-center bg-background">
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
 
   return (
-    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4">
+    <ScrollView
+      className="flex-1 bg-background"
+      contentContainerClassName="gap-4 p-4 pb-8"
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={async () => {
+            setRefreshing(true);
+            await loadData();
+            setRefreshing(false);
+          }}
+        />
+      }
+    >
+      <Text className="text-lg font-semibold text-foreground">Earnings & Payouts</Text>
       <PayoutCard
-        availableBalance={370}
-        isRequesting={isRequesting}
-        onRequestPayout={() => {
-          setIsRequesting(true);
-          showToast({
-            title: 'Payout requested',
-            description: 'Your payout is being processed.',
-            tone: 'success',
-          });
-          setIsRequesting(false);
+        availablePaise={earnings.availableBalancePaise ?? 0}
+        onRequestPayout={async () => {
+          try {
+            await mobileDriverApi.request('/partners/payouts/request', {
+              method: 'POST',
+            });
+            showToast({ title: 'Payout requested', tone: 'success' });
+            await loadData();
+          } catch (err) {
+            showToast({
+              title: 'Payout request failed',
+              description: err instanceof Error ? err.message : 'Unable to request payout',
+              tone: 'danger',
+            });
+          }
         }}
       />
-
-      <EarningsList items={SAMPLE_EARNINGS} totalEarnings={370} />
+      <EarningsList items={(earnings.items ?? []) as never} />
     </ScrollView>
   );
 }

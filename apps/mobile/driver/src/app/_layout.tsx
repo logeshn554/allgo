@@ -1,6 +1,7 @@
 import '../../global.css';
 import { Stack } from 'expo-router';
 import { MobileProviders, ToastHost, useMobileStackScreenOptions } from '@org/ui-mobile';
+import { SessionProvider } from '../store/session';
 
 function DriverNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
@@ -22,7 +23,9 @@ export default function RootLayout() {
   return (
     <MobileProviders>
       <ToastHost>
-        <DriverNavigator />
+        <SessionProvider>
+          <DriverNavigator />
+        </SessionProvider>
       </ToastHost>
     </MobileProviders>
   );

@@ -1,6 +1,7 @@
 import '../../global.css';
 import { Stack } from 'expo-router';
 import { MobileProviders, ToastHost, useMobileStackScreenOptions } from '@org/ui-mobile';
+import { SessionProvider } from '../store/session';
 
 function MerchantNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
@@ -20,7 +21,9 @@ export default function RootLayout() {
   return (
     <MobileProviders>
       <ToastHost>
-        <MerchantNavigator />
+        <SessionProvider>
+          <MerchantNavigator />
+        </SessionProvider>
       </ToastHost>
     </MobileProviders>
   );

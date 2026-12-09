@@ -1,72 +1,86 @@
 import { useState } from 'react';
-import { ScrollView } from 'react-native';
+import { Linking, Platform, ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
-  AddressSummary,
   DeliveryActionBar,
-  MapPreview,
   NavigateButton,
   ProofOfDeliveryForm,
   useToast,
 } from '@org/ui-mobile';
+import { mobileDriverApi } from '../../lib/auth';
 
-const DROPOFF_POINT = {
-  latitude: 12.9352,
-  longitude: 77.6245,
-};
-
-export default function DeliveryDetailsScreen() {
+export default function DeliveryDetailScreen() {
   const { deliveryId } = useLocalSearchParams<{ deliveryId: string }>();
-  const [isPickedUp, setIsPickedUp] = useState(false);
   const { showToast } = useToast();
+  const [pickedUp, setPickedUp] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const openMaps = () => {
+    const url = Platform.OS === 'ios' ? 'maps:0,0?q=Delivery' : 'geo:0,0?q=Delivery';
+    void Linking.openURL(url).catch(() => {
+      showToast({ title: 'Unable to open maps', tone: 'danger' });
+    });
+  };
 
   return (
-    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4">
-      <MapPreview
-        point={DROPOFF_POINT}
-        label={`Delivery #${deliveryId ?? 'active'}`}
-      />
+    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-5 p-4 pb-8">
+      <Text className="text-lg font-semibold text-foreground">
+        Delivery #{deliveryId}
+      </Text>
 
-      <AddressSummary
-        label="Pickup"
-        addressLine1="100 Feet Road, Indiranagar"
-        city="Bengaluru"
-      />
+      <NavigateButton label="Navigate" onPress={openMaps} />
 
-      <AddressSummary
-        label="Drop-off"
-        addressLine1="80 Feet Road, Koramangala"
-        city="Bengaluru"
-      />
-
-      <NavigateButton
-        destination={DROPOFF_POINT}
-        label="Navigate to Stop"
-        onPress={() => {
-          showToast({ title: 'Opening navigation', tone: 'info' });
-        }}
-      />
-
-      <DeliveryActionBar
-        primaryLabel={isPickedUp ? 'Arrived at Drop-off' : 'Confirm Pickup'}
-        onPrimary={() => {
-          setIsPickedUp(true);
-          showToast({
-            title: isPickedUp ? 'Arrived at drop-off' : 'Pickup confirmed',
-            tone: 'success',
-          });
-        }}
-        onReportIssue={() => {
-          showToast({ title: 'Issue reported to support', tone: 'warning' });
-        }}
-      />
-
-      <ProofOfDeliveryForm
-        onSubmit={() => {
-          showToast({ title: 'Delivery completed', tone: 'success' });
-          router.replace('/(tabs)/deliveries');
-        }}
-      />
+      {!pickedUp ? (
+        <View className="gap-3">
+          <DeliveryActionBar
+            primaryLabel="Confirm Pickup"
+            isSubmitting={submitting}
+            onPrimaryPress={async () => {
+              if (!deliveryId) return;
+              setSubmitting(true);
+              try {
+                await mobileDriverApi.request(`/partners/deliveries/${deliveryId}/pickup`, {
+                  method: 'POST',
+                });
+                setPickedUp(true);
+                showToast({ title: 'Pickup confirmed', tone: 'success' });
+              } catch (err) {
+                showToast({
+                  title: 'Pickup failed',
+                  description: err instanceof Error ? err.message : 'Unable to confirm pickup',
+                  tone: 'danger',
+                });
+              } finally {
+                setSubmitting(false);
+              }
+            }}
+          />
+        </View>
+      ) : (
+        <ProofOfDeliveryForm
+          isSubmitting={submitting}
+          onSubmit={async (values) => {
+            if (!deliveryId) return;
+            setSubmitting(true);
+            try {
+              await mobileDriverApi.request(`/partners/deliveries/${deliveryId}/complete`, {
+                method: 'POST',
+                body: JSON.stringify(values),
+              });
+              showToast({ title: 'Delivery completed', tone: 'success' });
+              router.replace('/(tabs)/home');
+            } catch (err) {
+              showToast({
+                title: 'Completion failed',
+                description: err instanceof Error ? err.message : 'Unable to complete delivery',
+                tone: 'danger',
+              });
+            } finally {
+              setSubmitting(false);
+            }
+          }}
+        />
+      )}
     </ScrollView>
   );
 }
