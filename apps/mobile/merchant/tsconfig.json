@@ -1,8 +1,20 @@
 {
   "extends": "../../../tsconfig.base.json",
   "files": [],
-  "include": [],
+  "include": [".expo/types/**/*.ts", "expo-env.d.ts"],
   "references": [
+    {
+      "path": "../../../packages/ui/mobile"
+    },
+    {
+      "path": "../../../libs/constants"
+    },
+    {
+      "path": "../../../libs/auth"
+    },
+    {
+      "path": "../../../libs/api-client"
+    },
     {
       "path": "./tsconfig.app.json"
     }

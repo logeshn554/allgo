@@ -11,6 +11,6 @@ export const mobileMerchantAuthClient = createAppAuthClient({
 });
 
 export const mobileMerchantApi = createApiClient({
-  baseURL: API_BASE,
+  baseUrl: API_BASE,
   appId: APP_IDS.MERCHANT,
 });

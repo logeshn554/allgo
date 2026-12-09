@@ -1,3 +1,4 @@
+const path = require('path');
 const { withNxMetro } = require('@nx/expo');
 // Expo SDK 55+ ships Metro via `@expo/metro`. `getDefaultConfig` and
 // `mergeConfig` must come from the Expo-provided Metro instance.
@@ -35,7 +36,31 @@ const nxConfig = withNxMetro(mergeConfig(defaultConfig, customConfig), {
   watchFolders: [],
 });
 
-module.exports = withUniwindConfig(nxConfig, {
+const finalConfig = withUniwindConfig(nxConfig, {
   cssEntryFile: './global.css',
   dtsFile: './src/uniwind-types.d.ts',
 });
+
+const appHeroUiDir = path.dirname(require.resolve('heroui-native/package.json'));
+const upstreamResolveRequest = finalConfig.resolver?.resolveRequest;
+finalConfig.resolver = {
+  ...finalConfig.resolver,
+  resolveRequest: (context, moduleName, platform) => {
+    if (moduleName === 'heroui-native' || moduleName.startsWith('heroui-native/')) {
+      const nextContext = {
+        ...context,
+        originModulePath: path.join(appHeroUiDir, 'index.js'),
+      };
+      if (upstreamResolveRequest) {
+        return upstreamResolveRequest(nextContext, moduleName, platform);
+      }
+      return context.resolveRequest(nextContext, moduleName, platform);
+    }
+    if (upstreamResolveRequest) {
+      return upstreamResolveRequest(context, moduleName, platform);
+    }
+    return context.resolveRequest(context, moduleName, platform);
+  },
+};
+
+module.exports = finalConfig;

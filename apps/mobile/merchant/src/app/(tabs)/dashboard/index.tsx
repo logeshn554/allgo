@@ -41,8 +41,17 @@ export default function MerchantDashboardScreen() {
           order={{
             id: 'ord-1042',
             orderNumber: '1042',
+            orderType: 'food',
             status: 'confirmed',
-            totalAmount: 540,
+            paymentStatus: 'captured',
+            customerId: 'cust-1',
+            merchantAccountId: 'merch-1',
+            storeId: 'store-1',
+            subtotal: '500',
+            deliveryFee: '20',
+            taxAmount: '20',
+            discountAmount: '0',
+            totalAmount: '540',
             currency: 'INR',
             createdAt: new Date().toISOString(),
           }}

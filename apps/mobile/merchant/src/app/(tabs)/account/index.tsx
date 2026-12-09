@@ -12,10 +12,19 @@ import {
 const INITIAL_SESSIONS = [
   {
     id: 'sess-1',
+    sessionId: 'sess-1',
+    deviceId: 'dev-1',
     deviceName: 'Pixel 8 Pro',
-    platform: 'android' as const,
-    lastActiveAt: new Date().toISOString(),
+    deviceType: 'mobile',
+    os: 'Android',
+    browser: null,
+    appId: 'merchant' as const,
+    appVersion: '1.0.0',
+    ipAddress: null,
     isCurrent: true,
+    isTrusted: true,
+    lastActiveAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 86400000).toISOString(),
   },
 ];
 
@@ -35,13 +44,11 @@ export default function MerchantAccountScreen() {
         title="Merchant Settings"
         items={[
           {
-            id: 'analytics',
             title: 'Analytics',
             subtitle: 'Revenue and order trends',
             onPress: () => router.push('/analytics'),
           },
           {
-            id: 'inventory',
             title: 'Inventory',
             subtitle: 'Stock levels and adjustments',
             onPress: () => router.push('/inventory'),

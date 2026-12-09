@@ -12,8 +12,17 @@ import {
 const INITIAL_ORDER = {
   id: 'ord-1042',
   orderNumber: '1042',
+  orderType: 'food' as const,
   status: 'confirmed' as OrderStatus,
-  totalAmount: 540,
+  paymentStatus: 'captured' as const,
+  customerId: 'cust-1',
+  merchantAccountId: 'merch-1',
+  storeId: 'store-1',
+  subtotal: '500',
+  deliveryFee: '20',
+  taxAmount: '20',
+  discountAmount: '0',
+  totalAmount: '540',
   currency: 'INR',
   createdAt: new Date().toISOString(),
 };

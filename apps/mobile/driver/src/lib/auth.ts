@@ -11,6 +11,6 @@ export const mobileDriverAuthClient = createAppAuthClient({
 });
 
 export const mobileDriverApi = createApiClient({
-  baseURL: API_BASE,
+  baseUrl: API_BASE,
   appId: APP_IDS.DRIVER,
 });

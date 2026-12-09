@@ -11,6 +11,6 @@ export const mobileCustomerAuthClient = createAppAuthClient({
 });
 
 export const mobileCustomerApi = createApiClient({
-  baseURL: API_BASE,
+  baseUrl: API_BASE,
   appId: APP_IDS.CUSTOMER,
 });

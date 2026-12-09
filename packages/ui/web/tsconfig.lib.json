@@ -24,5 +24,19 @@
     "src/**/*.spec.jsx",
     "src/**/*.test.jsx"
   ],
-  "include": ["src/**/*.js", "src/**/*.jsx", "src/**/*.ts", "src/**/*.tsx"]
+  "include": ["src/**/*.js", "src/**/*.jsx", "src/**/*.ts", "src/**/*.tsx"],
+  "references": [
+    {
+      "path": "../../../libs/utils/tsconfig.lib.json"
+    },
+    {
+      "path": "../../../libs/types/tsconfig.lib.json"
+    },
+    {
+      "path": "../../../libs/constants/tsconfig.lib.json"
+    },
+    {
+      "path": "../../../libs/app-core/tsconfig.lib.json"
+    }
+  ]
 }
