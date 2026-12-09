@@ -96,18 +96,22 @@ export default function CustomerHomeScreen() {
     [search, selectedCategory],
   );
 
+  const ENABLE_PASSENGER_RIDES = process.env['EXPO_PUBLIC_ENABLE_PASSENGER_RIDES'] === 'true';
+
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-5 p-4 pb-8">
-      <SegmentedControl
-        options={[
-          { value: 'delivery', label: 'Delivery' },
-          { value: 'ride', label: 'Book a Ride' },
-        ]}
-        value={mode}
-        onChange={(v) => setMode(v as 'delivery' | 'ride')}
-      />
+      {ENABLE_PASSENGER_RIDES ? (
+        <SegmentedControl
+          options={[
+            { value: 'delivery', label: 'Delivery' },
+            { value: 'ride', label: 'Book a Ride' },
+          ]}
+          value={mode}
+          onChange={(v) => setMode(v as 'delivery' | 'ride')}
+        />
+      ) : null}
 
-      {mode === 'delivery' ? (
+      {mode === 'delivery' || !ENABLE_PASSENGER_RIDES ? (
         <View className="gap-4">
           <SearchBar
             value={search}

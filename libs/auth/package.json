@@ -17,6 +17,18 @@
       "import": "./src/client.ts",
       "default": "./src/client.ts"
     },
+    "./mobile-storage": {
+      "@org/source": "./src/mobile-storage.ts",
+      "types": "./dist/mobile-storage.d.ts",
+      "import": "./src/mobile-storage.ts",
+      "default": "./src/mobile-storage.ts"
+    },
+    "./mobile-gate": {
+      "@org/source": "./src/mobile-gate.ts",
+      "types": "./dist/mobile-gate.d.ts",
+      "import": "./src/mobile-gate.ts",
+      "default": "./src/mobile-gate.ts"
+    },
     "./package.json": "./package.json"
   },
   "nx": {
