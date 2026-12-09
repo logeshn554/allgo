@@ -54,7 +54,7 @@
   },
   "peerDependencies": {
     "react": "^19.2.0",
-    "react-native": "0.85.3"
+    "react-native": ">=0.85.3"
   },
   "dependencies": {
     "@org/app-core": "workspace:*",

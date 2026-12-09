@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { PhoneOtpForm, useToast } from '@org/ui-mobile';
-import { mobileDriverAuthClient } from '../../lib/auth';
+import { resolveIdentityRoute } from '@org/auth/client';
+import { mobileDriverApi, mobileDriverAuthClient } from '../../lib/auth';
 
 export default function DriverLoginScreen() {
   const router = useRouter();
@@ -38,8 +39,16 @@ export default function DriverLoginScreen() {
           try {
             const res = await mobileDriverAuthClient.phoneNumber.verify({ phoneNumber, code });
             if (res.error) throw new Error(res.error.message || 'Invalid OTP');
+            const identity = await mobileDriverApi.getMe();
+            const route = resolveIdentityRoute(identity, 'driver');
             showToast({ title: 'Signed in', tone: 'success' });
-            router.replace('/(tabs)/home');
+            if (route === 'home') {
+              router.replace('/(tabs)/home');
+            } else if (route === 'login') {
+              router.replace('/(auth)/login');
+            } else {
+              router.replace('/(auth)/register');
+            }
           } catch (err) {
             showToast({
               title: 'Verification Failed',

@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { resolveIdentityRoute } from '@org/auth/client';
 import { PhoneOtpForm, useToast } from '@org/ui-mobile';
-import { mobileMerchantAuthClient } from '../../lib/auth';
+import { mobileMerchantApi, mobileMerchantAuthClient } from '../../lib/auth';
 
 export default function MerchantLoginScreen() {
   const router = useRouter();
@@ -38,8 +39,20 @@ export default function MerchantLoginScreen() {
           try {
             const res = await mobileMerchantAuthClient.phoneNumber.verify({ phoneNumber, code });
             if (res.error) throw new Error(res.error.message || 'Invalid OTP');
+            const identity = await mobileMerchantApi.getMe();
+            const route = resolveIdentityRoute(identity, 'merchant');
             showToast({ title: 'Signed in', tone: 'success' });
-            router.replace('/(tabs)/dashboard');
+            if (route === 'home') {
+              router.replace('/(tabs)/dashboard');
+            } else if (route === 'login') {
+              showToast({
+                title: 'Session Error',
+                description: 'Could not verify your account session.',
+                tone: 'danger',
+              });
+            } else {
+              router.replace('/(auth)/register');
+            }
           } catch (err) {
             showToast({
               title: 'Verification Failed',

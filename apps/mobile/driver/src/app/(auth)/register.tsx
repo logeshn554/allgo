@@ -1,26 +1,163 @@
-import { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
+import { resolveIdentityRoute } from '@org/auth/client';
+import { PARTNER_CAPABILITIES, type PartnerCapability, type VerificationStatus } from '@org/constants';
 import {
   DocumentUploadCard,
   VehicleForm,
+  VerificationStatusBanner,
   WizardShell,
   useToast,
   type VehicleFormValues,
 } from '@org/ui-mobile';
+import { mobileDriverApi } from '../../lib/auth';
 
 const ONBOARDING_STEPS = [
+  { id: 'profile', label: 'Profile' },
   { id: 'vehicle', label: 'Vehicle' },
   { id: 'documents', label: 'Documents' },
 ];
 
+type PartnerDocumentType = 'driving_license' | 'national_id' | 'police_clearance';
+
 export default function DriverRegisterScreen() {
-  const [currentStep, setCurrentStep] = useState(0);
-  const next = () => setCurrentStep((s) => Math.min(s + 1, ONBOARDING_STEPS.length - 1));
-  const back = () => setCurrentStep((s) => Math.max(s - 1, 0));
-  const [vehicle, setVehicle] = useState<Partial<VehicleFormValues>>({});
-  const [licenseUri, setLicenseUri] = useState<string | null>(null);
   const { showToast } = useToast();
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [verificationStatus, setVerificationStatus] = useState<VerificationStatus | null>(null);
+
+  const [currentStep, setCurrentStep] = useState(0);
+  const [fullName, setFullName] = useState('');
+  const [city, setCity] = useState('');
+  const [serviceLatitude, setServiceLatitude] = useState('12.9716');
+  const [serviceLongitude, setServiceLongitude] = useState('77.5946');
+  const [capabilities, setCapabilities] = useState<PartnerCapability[]>([PARTNER_CAPABILITIES.DELIVERY]);
+  const [vehicle, setVehicle] = useState<Partial<VehicleFormValues>>({});
+
+  const [documents, setDocuments] = useState<Record<PartnerDocumentType, { url: string | null; number: string }>>({
+    driving_license: { url: null, number: '' },
+    national_id: { url: null, number: '' },
+    police_clearance: { url: null, number: '' },
+  });
+
+  const refreshIdentity = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const identity = await mobileDriverApi.getMe();
+      const route = resolveIdentityRoute(identity, 'driver');
+      if (route === 'home') {
+        router.replace('/(tabs)/home');
+        return;
+      }
+      if (route === 'login') {
+        router.replace('/(auth)/login');
+        return;
+      }
+      if (identity.mobilityPartner?.verificationStatus) {
+        setVerificationStatus(identity.mobilityPartner.verificationStatus as VerificationStatus);
+      } else {
+        setVerificationStatus(null);
+      }
+    } catch {
+      // Keep onboarding form accessible if profile isn't created yet
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshIdentity();
+  }, [refreshIdentity]);
+
+  const toggleCapability = (cap: PartnerCapability) => {
+    setCapabilities((prev) =>
+      prev.includes(cap) ? (prev.length > 1 ? prev.filter((c) => c !== cap) : prev) : [...prev, cap]
+    );
+  };
+
+  const handleSubmitAll = async () => {
+    if (!fullName.trim() || !city.trim()) {
+      showToast({ title: 'Missing profile details', description: 'Enter your full name and city.', tone: 'warning' });
+      setCurrentStep(0);
+      return;
+    }
+    if (!vehicle.make?.trim() || !vehicle.model?.trim() || !vehicle.registrationNumber?.trim()) {
+      showToast({ title: 'Missing vehicle details', description: 'Complete your vehicle information.', tone: 'warning' });
+      setCurrentStep(1);
+      return;
+    }
+    if (!documents.driving_license.url) {
+      showToast({ title: 'Missing license', description: 'Upload your driving license to continue.', tone: 'warning' });
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await mobileDriverApi.post('/partners/onboard', {
+        fullName: fullName.trim(),
+        city: city.trim(),
+        serviceLatitude: Number(serviceLatitude) || 0,
+        serviceLongitude: Number(serviceLongitude) || 0,
+        capabilities,
+        vehicle: {
+          vehicleType: vehicle.vehicleType ?? 'motorcycle',
+          make: vehicle.make.trim(),
+          model: vehicle.model.trim(),
+          registrationNumber: vehicle.registrationNumber.trim(),
+        },
+      });
+
+      const docTypes: PartnerDocumentType[] = ['driving_license', 'national_id', 'police_clearance'];
+      for (const documentType of docTypes) {
+        const doc = documents[documentType];
+        if (doc.url) {
+          await mobileDriverApi.post('/partners/documents', {
+            documentType,
+            documentNumber: doc.number.trim() || undefined,
+            documentUrl: doc.url,
+          });
+        }
+      }
+
+      showToast({
+        title: 'Application submitted',
+        description: 'We will notify you once your documents are verified.',
+        tone: 'success',
+      });
+      await refreshIdentity();
+    } catch (err) {
+      showToast({
+        title: 'Submission failed',
+        description: err instanceof Error ? err.message : 'Unable to submit driver application',
+        tone: 'danger',
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <View className="flex-1 items-center justify-center bg-background">
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  if (verificationStatus && verificationStatus !== 'approved') {
+    return (
+      <ScrollView className="flex-1 bg-background" contentContainerClassName="flex-grow justify-center p-6 gap-4">
+        <VerificationStatusBanner
+          status={verificationStatus}
+          actionLabel="Refresh Status"
+          onAction={() => {
+            void refreshIdentity();
+          }}
+        />
+      </ScrollView>
+    );
+  }
 
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="flex-grow p-6">
@@ -28,38 +165,117 @@ export default function DriverRegisterScreen() {
         title="Driver Onboarding"
         steps={ONBOARDING_STEPS}
         currentStep={currentStep}
-        onBack={currentStep > 0 ? back : undefined}
+        isSubmitting={isSubmitting}
+        onBack={currentStep > 0 ? () => setCurrentStep((s) => Math.max(s - 1, 0)) : undefined}
         onNext={() => {
-          if (currentStep === 0) {
-            next();
+          if (currentStep < ONBOARDING_STEPS.length - 1) {
+            setCurrentStep((s) => s + 1);
             return;
           }
-          showToast({
-            title: 'Application submitted',
-            description: 'We will notify you once your documents are verified.',
-            tone: 'success',
-          });
-          router.replace('/(tabs)/home');
+          void handleSubmitAll();
         }}
         nextLabel={currentStep === ONBOARDING_STEPS.length - 1 ? 'Submit Application' : 'Continue'}
       >
-        {currentStep === 0 ? (
+        {currentStep === 0 && (
+          <View className="gap-4">
+            <View className="gap-1">
+              <Text className="text-sm font-medium text-foreground">Full Name</Text>
+              <TextInput
+                className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
+                placeholder="Enter your full name"
+                value={fullName}
+                onChangeText={setFullName}
+              />
+            </View>
+            <View className="gap-1">
+              <Text className="text-sm font-medium text-foreground">City</Text>
+              <TextInput
+                className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
+                placeholder="Enter your city"
+                value={city}
+                onChangeText={setCity}
+              />
+            </View>
+            <View className="flex-row gap-3">
+              <View className="flex-1 gap-1">
+                <Text className="text-sm font-medium text-foreground">Service Latitude</Text>
+                <TextInput
+                  className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
+                  keyboardType="numeric"
+                  value={serviceLatitude}
+                  onChangeText={setServiceLatitude}
+                />
+              </View>
+              <View className="flex-1 gap-1">
+                <Text className="text-sm font-medium text-foreground">Service Longitude</Text>
+                <TextInput
+                  className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
+                  keyboardType="numeric"
+                  value={serviceLongitude}
+                  onChangeText={setServiceLongitude}
+                />
+              </View>
+            </View>
+            <View className="gap-2">
+              <Text className="text-sm font-medium text-foreground">Capabilities</Text>
+              <View className="flex-row gap-3">
+                {([PARTNER_CAPABILITIES.DELIVERY, PARTNER_CAPABILITIES.RIDE] as PartnerCapability[]).map((cap) => {
+                  const selected = capabilities.includes(cap);
+                  return (
+                    <Pressable
+                      key={cap}
+                      onPress={() => toggleCapability(cap)}
+                      className={`rounded-lg border px-4 py-2 ${selected ? 'border-accent bg-accent/10' : 'border-border bg-surface'}`}
+                    >
+                      <Text className="capitalize text-foreground">{cap}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </View>
+        )}
+
+        {currentStep === 1 && (
           <VehicleForm
             initialValues={vehicle}
+            isSubmitting={isSubmitting}
             onSubmit={(values) => {
               setVehicle(values);
-              next();
+              setCurrentStep(2);
             }}
           />
-        ) : (
+        )}
+
+        {currentStep === 2 && (
           <View className="gap-4">
             <DocumentUploadCard
-              label="Driver License"
-              status={licenseUri ? 'under_review' : 'pending'}
-              value={licenseUri}
+              label="Driver License (Required)"
+              status={documents.driving_license.url ? 'under_review' : 'pending'}
+              value={documents.driving_license.url}
               onUpload={async (asset) => {
                 if (asset && typeof asset === 'object' && 'uri' in asset && typeof asset.uri === 'string') {
-                  setLicenseUri(asset.uri);
+                  setDocuments((prev) => ({ ...prev, driving_license: { ...prev.driving_license, url: asset.uri } }));
+                }
+              }}
+            />
+            <DocumentUploadCard
+              label="National ID (Optional)"
+              status={documents.national_id.url ? 'under_review' : 'pending'}
+              value={documents.national_id.url}
+              onUpload={async (asset) => {
+                if (asset && typeof asset === 'object' && 'uri' in asset && typeof asset.uri === 'string') {
+                  setDocuments((prev) => ({ ...prev, national_id: { ...prev.national_id, url: asset.uri } }));
+                }
+              }}
+            />
+            <DocumentUploadCard
+              label="Police Clearance (Optional)"
+              status={documents.police_clearance.url ? 'under_review' : 'pending'}
+              value={documents.police_clearance.url}
+              onUpload={async (asset) => {
+                if (asset && typeof asset === 'object' && 'uri' in asset && typeof asset.uri === 'string') {
+                  setDocuments((prev) => ({ ...prev, police_clearance: { ...prev.police_clearance, url: asset.uri } }));
                 }
               }}
             />

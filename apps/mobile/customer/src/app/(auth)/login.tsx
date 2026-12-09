@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { resolveIdentityRoute } from '@org/auth/client';
 import { PhoneOtpForm, useToast } from '@org/ui-mobile';
-import { mobileCustomerAuthClient } from '../../lib/auth';
+import { mobileCustomerApi, mobileCustomerAuthClient } from '../../lib/auth';
 
 export default function CustomerLoginScreen() {
   const router = useRouter();
@@ -38,8 +39,14 @@ export default function CustomerLoginScreen() {
           try {
             const res = await mobileCustomerAuthClient.phoneNumber.verify({ phoneNumber, code });
             if (res.error) throw new Error(res.error.message || 'Invalid OTP');
+            const identity = await mobileCustomerApi.getMe();
+            const routeState = resolveIdentityRoute(identity, 'customer');
             showToast({ title: 'Signed in', tone: 'success' });
-            router.replace('/(tabs)/home');
+            if (routeState === 'home') {
+              router.replace('/(tabs)/home');
+            } else if (routeState !== 'login') {
+              router.replace('/(auth)/register');
+            }
           } catch (err) {
             showToast({
               title: 'Verification Failed',
