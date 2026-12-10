@@ -4,3 +4,12 @@ export * from './lib';
 export * from './hooks';
 export * from './theme';
 export * from './utils';
+export {
+  detectCurrentLocation,
+  geocodeAddress,
+  getCurrentDevicePosition,
+  isValidGeoPoint,
+  resolveCoordinatesFromAddress,
+  reverseGeocode,
+  type GeocodedLocation,
+} from '@org/app-core';
