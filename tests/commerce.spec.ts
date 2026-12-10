@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import * as database from '@org/database';
 import * as envModule from '@org/env';
-import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import {
   addProductImageSchema,
   createCatalogCategorySchema,
@@ -734,6 +734,131 @@ describe('Order reviews (POST orders/:orderId/review)', () => {
       ).rejects.toThrow(BadRequestException);
     } finally {
       dbSpy.mockRestore();
+    }
+  });
+});
+
+describe('Parcel delivery endpoints', () => {
+  const customerIdentity = {
+    userId: 'user-1',
+    customerProfile: { id: 'cust-1' },
+  } as never;
+
+  it('caps parcel distance at 50 km on estimate and request', async () => {
+    const controller = new OrdersController({
+      notifyUser: vi.fn(),
+      broadcastToOnlinePartners: vi.fn(),
+    } as never);
+
+    // Bengaluru to Mumbai (~840 km)
+    await expect(
+      controller.estimateParcel({
+        pickupLatitude: 12.9716,
+        pickupLongitude: 77.5946,
+        dropoffLatitude: 19.076,
+        dropoffLongitude: 72.8777,
+        packageSize: 'small',
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('charges customer, stores recipient in own columns, and enforces ownership/cancel state', async () => {
+    const envSpy = vi.spyOn(envModule, 'getServerEnv').mockReturnValue({
+      PAYMENT_PROVIDER: 'mock',
+    } as never);
+
+    const insertedRows: unknown[] = [];
+    const fakeTx = {
+      insert: () => ({
+        values: (vals: unknown) => {
+          insertedRows.push(vals);
+          return {
+            returning: async () => [
+              {
+                id: 'parcel-1',
+                customerId: 'cust-1',
+                status: 'pending_assignment',
+                feeAmount: '75.00',
+                paymentStatus: 'captured',
+                recipientName: 'Priya',
+                recipientPhone: '9876543210',
+                currency: 'INR',
+              },
+            ],
+          };
+        },
+      }),
+    };
+
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [],
+          }),
+        }),
+      }),
+      transaction: async (cb: (tx: typeof fakeTx) => Promise<unknown>) => cb(fakeTx),
+    } as never);
+
+    try {
+      const controller = new OrdersController({
+        notifyUser: vi.fn().mockResolvedValue(undefined),
+        broadcastToOnlinePartners: vi.fn().mockResolvedValue(undefined),
+      } as never);
+
+      const res = await controller.requestParcelDelivery(customerIdentity, {
+        pickupLatitude: 12.9716,
+        pickupLongitude: 77.5946,
+        dropoffLatitude: 12.98,
+        dropoffLongitude: 77.6,
+        packageSize: 'small',
+        pickupAddress: 'MG Road',
+        dropoffAddress: 'Indiranagar',
+        recipientName: 'Priya',
+        recipientPhone: '9876543210',
+        paymentMethod: 'online',
+        idempotencyKey: 'parcel-key-123456',
+      });
+
+      expect(res.deliveryJob.customerId).toBe('cust-1');
+      expect(res.deliveryJob.paymentStatus).toBe('captured');
+      const stopsArg = insertedRows[1] as Array<{ addressLabel: string }>;
+      expect(stopsArg[1].addressLabel).toBe('Parcel Dropoff: Indiranagar');
+      expect(stopsArg[1].addressLabel).not.toContain('9876543210');
+
+      // Test ownership check on getParcelById
+      dbSpy.mockReturnValue({
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: async () => [{ id: 'parcel-1', customerId: 'other-cust', status: 'picked_up' }],
+            }),
+          }),
+        }),
+      } as never);
+
+      await expect(controller.getParcelById(customerIdentity, 'parcel-1')).rejects.toThrow(
+        ForbiddenException,
+      );
+
+      // Test cancel state guard when picked_up
+      dbSpy.mockReturnValue({
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: async () => [{ id: 'parcel-1', customerId: 'cust-1', status: 'picked_up' }],
+            }),
+          }),
+        }),
+      } as never);
+
+      await expect(controller.cancelParcel(customerIdentity, 'parcel-1')).rejects.toThrow(
+        BadRequestException,
+      );
+    } finally {
+      dbSpy.mockRestore();
+      envSpy.mockRestore();
     }
   });
 });

@@ -4,6 +4,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Headers,
   NotFoundException,
@@ -17,6 +18,7 @@ import {
 import {
   APP_IDS,
   DELIVERY_JOB_STATUSES,
+  type DeliveryJobStatus,
   PARCEL_SIZES,
   DELIVERY_STOP_STATUSES,
   DELIVERY_STOP_TYPES,
@@ -64,6 +66,7 @@ import {
 import {
   assertOrderTransition,
   calculateBundledDeliveryFee,
+  canTransitionDeliveryJob,
   sequenceBundlePickupStops,
 } from '@org/domain';
 import { getServerEnv } from '@org/env';
@@ -406,12 +409,16 @@ const parcelEstimateSchema = z.object({
     .default(PARCEL_SIZES.SMALL),
 });
 
+const MAX_PARCEL_DISTANCE_KM = 50;
+
 const createParcelSchema = parcelEstimateSchema.extend({
   pickupAddress: z.string().min(3).max(300),
   dropoffAddress: z.string().min(3).max(300),
   recipientName: z.string().min(2).max(120),
   recipientPhone: z.string().min(7).max(20),
   packageDescription: z.string().max(300).optional(),
+  paymentMethod: z.enum(['online', 'cod', 'wallet']).default('online'),
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
 });
 
 const PARCEL_SIZE_MULTIPLIER: Record<string, number> = {
@@ -1891,6 +1898,11 @@ export class OrdersController {
       { latitude: body.pickupLatitude, longitude: body.pickupLongitude },
       { latitude: body.dropoffLatitude, longitude: body.dropoffLongitude },
     );
+    if (distKm > MAX_PARCEL_DISTANCE_KM) {
+      throw new BadRequestException(
+        `Parcel distance (${distKm.toFixed(1)} km) exceeds maximum supported range (${MAX_PARCEL_DISTANCE_KM} km)`,
+      );
+    }
     const quote = computeParcelFee(distKm, body.packageSize);
     return {
       ...quote,
@@ -1909,23 +1921,71 @@ export class OrdersController {
     if (!identity.customerProfile) {
       throw new BadRequestException('Customer profile required');
     }
+    const customerId = identity.customerProfile.id;
     const db = getDb();
+    const env = getServerEnv();
     const distKm = haversineDistanceKm(
       { latitude: body.pickupLatitude, longitude: body.pickupLongitude },
       { latitude: body.dropoffLatitude, longitude: body.dropoffLongitude },
     );
+    if (distKm > MAX_PARCEL_DISTANCE_KM) {
+      throw new BadRequestException(
+        `Parcel distance (${distKm.toFixed(1)} km) exceeds maximum supported range (${MAX_PARCEL_DISTANCE_KM} km)`,
+      );
+    }
+
+    const scopedKey = body.idempotencyKey
+      ? scopeIdempotencyKey(customerId, body.idempotencyKey)
+      : undefined;
+
+    if (scopedKey) {
+      const [existingJob] = await db
+        .select()
+        .from(deliveryJobs)
+        .where(eq(deliveryJobs.idempotencyKey, scopedKey))
+        .limit(1);
+      if (existingJob) {
+        if (existingJob.customerId !== customerId) {
+          throw new ForbiddenException('Parcel does not belong to you');
+        }
+        return {
+          deliveryJob: existingJob,
+          estimatedFee: existingJob.feeAmount ?? toMoneyString(computeParcelFee(distKm, body.packageSize).fee),
+          estimatedMinutes: Math.max(15, Math.round(distKm * 3.5 + 10)),
+          packageSize: body.packageSize,
+          currency: existingJob.currency,
+        };
+      }
+    }
+
     const quote = computeParcelFee(distKm, body.packageSize);
+    const paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
+      amount: quote.fee,
+      referenceId: `PCL_${customerId.slice(0, 6)}`,
+      idempotencyKey: scopedKey ?? `pcl_${customerId}_${Date.now()}`,
+      customerUserId: identity.userId,
+    });
+    if (paymentResult.status === 'failed') {
+      throw new BadRequestException('Parcel payment failed');
+    }
 
     const created = await db.transaction(async (tx) => {
       const [job] = await tx
         .insert(deliveryJobs)
         .values({
+          customerId,
           status: DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT,
           pickupLatitude: body.pickupLatitude,
           pickupLongitude: body.pickupLongitude,
           dropoffLatitude: body.dropoffLatitude,
           dropoffLongitude: body.dropoffLongitude,
           estimatedDistanceKm: quote.distanceKm,
+          feeAmount: toMoneyString(quote.fee),
+          paymentMethod: body.paymentMethod,
+          paymentStatus: paymentResult.status,
+          recipientName: body.recipientName,
+          recipientPhone: body.recipientPhone,
+          idempotencyKey: scopedKey ?? null,
           payoutAmount: toMoneyString(quote.driverPayout),
           currency: 'INR',
         })
@@ -1945,7 +2005,7 @@ export class OrdersController {
           deliveryJobId: job.id,
           stopType: DELIVERY_STOP_TYPES.DROPOFF,
           sequence: 2,
-          addressLabel: `Parcel Dropoff (${body.recipientName}, ${body.recipientPhone}): ${body.dropoffAddress}`,
+          addressLabel: `Parcel Dropoff: ${body.dropoffAddress}`,
           latitude: body.dropoffLatitude,
           longitude: body.dropoffLongitude,
           status: DELIVERY_STOP_STATUSES.PENDING,
@@ -1957,35 +2017,39 @@ export class OrdersController {
         status: DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT,
         latitude: body.pickupLatitude,
         longitude: body.pickupLongitude,
-        note: `parcel_customer:${identity.userId}|size:${body.packageSize}|${body.packageDescription ?? ''}`,
+        note: `parcel_size:${body.packageSize}|${body.packageDescription ?? ''}`,
       });
 
       return job;
     });
 
-    await this.realtime.notifyUser({
-      userId: identity.userId,
-      appId: APP_IDS.CUSTOMER,
-      eventType: 'parcel.requested',
-      title: 'Parcel Delivery Requested',
-      body: `Finding a nearby AllGo partner for your ${body.packageSize} parcel to ${body.dropoffAddress}.`,
-      payload: {
-        deliveryJobId: created.id,
-        estimatedFee: toMoneyString(quote.fee),
-        estimatedMinutes: quote.estimatedMinutes,
-      },
-    });
+    try {
+      await this.realtime.notifyUser({
+        userId: identity.userId,
+        appId: APP_IDS.CUSTOMER,
+        eventType: 'parcel.requested',
+        title: 'Parcel Delivery Requested',
+        body: `Finding a nearby AllGo partner for your ${body.packageSize} parcel to ${body.dropoffAddress}.`,
+        payload: {
+          deliveryJobId: created.id,
+          estimatedFee: toMoneyString(quote.fee),
+          estimatedMinutes: quote.estimatedMinutes,
+        },
+      });
 
-    await this.realtime.broadcastToOnlinePartners({
-      eventType: 'delivery.available',
-      title: 'New Parcel Delivery Available',
-      body: `${body.packageSize.toUpperCase()} parcel (${quote.distanceKm.toFixed(1)} km) • Payout ₹${toMoneyString(quote.driverPayout)}`,
-      payload: {
-        deliveryJobId: created.id,
-        type: 'parcel',
-        estimatedDistanceKm: quote.distanceKm,
-      },
-    });
+      await this.realtime.broadcastToOnlinePartners({
+        eventType: 'delivery.available',
+        title: 'New Parcel Delivery Available',
+        body: `${body.packageSize.toUpperCase()} parcel (${quote.distanceKm.toFixed(1)} km) • Payout ₹${toMoneyString(quote.driverPayout)}`,
+        payload: {
+          deliveryJobId: created.id,
+          type: 'parcel',
+          estimatedDistanceKm: quote.distanceKm,
+        },
+      });
+    } catch {
+      // Post-commit notification failure must not fail parcel creation.
+    }
 
     return {
       deliveryJob: created,
@@ -1998,38 +2062,26 @@ export class OrdersController {
 
   @Get('parcels/mine')
   async listMyParcels(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    if (!identity.customerProfile) {
+      return [];
+    }
     const db = getDb();
-    const parcelEvents = await db
-      .select({
-        deliveryJobId: deliveryTrackingEvents.deliveryJobId,
-        note: deliveryTrackingEvents.note,
-        createdAt: deliveryTrackingEvents.createdAt,
-      })
-      .from(deliveryTrackingEvents)
-      .where(eq(deliveryTrackingEvents.status, DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT))
-      .orderBy(desc(deliveryTrackingEvents.createdAt))
-      .limit(100);
-
-    const userTag = `parcel_customer:${identity.userId}|`;
-    const matchingJobIds = parcelEvents
-      .filter((e) => typeof e.note === 'string' && e.note.startsWith(userTag))
-      .map((e) => e.deliveryJobId);
+    const jobs = await db
+      .select()
+      .from(deliveryJobs)
+      .where(
+        and(
+          eq(deliveryJobs.customerId, identity.customerProfile.id),
+          isNull(deliveryJobs.orderId),
+          isNull(deliveryJobs.bundleId),
+        ),
+      )
+      .orderBy(desc(deliveryJobs.createdAt))
+      .limit(25);
 
     const results = [];
-    for (const jobId of matchingJobIds.slice(0, 25)) {
-      const [job] = await db
-        .select()
-        .from(deliveryJobs)
-        .where(
-          and(
-            eq(deliveryJobs.id, jobId),
-            isNull(deliveryJobs.orderId),
-            isNull(deliveryJobs.bundleId),
-          ),
-        )
-        .limit(1);
-      if (!job) continue;
-
+    for (const job of jobs) {
+      // oxlint-disable-next-line eslint/no-await-in-loop
       const stops = await db
         .select()
         .from(deliveryStops)
@@ -2042,6 +2094,7 @@ export class OrdersController {
       } | null = null;
 
       if (job.partnerId) {
+        // oxlint-disable-next-line eslint/no-await-in-loop
         const [partner] = await db
           .select({
             name: mobilityPartnerProfiles.fullName,
@@ -2068,6 +2121,10 @@ export class OrdersController {
         id: job.id,
         status: job.status,
         estimatedDistanceKm: job.estimatedDistanceKm,
+        feeAmount: job.feeAmount,
+        paymentStatus: job.paymentStatus,
+        recipientName: job.recipientName,
+        recipientPhone: job.recipientPhone,
         payoutAmount: job.payoutAmount,
         currency: job.currency,
         pickupAddress:
@@ -2080,6 +2137,96 @@ export class OrdersController {
     }
 
     return results;
+  }
+
+  @Get('parcels/:id')
+  async getParcelById(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id') id: string,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Customer profile required');
+    }
+    const db = getDb();
+    const [job] = await db
+      .select()
+      .from(deliveryJobs)
+      .where(
+        and(eq(deliveryJobs.id, id), isNull(deliveryJobs.orderId), isNull(deliveryJobs.bundleId)),
+      )
+      .limit(1);
+
+    if (!job) {
+      throw new NotFoundException('Parcel delivery not found');
+    }
+    if (job.customerId !== identity.customerProfile.id) {
+      throw new ForbiddenException('Parcel does not belong to you');
+    }
+
+    const stops = await db
+      .select()
+      .from(deliveryStops)
+      .where(eq(deliveryStops.deliveryJobId, job.id));
+
+    return {
+      ...job,
+      pickupAddress:
+        stops.find((s) => s.stopType === DELIVERY_STOP_TYPES.PICKUP)?.addressLabel ?? '',
+      dropoffAddress:
+        stops.find((s) => s.stopType === DELIVERY_STOP_TYPES.DROPOFF)?.addressLabel ?? '',
+    };
+  }
+
+  @Post('parcels/:id/cancel')
+  async cancelParcel(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id') id: string,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Customer profile required');
+    }
+    const db = getDb();
+    const [job] = await db
+      .select()
+      .from(deliveryJobs)
+      .where(
+        and(eq(deliveryJobs.id, id), isNull(deliveryJobs.orderId), isNull(deliveryJobs.bundleId)),
+      )
+      .limit(1);
+
+    if (!job) {
+      throw new NotFoundException('Parcel delivery not found');
+    }
+    if (job.customerId !== identity.customerProfile.id) {
+      throw new ForbiddenException('Parcel does not belong to you');
+    }
+    if (!canTransitionDeliveryJob(job.status as DeliveryJobStatus, DELIVERY_JOB_STATUSES.CANCELLED)) {
+      throw new BadRequestException(`Parcel cannot be cancelled from status "${job.status}"`);
+    }
+
+    const [cancelled] = await db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(deliveryJobs)
+        .set({ status: DELIVERY_JOB_STATUSES.CANCELLED })
+        .where(and(eq(deliveryJobs.id, job.id), eq(deliveryJobs.status, job.status)))
+        .returning();
+
+      if (!updated) {
+        throw new BadRequestException('Parcel status changed concurrently; please refresh');
+      }
+
+      await tx.insert(deliveryTrackingEvents).values({
+        deliveryJobId: job.id,
+        status: DELIVERY_JOB_STATUSES.CANCELLED,
+        latitude: job.pickupLatitude,
+        longitude: job.pickupLongitude,
+        note: 'Cancelled by customer',
+      });
+
+      return [updated];
+    });
+
+    return cancelled;
   }
 }
 

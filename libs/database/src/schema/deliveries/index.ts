@@ -12,6 +12,7 @@ import {
 import { stores } from '../merchants/index.js';
 import { orderBundles, orders } from '../orders/index.js';
 import { mobilityPartnerProfiles } from '../partners/index.js';
+import { customerProfiles } from '../users/index.js';
 
 export const deliveryJobs = pgTable(
   'delivery_jobs',
@@ -26,12 +27,21 @@ export const deliveryJobs = pgTable(
     partnerId: uuid('partner_id').references(() => mobilityPartnerProfiles.id, {
       onDelete: 'set null',
     }),
+    customerId: uuid('customer_id').references(() => customerProfiles.id, {
+      onDelete: 'set null',
+    }),
     status: text('status').notNull().default('pending_assignment'),
     pickupLatitude: doublePrecision('pickup_latitude').notNull(),
     pickupLongitude: doublePrecision('pickup_longitude').notNull(),
     dropoffLatitude: doublePrecision('dropoff_latitude').notNull(),
     dropoffLongitude: doublePrecision('dropoff_longitude').notNull(),
     estimatedDistanceKm: doublePrecision('estimated_distance_km').notNull(),
+    feeAmount: decimal('fee_amount', { precision: 12, scale: 2 }),
+    paymentMethod: text('payment_method'),
+    paymentStatus: text('payment_status'),
+    recipientName: text('recipient_name'),
+    recipientPhone: text('recipient_phone'),
+    idempotencyKey: text('idempotency_key').unique(),
     payoutAmount: decimal('payout_amount', { precision: 12, scale: 2 }).notNull(),
     currency: text('currency').notNull().default('INR'),
     pickedUpAt: timestamp('picked_up_at'),
@@ -47,6 +57,7 @@ export const deliveryJobs = pgTable(
   (t) => [
     index('delivery_jobs_status_idx').on(t.status),
     index('delivery_jobs_partner_idx').on(t.partnerId),
+    index('delivery_jobs_customer_idx').on(t.customerId),
   ],
 );
 
