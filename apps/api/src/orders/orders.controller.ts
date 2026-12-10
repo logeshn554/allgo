@@ -555,13 +555,28 @@ export class OrdersController {
         .limit(1);
 
       if (!cart) {
-        [cart] = await tx
+        const [insertedCart] = await tx
           .insert(shoppingCarts)
           .values({
             customerId,
             storeId: body.storeId,
           })
+          .onConflictDoNothing()
           .returning();
+        cart =
+          insertedCart ??
+          (
+            await tx
+              .select()
+              .from(shoppingCarts)
+              .where(
+                and(
+                  eq(shoppingCarts.customerId, customerId),
+                  eq(shoppingCarts.storeId, body.storeId),
+                ),
+              )
+              .limit(1)
+          )[0];
       }
 
       const variantFilter = body.variantId
@@ -643,7 +658,11 @@ export class OrdersController {
       .select()
       .from(customerAddresses)
       .where(
-        and(eq(customerAddresses.id, body.addressId), eq(customerAddresses.customerId, customerId)),
+        and(
+          eq(customerAddresses.id, body.addressId),
+          eq(customerAddresses.customerId, customerId),
+          isNull(customerAddresses.deletedAt),
+        ),
       )
       .limit(1);
 
@@ -737,12 +756,22 @@ export class OrdersController {
 
     let paymentResult: Awaited<ReturnType<typeof createMockOrProviderPaymentIntent>>;
     try {
-      paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
-        amount: totalAmount,
-        referenceId: body.storeId.slice(0, 8),
-        idempotencyKey: scopedKey,
-        customerUserId: identity.userId,
-      });
+      if (body.paymentMethod === 'cod') {
+        paymentResult = {
+          provider: 'cod',
+          providerTransactionId: `cod_${body.storeId.slice(0, 8)}_${scopedKey.slice(0, 12)}`,
+          status: 'pending',
+          amount: totalAmount,
+          currency: 'INR',
+        };
+      } else {
+        paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
+          amount: totalAmount,
+          referenceId: body.storeId.slice(0, 8),
+          idempotencyKey: scopedKey,
+          customerUserId: identity.userId,
+        });
+      }
       if (paymentResult.status === 'failed') {
         throw new BadRequestException('Payment failed');
       }
@@ -785,7 +814,7 @@ export class OrdersController {
             deliveryLongitude: address.longitude,
             orderType: body.orderType,
             status:
-              paymentResult.status === 'captured'
+              body.paymentMethod === 'cod' || paymentResult.status === 'captured'
                 ? ORDER_STATUSES.CONFIRMED
                 : ORDER_STATUSES.PAYMENT_PENDING,
             paymentStatus: paymentResult.status,
@@ -940,7 +969,11 @@ export class OrdersController {
       .select()
       .from(customerAddresses)
       .where(
-        and(eq(customerAddresses.id, body.addressId), eq(customerAddresses.customerId, customerId)),
+        and(
+          eq(customerAddresses.id, body.addressId),
+          eq(customerAddresses.customerId, customerId),
+          isNull(customerAddresses.deletedAt),
+        ),
       )
       .limit(1);
 
@@ -1071,12 +1104,22 @@ export class OrdersController {
 
     let paymentResult: Awaited<ReturnType<typeof createMockOrProviderPaymentIntent>>;
     try {
-      paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
-        amount: bundleTotal,
-        referenceId: `BND_${customerId.slice(0, 6)}`,
-        idempotencyKey: scopedKey,
-        customerUserId: identity.userId,
-      });
+      if (body.paymentMethod === 'cod') {
+        paymentResult = {
+          provider: 'cod',
+          providerTransactionId: `cod_bnd_${customerId.slice(0, 6)}_${scopedKey.slice(0, 12)}`,
+          status: 'pending',
+          amount: bundleTotal,
+          currency: 'INR',
+        };
+      } else {
+        paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
+          amount: bundleTotal,
+          referenceId: `BND_${customerId.slice(0, 6)}`,
+          idempotencyKey: scopedKey,
+          customerUserId: identity.userId,
+        });
+      }
       if (paymentResult.status === 'failed') {
         throw new BadRequestException('Payment failed');
       }
@@ -1101,7 +1144,7 @@ export class OrdersController {
     }
 
     const initialStatus =
-      paymentResult.status === 'captured'
+      body.paymentMethod === 'cod' || paymentResult.status === 'captured'
         ? ORDER_STATUSES.CONFIRMED
         : ORDER_STATUSES.PAYMENT_PENDING;
 
@@ -1319,12 +1362,14 @@ export class OrdersController {
         merchantBody: `New bundled order received across ${result.orders.length} stores.`,
         payload: { bundleId: result.bundle.id, deliveryJobId: result.deliveryJob.id },
       });
-      await this.realtime.broadcastToOnlinePartners({
-        eventType: 'delivery.available',
-        title: 'New Bundled Delivery Available',
-        body: `Multi-store bundle (${result.orders.length} stops) ready to accept.`,
-        payload: { deliveryJobId: result.deliveryJob.id, bundleId: result.bundle.id },
-      });
+      if (initialStatus === ORDER_STATUSES.CONFIRMED) {
+        await this.realtime.broadcastToOnlinePartners({
+          eventType: 'delivery.available',
+          title: 'New Bundled Delivery Available',
+          body: `Multi-store bundle (${result.orders.length} stops) ready to accept.`,
+          payload: { deliveryJobId: result.deliveryJob.id, bundleId: result.bundle.id },
+        });
+      }
     } catch {
       // Post-commit notification failure must not fail a committed bundle order.
     }
@@ -1548,10 +1593,34 @@ export class OrdersController {
     if (paymentResult.status === 'captured') {
       await db.transaction(async (tx) => {
         assertOrderTransition(order.status as OrderStatus, ORDER_STATUSES.CONFIRMED);
-        await tx
+        const [updatedOrder] = await tx
           .update(orders)
           .set({ paymentStatus: 'captured', status: ORDER_STATUSES.CONFIRMED })
-          .where(eq(orders.id, order.id));
+          .where(and(eq(orders.id, order.id), eq(orders.status, order.status)))
+          .returning();
+        if (!updatedOrder) {
+          throw new BadRequestException('Order status changed concurrently; please refresh');
+        }
+
+        const [existingPayment] = await tx
+          .select()
+          .from(orderPayments)
+          .where(eq(orderPayments.orderId, order.id))
+          .limit(1);
+        if (existingPayment) {
+          await tx
+            .update(orderPayments)
+            .set({ status: 'captured' })
+            .where(eq(orderPayments.id, existingPayment.id));
+          await tx.insert(paymentTransactions).values({
+            orderPaymentId: existingPayment.id,
+            provider: paymentResult.provider,
+            providerTransactionId: paymentResult.providerTransactionId,
+            transactionType: 'charge',
+            amount: order.totalAmount,
+            status: 'captured',
+          });
+        }
 
         await tx.insert(orderStatusHistory).values({
           orderId: order.id,
@@ -1588,6 +1657,18 @@ export class OrdersController {
           });
         }
       });
+
+      try {
+        await this.realtime.notifyOrderParties({
+          orderId: order.id,
+          eventType: 'order.created',
+          merchantTitle: `Order ${order.orderNumber} Paid`,
+          merchantBody: `Payment captured for order ${order.orderNumber}. Tap to accept & prepare.`,
+          payload: { status: ORDER_STATUSES.CONFIRMED, orderNumber: order.orderNumber },
+        });
+      } catch {
+        // Post-commit notification failure must not fail payment capture.
+      }
     }
 
     return {
@@ -1648,6 +1729,22 @@ export class OrdersController {
 
       const wasCaptured = order.paymentStatus === 'captured';
       await restockOrReleaseOrderInventoryInTx(tx, order.id, wasCaptured);
+
+      // Release single-use offer redemption so customer is not penalized on cancellation
+      await tx.delete(offerRedemptions).where(eq(offerRedemptions.orderId, order.id));
+
+      // Cancel any unassigned/unpicked delivery job for this single order
+      if (!order.bundleId) {
+        await tx
+          .update(deliveryJobs)
+          .set({ status: DELIVERY_JOB_STATUSES.CANCELLED })
+          .where(
+            and(
+              eq(deliveryJobs.orderId, order.id),
+              eq(deliveryJobs.status, DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT),
+            ),
+          );
+      }
 
       if (wasCaptured) {
         const existingRefunds = await tx
@@ -1971,16 +2068,38 @@ export class OrdersController {
     }
 
     try {
-      const [review] = await db
-        .insert(customerReviews)
-        .values({
-          customerId: order.customerId,
-          storeId: order.storeId,
-          orderId: order.id,
-          rating: body.rating,
-          comment: body.comment ?? null,
-        })
-        .returning();
+      const [review] = await db.transaction(async (tx) => {
+        const [inserted] = await tx
+          .insert(customerReviews)
+          .values({
+            customerId: order.customerId,
+            storeId: order.storeId,
+            orderId: order.id,
+            rating: body.rating,
+            comment: body.comment ?? null,
+          })
+          .returning();
+
+        const [agg] = await tx
+          .select({
+            avgRating: sql<number>`coalesce(avg(${customerReviews.rating}), 0)::float`,
+            totalCount: sql<number>`count(*)::int`,
+          })
+          .from(customerReviews)
+          .where(eq(customerReviews.storeId, order.storeId));
+
+        if (agg) {
+          await tx
+            .update(stores)
+            .set({
+              ratingAverage: Math.round(agg.avgRating * 100) / 100,
+              ratingCount: agg.totalCount,
+            })
+            .where(eq(stores.id, order.storeId));
+        }
+
+        return [inserted];
+      });
 
       return review;
     } catch (err) {
