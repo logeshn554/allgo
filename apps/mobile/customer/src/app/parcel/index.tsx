@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { Button, Card, Input } from 'heroui-native';
 import { PARCEL_SIZES, type ParcelSize } from '@org/constants';
@@ -43,8 +43,8 @@ const SIZE_OPTIONS: Array<{ key: ParcelSize; label: string }> = [
 
 export default function CustomerParcelScreen() {
   const { showToast } = useToast();
-  const [pickupAddress, setPickupAddress] = useState('RS Puram, Coimbatore');
-  const [dropoffAddress, setDropoffAddress] = useState('Gandhipuram, Coimbatore');
+  const [pickupAddress, setPickupAddress] = useState('');
+  const [dropoffAddress, setDropoffAddress] = useState('');
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   const [packageDescription, setPackageDescription] = useState('');
@@ -54,42 +54,39 @@ export default function CustomerParcelScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const parcelKeyRef = useRef(`parcel-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
-  const pickupLat = 11.0168;
-  const pickupLng = 76.9558;
-  const dropoffLat = 11.0315;
-  const dropoffLng = 76.9682;
+  const geocodePlace = async (query: string): Promise<{ lat: number; lng: number } | null> => {
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
+        { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
+      );
+      if (!res.ok) return null;
+      const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
+      const lat = Number(rows[0]?.lat);
+      const lng = Number(rows[0]?.lon);
+      return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+    } catch {
+      return null;
+    }
+  };
 
   const loadParcels = useCallback(async () => {
     try {
-      const [est, list] = await Promise.all([
-        mobileCustomerApi
-          .request<ParcelEstimateResponse>('/parcels/estimate', {
-            method: 'POST',
-            body: JSON.stringify({
-              pickupLatitude: pickupLat,
-              pickupLongitude: pickupLng,
-              dropoffLatitude: dropoffLat,
-              dropoffLongitude: dropoffLng,
-              packageSize,
-            }),
-          })
-          .catch(() => null),
-        mobileCustomerApi.request<ParcelItem[]>('/parcels/mine').catch(() => []),
-      ]);
-      if (est) setEstimate(est);
+      const list = await mobileCustomerApi.request<ParcelItem[]>('/parcels/mine').catch(() => []);
       setParcels(list);
     } catch {
       // Non-fatal
     }
-  }, [packageSize]);
+  }, []);
 
   useEffect(() => {
     setLoading(true);
     void loadParcels().finally(() => setLoading(false));
   }, [loadParcels]);
 
-  useLivePolling(loadParcels, 6_000, true);
+  useLivePolling(loadParcels, 15_000, parcels.some((p) => p.status !== 'delivered' && p.status !== 'cancelled'));
 
   const handleRequestParcel = async () => {
     if (!pickupAddress.trim() || !dropoffAddress.trim() || !recipientName.trim() || recipientPhone.trim().length < 7) {
@@ -103,21 +100,50 @@ export default function CustomerParcelScreen() {
 
     setSubmitting(true);
     try {
+      const [pickupCoords, dropoffCoords] = await Promise.all([
+        geocodePlace(pickupAddress.trim()),
+        geocodePlace(dropoffAddress.trim()),
+      ]);
+      if (!pickupCoords || !dropoffCoords) {
+        showToast({
+          title: 'Locations not found',
+          description: 'Enter more specific pickup and dropoff addresses.',
+          tone: 'warning',
+        });
+        return;
+      }
+
+      const est = await mobileCustomerApi
+        .request<ParcelEstimateResponse>('/parcels/estimate', {
+          method: 'POST',
+          body: JSON.stringify({
+            pickupLatitude: pickupCoords.lat,
+            pickupLongitude: pickupCoords.lng,
+            dropoffLatitude: dropoffCoords.lat,
+            dropoffLongitude: dropoffCoords.lng,
+            packageSize,
+          }),
+        })
+        .catch(() => null);
+      if (est) setEstimate(est);
+
       await mobileCustomerApi.request('/parcels/request', {
         method: 'POST',
         body: JSON.stringify({
           pickupAddress: pickupAddress.trim(),
           dropoffAddress: dropoffAddress.trim(),
-          pickupLatitude: pickupLat,
-          pickupLongitude: pickupLng,
-          dropoffLatitude: dropoffLat,
-          dropoffLongitude: dropoffLng,
+          pickupLatitude: pickupCoords.lat,
+          pickupLongitude: pickupCoords.lng,
+          dropoffLatitude: dropoffCoords.lat,
+          dropoffLongitude: dropoffCoords.lng,
           recipientName: recipientName.trim(),
           recipientPhone: recipientPhone.trim(),
           packageSize,
           packageDescription: packageDescription.trim() || undefined,
+          idempotencyKey: parcelKeyRef.current,
         }),
       });
+      parcelKeyRef.current = `parcel-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       showToast({
         title: 'Parcel pickup requested',
         description: 'Nearby AllGo drivers have been notified.',
