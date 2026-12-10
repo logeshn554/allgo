@@ -22,6 +22,11 @@ import {
 import type { AuthenticatedIdentity, FareEstimateResult } from '@org/types';
 import { formatCurrency, formatDistanceKm } from '@org/utils';
 import { customerApi, customerAuthClient } from '../../../lib/auth';
+import {
+  CustomerAddressesPanel,
+  CustomerMyRidesPanel,
+  CustomerNotificationsPanel,
+} from './customer-extras-panel';
 import { ParcelPorterPanel } from './parcel-porter-panel';
 import { SuperAppHeroHub } from './superapp-hero-hub';
 
@@ -88,6 +93,8 @@ const NAV_ITEMS = [
   { id: 'parcel', label: 'Send Parcel' },
   { id: 'rides', label: 'Book Ride' },
   { id: 'orders', label: 'Orders' },
+  { id: 'addresses', label: 'Addresses' },
+  { id: 'notifications', label: 'Alerts' },
   { id: 'subscriptions', label: 'Following' },
   { id: 'devices', label: 'Devices' },
 ];
@@ -144,6 +151,7 @@ export default function CustomerPage() {
   } | null>(null);
   const [fareEstimates, setFareEstimates] = useState<FareEstimateResult[]>([]);
   const [pitStopStoreId, setPitStopStoreId] = useState<string>('');
+  const [ridesRefreshTick, setRidesRefreshTick] = useState(0);
   const orderKeyRef = useRef<{ itemId: string; key: string } | null>(null);
   const rideKeyRef = useRef<{ categoryId: string; key: string } | null>(null);
 
@@ -404,6 +412,7 @@ export default function CustomerPage() {
       );
       setPitStopStoreId('');
       setFareEstimates([]);
+      setRidesRefreshTick((n) => n + 1);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to request ride');
     }
@@ -1177,6 +1186,18 @@ export default function CustomerPage() {
           </Card.Content>
         </Card>
       ) : null}
+
+      {activeNav === 'rides' ? (
+        <div className="mt-5">
+          <CustomerMyRidesPanel refreshSignal={ridesRefreshTick} />
+        </div>
+      ) : null}
+
+      {activeNav === 'addresses' ? (
+        <CustomerAddressesPanel addresses={addresses} onChanged={loadData} />
+      ) : null}
+
+      {activeNav === 'notifications' ? <CustomerNotificationsPanel /> : null}
 
       {activeNav === 'devices' ? (
         <DeviceSessionsPanel

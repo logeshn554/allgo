@@ -25,6 +25,7 @@ import {
 import type { AuthenticatedIdentity } from '@org/types';
 import { formatCurrency, formatDistanceKm } from '@org/utils';
 import { driverApi, driverAuthClient } from '../../../lib/auth';
+import { DriverPayoutsPanel } from './driver-payouts-panel';
 
 interface DeliveryJobRow {
   id: string;
@@ -733,7 +734,9 @@ export default function MobilityPartnerPage() {
       ) : null}
 
       {activeNav === 'earnings' ? (
-        <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
+        <div className="space-y-5">
+          <DriverPayoutsPanel />
+          <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
           <h2 className="text-lg font-semibold text-foreground">Earnings Ledger</h2>
           <div className="mt-4 divide-y divide-separator">
             {earnings.length === 0 ? (
@@ -750,6 +753,7 @@ export default function MobilityPartnerPage() {
                 </div>
               ))
             )}
+          </div>
           </div>
         </div>
       ) : null}

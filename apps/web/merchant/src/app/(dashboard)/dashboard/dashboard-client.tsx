@@ -24,6 +24,7 @@ import {
 import type { AuthenticatedIdentity, SubscriptionPlanSummary } from '@org/types';
 import { formatCurrency } from '@org/utils';
 import { merchantApi, merchantAuthClient } from '../../../lib/auth';
+import { MerchantOffersPanel } from './merchant-offers-panel';
 
 interface StoreRow {
   id: string;
@@ -647,6 +648,8 @@ export default function MerchantStudioPage() {
           </div>
         </div>
       ) : null}
+
+      {activeNav === 'offers' ? <MerchantOffersPanel storeId={selectedStoreId} /> : null}
 
       {activeNav === 'plans' ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
