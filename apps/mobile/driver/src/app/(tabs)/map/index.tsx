@@ -110,7 +110,7 @@ export default function DriverMapScreen() {
   }
 
   const nextStop = stops.find((s) => s.status !== 'picked_up' && s.status !== 'completed');
-  const isPickedUp = activeJob.status === 'picked_up' || activeJob.status === 'en_route_to_dropoff';
+  const isPickedUp = activeJob.status === 'picked_up' || activeJob.status === 'arrived_at_customer';
   const targetLat = Number(
     nextStop?.latitude ?? (isPickedUp ? activeJob.dropoffLatitude : activeJob.pickupLatitude) ?? 0,
   );

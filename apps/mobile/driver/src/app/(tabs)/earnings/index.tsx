@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Card } from 'heroui-native';
+import { EarningsList, PayoutCard, useToast } from '@org/ui-mobile';
+import { mobileDriverApi } from '../../../lib/auth';
+
 interface PartnerEarningSummary {
   id: string;
   sourceType: string;
@@ -9,29 +13,39 @@ interface PartnerEarningSummary {
   netAmount: string;
   createdAt: string;
 }
-import { EarningsList, PayoutCard, useToast } from '@org/ui-mobile';
-import { mobileDriverApi } from '../../../lib/auth';
+
+interface PartnerPayoutRow {
+  id: string;
+  amount: string;
+  currency: string;
+  status: string;
+  createdAt: string;
+}
 
 interface EarningsSummary {
+  todayTotal?: number | string;
+  weekTotal?: number | string;
   availableBalance?: number | string;
-  availableBalancePaise?: number;
   totalEarnings?: number | string;
+  currency?: string;
   items?: PartnerEarningSummary[];
 }
 
 export default function DriverEarningsScreen() {
   const { showToast } = useToast();
   const [earnings, setEarnings] = useState<EarningsSummary>({});
+  const [payouts, setPayouts] = useState<PartnerPayoutRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
-      const [e] = await Promise.all([
-        mobileDriverApi.request<EarningsSummary>('/partners/earnings'),
-        mobileDriverApi.request<unknown[]>('/partners/payouts').catch(() => []),
+      const [summary, payoutList] = await Promise.all([
+        mobileDriverApi.request<EarningsSummary>('/partners/earnings/summary'),
+        mobileDriverApi.request<PartnerPayoutRow[]>('/partners/payouts').catch(() => []),
       ]);
-      setEarnings(e);
+      setEarnings(summary);
+      setPayouts(payoutList);
     } catch (err) {
       showToast({
         title: 'Failed to load earnings',
@@ -55,14 +69,8 @@ export default function DriverEarningsScreen() {
   }
 
   const items = earnings.items ?? [];
-  const availableBalance =
-    earnings.availableBalance != null
-      ? Number(earnings.availableBalance)
-      : (earnings.availableBalancePaise ?? 0) / 100;
-  const totalEarnings =
-    earnings.totalEarnings != null
-      ? Number(earnings.totalEarnings)
-      : items.reduce((sum, item) => sum + Number.parseFloat(item.netAmount || '0'), 0);
+  const availableBalance = Number(earnings.availableBalance ?? 0);
+  const totalEarnings = Number(earnings.totalEarnings ?? 0);
 
   return (
     <ScrollView
@@ -83,9 +91,21 @@ export default function DriverEarningsScreen() {
       <PayoutCard
         availableBalance={availableBalance}
         onRequestPayout={async () => {
+          if (availableBalance <= 0) {
+            showToast({
+              title: 'No balance available',
+              description: 'Complete deliveries or rides before requesting a payout.',
+              tone: 'warning',
+            });
+            return;
+          }
           try {
             await mobileDriverApi.request('/partners/payouts/request', {
               method: 'POST',
+              body: JSON.stringify({
+                amount: availableBalance,
+                currency: earnings.currency ?? 'INR',
+              }),
             });
             showToast({ title: 'Payout requested', tone: 'success' });
             await loadData();
@@ -98,6 +118,23 @@ export default function DriverEarningsScreen() {
           }
         }}
       />
+
+      {payouts.length > 0 ? (
+        <View className="gap-2">
+          <Text className="text-base font-semibold text-foreground">Recent Payout Requests</Text>
+          {payouts.slice(0, 5).map((p) => (
+            <Card key={p.id} className="rounded-2xl border border-border bg-surface p-3">
+              <View className="flex-row items-center justify-between">
+                <Text className="text-sm font-semibold text-foreground">
+                  {p.currency} {p.amount}
+                </Text>
+                <Text className="text-xs font-medium capitalize text-muted">{p.status}</Text>
+              </View>
+            </Card>
+          ))}
+        </View>
+      ) : null}
+
       <EarningsList items={items} totalEarnings={totalEarnings} />
     </ScrollView>
   );

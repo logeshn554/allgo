@@ -91,7 +91,7 @@ export default function DeliveryDetailScreen() {
   const nextStop = stops.find((s) => s.status !== 'picked_up' && s.status !== 'completed');
   const pickedUp =
     job?.status === 'picked_up' ||
-    job?.status === 'en_route_to_dropoff' ||
+    job?.status === 'arrived_at_customer' ||
     (stops.length > 0 && !nextStop);
 
   const navLat = Number(

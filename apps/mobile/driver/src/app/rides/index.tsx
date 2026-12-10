@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Linking,
+  Platform,
+  RefreshControl,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { Button, Card, Input } from 'heroui-native';
 import {
   AppEmptyState,
   BrandHeader,
+  NavigateButton,
   RideHandoffBanner,
   useLivePolling,
   useToast,
@@ -20,11 +29,26 @@ interface AvailableRideRequest {
   handoffExpiresAt?: string | null;
 }
 
+interface ActivePartnerTrip {
+  id: string;
+  rideRequestId: string;
+  status: string;
+  pickupAddress: string;
+  dropoffAddress: string;
+  pickupLatitude?: number | null;
+  pickupLongitude?: number | null;
+  dropoffLatitude?: number | null;
+  dropoffLongitude?: number | null;
+  estimatedFare?: string;
+  paymentMethod?: string;
+  passenger?: { name: string; phone: string | null } | null;
+}
+
 export default function DriverRidesScreen() {
   const { showToast } = useToast();
   const [requests, setRequests] = useState<AvailableRideRequest[]>([]);
-  const [activeTripId, setActiveTripId] = useState<string | null>(null);
-  const [tripStarted, setTripStarted] = useState(false);
+  const [handoffOffers, setHandoffOffers] = useState<AvailableRideRequest[]>([]);
+  const [activeTrip, setActiveTrip] = useState<ActivePartnerTrip | null>(null);
   const [startPin, setStartPin] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -32,8 +56,18 @@ export default function DriverRidesScreen() {
 
   const loadRides = useCallback(async () => {
     try {
-      const list = await mobileDriverApi.request<AvailableRideRequest[]>('/rides/available');
-      setRequests(list);
+      const [partnerState, availableList] = await Promise.all([
+        mobileDriverApi
+          .request<{
+            activeTrip: ActivePartnerTrip | null;
+            handoffOffers: AvailableRideRequest[];
+          }>('/rides/partner/active')
+          .catch(() => ({ activeTrip: null, handoffOffers: [] })),
+        mobileDriverApi.request<AvailableRideRequest[]>('/rides/available').catch(() => []),
+      ]);
+      setActiveTrip(partnerState?.activeTrip ?? null);
+      setHandoffOffers(partnerState?.handoffOffers ?? []);
+      setRequests(availableList);
     } catch (err) {
       showToast({
         title: 'Unable to load ride requests',
@@ -50,24 +84,29 @@ export default function DriverRidesScreen() {
 
   useLivePolling(loadRides, 8_000, true);
 
+  const openMaps = (destination: { latitude: number; longitude: number }, label: string) => {
+    const coords = `${destination.latitude},${destination.longitude}`;
+    const encoded = encodeURIComponent(label);
+    const url =
+      Platform.OS === 'ios'
+        ? `maps:0,0?q=${encoded}@${coords}`
+        : `geo:${coords}?q=${coords}(${encoded})`;
+    void Linking.openURL(url).catch(() => {
+      showToast({ title: 'Unable to open maps', tone: 'danger' });
+    });
+  };
+
   const respondHandoff = async (requestId: string, accept: boolean) => {
     setBusyId(requestId);
     try {
-      const res = await mobileDriverApi.request<{ trip?: { id: string } }>(
-        `/rides/${requestId}/handoff-respond`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ accept }),
-        },
-      );
-      if (accept && res?.trip?.id) {
-        setActiveTripId(res.trip.id);
-        setTripStarted(false);
-      }
+      await mobileDriverApi.request(`/rides/${requestId}/handoff-respond`, {
+        method: 'POST',
+        body: JSON.stringify({ accept }),
+      });
       showToast({
         title: accept ? 'Handoff ride accepted' : 'Handoff declined',
         description: accept
-          ? 'Enter the customer 4-digit PIN below to start the ride.'
+          ? 'Enter the passenger 4-digit PIN below to start the ride.'
           : 'Ride returned to the nearby partner pool.',
         tone: accept ? 'success' : 'info',
       });
@@ -86,14 +125,7 @@ export default function DriverRidesScreen() {
   const acceptStandardRide = async (requestId: string) => {
     setBusyId(requestId);
     try {
-      const res = await mobileDriverApi.request<{ trip?: { id: string } }>(
-        `/rides/${requestId}/accept`,
-        { method: 'POST' },
-      );
-      if (res?.trip?.id) {
-        setActiveTripId(res.trip.id);
-        setTripStarted(false);
-      }
+      await mobileDriverApi.request(`/rides/${requestId}/accept`, { method: 'POST' });
       showToast({ title: 'Ride accepted', tone: 'success' });
       await loadRides();
     } catch (err) {
@@ -107,8 +139,26 @@ export default function DriverRidesScreen() {
     }
   };
 
+  const handleArrived = async () => {
+    if (!activeTrip) return;
+    setBusyId(activeTrip.id);
+    try {
+      await mobileDriverApi.request(`/rides/trips/${activeTrip.id}/arrived`, { method: 'POST' });
+      showToast({ title: 'Passenger notified of arrival', tone: 'success' });
+      await loadRides();
+    } catch (err) {
+      showToast({
+        title: 'Could not notify arrival',
+        description: err instanceof Error ? err.message : 'Unable to update',
+        tone: 'danger',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleStartTrip = async () => {
-    if (!activeTripId || startPin.trim().length !== 4) {
+    if (!activeTrip || startPin.trim().length !== 4) {
       showToast({
         title: '4-digit PIN required',
         description: 'Ask the passenger for their 4-digit ride start PIN.',
@@ -116,15 +166,15 @@ export default function DriverRidesScreen() {
       });
       return;
     }
-    setBusyId(activeTripId);
+    setBusyId(activeTrip.id);
     try {
-      await mobileDriverApi.request(`/rides/trips/${activeTripId}/start`, {
+      await mobileDriverApi.request(`/rides/trips/${activeTrip.id}/start`, {
         method: 'POST',
         body: JSON.stringify({ startPin: startPin.trim() }),
       });
-      setTripStarted(true);
       setStartPin('');
       showToast({ title: 'Ride started', tone: 'success' });
+      await loadRides();
     } catch (err) {
       showToast({
         title: 'Could not start ride',
@@ -137,21 +187,67 @@ export default function DriverRidesScreen() {
   };
 
   const handleCompleteTrip = async () => {
-    if (!activeTripId) return;
-    setBusyId(activeTripId);
+    if (!activeTrip) return;
+    setBusyId(activeTrip.id);
     try {
-      await mobileDriverApi.request(`/rides/trips/${activeTripId}/complete`, {
+      await mobileDriverApi.request(`/rides/trips/${activeTrip.id}/complete`, {
         method: 'POST',
         body: JSON.stringify({}),
       });
       showToast({ title: 'Ride completed', tone: 'success' });
-      setActiveTripId(null);
-      setTripStarted(false);
       await loadRides();
     } catch (err) {
       showToast({
         title: 'Could not complete ride',
         description: err instanceof Error ? err.message : 'Unable to complete trip',
+        tone: 'danger',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCancelTrip = async () => {
+    if (!activeTrip) return;
+    setBusyId(activeTrip.id);
+    try {
+      await mobileDriverApi.request(`/rides/trips/${activeTrip.id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Cancelled by driver' }),
+      });
+      showToast({ title: 'Ride cancelled', tone: 'info' });
+      await loadRides();
+    } catch (err) {
+      showToast({
+        title: 'Cancel failed',
+        description: err instanceof Error ? err.message : 'Unable to cancel ride',
+        tone: 'danger',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSos = async () => {
+    if (!activeTrip) return;
+    setBusyId(activeTrip.id);
+    try {
+      await mobileDriverApi.request(`/rides/trips/${activeTrip.id}/safety-event`, {
+        method: 'POST',
+        body: JSON.stringify({
+          eventType: 'sos',
+          notes: 'Driver triggered emergency SOS alert',
+        }),
+      });
+      showToast({
+        title: 'SOS Alert Sent',
+        description: 'AllGo Safety Team has been notified.',
+        tone: 'danger',
+      });
+    } catch (err) {
+      showToast({
+        title: 'SOS failed',
+        description: err instanceof Error ? err.message : 'Please call emergency services directly',
         tone: 'danger',
       });
     } finally {
@@ -167,10 +263,10 @@ export default function DriverRidesScreen() {
     );
   }
 
-  const handoffOffers = requests.filter(
-    (r) => r.status === 'handoff_offered' && Boolean(r.handoffExpiresAt),
-  );
-  const standardRides = requests.filter((r) => r.status !== 'handoff_offered');
+  const tripStarted = activeTrip?.status === 'in_progress';
+  const navLat = tripStarted ? activeTrip?.dropoffLatitude : activeTrip?.pickupLatitude;
+  const navLng = tripStarted ? activeTrip?.dropoffLongitude : activeTrip?.pickupLongitude;
+  const hasNavCoords = Boolean(navLat && navLng);
 
   return (
     <ScrollView
@@ -189,41 +285,61 @@ export default function DriverRidesScreen() {
     >
       <BrandHeader roleLabel="PARTNER" subtitle="RIDES & 3-MIN HANDOFF OFFERS" />
 
-      {activeTripId ? (
+      {activeTrip ? (
         <Card className="rounded-3xl border-2 border-accent bg-surface p-4">
           <View className="gap-3">
             <Text className="text-base font-bold text-foreground">
-              {tripStarted ? 'Trip In Progress' : 'Verify Passenger PIN to Start'}
+              {tripStarted
+                ? 'Trip In Progress'
+                : activeTrip.status === 'partner_arrived'
+                  ? 'Arrived — Verify Passenger PIN'
+                  : 'Heading to Pickup'}
             </Text>
+            <Text className="text-xs text-muted">
+              Pickup: {activeTrip.pickupAddress}
+            </Text>
+            <Text className="text-xs text-muted">
+              Dropoff: {activeTrip.dropoffAddress}
+              {activeTrip.estimatedFare ? ` • Est. ₹${activeTrip.estimatedFare}` : ''}
+            </Text>
+            {activeTrip.passenger ? (
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs font-medium text-foreground">
+                  Passenger: {activeTrip.passenger.name}
+                </Text>
+                {activeTrip.passenger.phone ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="rounded-full"
+                    onPress={() => void Linking.openURL(`tel:${activeTrip.passenger!.phone}`)}
+                  >
+                    <Button.Label>Call</Button.Label>
+                  </Button>
+                ) : null}
+              </View>
+            ) : null}
+
+            {hasNavCoords ? (
+              <NavigateButton
+                destination={{ latitude: Number(navLat), longitude: Number(navLng) }}
+                label={tripStarted ? 'Navigate to Dropoff' : 'Navigate to Pickup'}
+                onPress={(dest) => openMaps(dest, tripStarted ? 'Ride Dropoff' : 'Ride Pickup')}
+              />
+            ) : null}
+
             {!tripStarted ? (
               <>
-                <Button
-                  variant="secondary"
-                  className="rounded-full"
-                  isDisabled={busyId === activeTripId}
-                  onPress={() => {
-                    void (async () => {
-                      if (!activeTripId) return;
-                      setBusyId(activeTripId);
-                      try {
-                        await mobileDriverApi.request(`/rides/trips/${activeTripId}/arrived`, {
-                          method: 'POST',
-                        });
-                        showToast({ title: 'Customer notified you have arrived', tone: 'success' });
-                      } catch (err) {
-                        showToast({
-                          title: 'Could not notify arrival',
-                          description: err instanceof Error ? err.message : 'Unable to update',
-                          tone: 'danger',
-                        });
-                      } finally {
-                        setBusyId(null);
-                      }
-                    })();
-                  }}
-                >
-                  <Button.Label>Arrived at Pickup</Button.Label>
-                </Button>
+                {activeTrip.status !== 'partner_arrived' ? (
+                  <Button
+                    variant="secondary"
+                    className="rounded-full"
+                    isDisabled={busyId === activeTrip.id}
+                    onPress={() => void handleArrived()}
+                  >
+                    <Button.Label>Arrived at Pickup</Button.Label>
+                  </Button>
+                ) : null}
                 <Input
                   value={startPin}
                   onChangeText={setStartPin}
@@ -233,20 +349,38 @@ export default function DriverRidesScreen() {
                 />
                 <Button
                   className="rounded-full"
-                  isDisabled={busyId === activeTripId}
+                  isDisabled={busyId === activeTrip.id}
                   onPress={() => void handleStartTrip()}
                 >
                   <Button.Label>Start Ride</Button.Label>
                 </Button>
+                <Button
+                  variant="danger-soft"
+                  className="rounded-full"
+                  isDisabled={busyId === activeTrip.id}
+                  onPress={() => void handleCancelTrip()}
+                >
+                  <Button.Label>Cancel Ride</Button.Label>
+                </Button>
               </>
             ) : (
-              <Button
-                className="rounded-full"
-                isDisabled={busyId === activeTripId}
-                onPress={() => void handleCompleteTrip()}
-              >
-                <Button.Label>Complete Ride</Button.Label>
-              </Button>
+              <>
+                <Button
+                  className="rounded-full"
+                  isDisabled={busyId === activeTrip.id}
+                  onPress={() => void handleCompleteTrip()}
+                >
+                  <Button.Label>Complete Ride</Button.Label>
+                </Button>
+                <Button
+                  variant="danger-soft"
+                  className="rounded-full"
+                  isDisabled={busyId === activeTrip.id}
+                  onPress={() => void handleSos()}
+                >
+                  <Button.Label>Emergency SOS</Button.Label>
+                </Button>
+              </>
             )}
           </View>
         </Card>
@@ -266,13 +400,13 @@ export default function DriverRidesScreen() {
       ))}
 
       <Text className="text-base font-bold text-foreground">Available Ride Requests</Text>
-      {standardRides.length === 0 ? (
+      {requests.length === 0 ? (
         <AppEmptyState
           title="No nearby ride requests"
           description="Pull down to refresh or complete a delivery to unlock 3-minute ride handoffs."
         />
       ) : (
-        standardRides.map((req) => (
+        requests.map((req) => (
           <Card key={req.id} className="rounded-3xl border border-border bg-surface p-4">
             <View className="gap-2">
               <Text className="text-sm font-bold text-foreground">
@@ -284,7 +418,7 @@ export default function DriverRidesScreen() {
               </Text>
               <Button
                 className="mt-1 rounded-full"
-                isDisabled={busyId === req.id}
+                isDisabled={busyId === req.id || Boolean(activeTrip)}
                 onPress={() => void acceptStandardRide(req.id)}
               >
                 <Button.Label>{busyId === req.id ? 'Accepting...' : 'Accept Ride'}</Button.Label>

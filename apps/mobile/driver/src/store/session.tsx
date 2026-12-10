@@ -22,7 +22,7 @@ interface SessionContextValue {
   signOut: () => Promise<void>;
 }
 
-const ACTIVE_DELIVERY_STATUSES = new Set(['accepted', 'picked_up']);
+const ACTIVE_DELIVERY_STATUSES = new Set(['accepted', 'arrived_at_merchant', 'picked_up', 'arrived_at_customer']);
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
@@ -39,11 +39,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         apiClient: mobileDriverApi,
         getCrashRecoveryRoute: async () => {
           try {
-            const jobs = await mobileDriverApi.request<Array<{ id: string; status: string }>>(
-              '/partners/deliveries/active',
-            );
+            const [jobs, rideState] = await Promise.all([
+              mobileDriverApi
+                .request<Array<{ id: string; status: string }>>('/partners/deliveries/active')
+                .catch(() => []),
+              mobileDriverApi
+                .request<{ activeTrip: { id: string } | null }>('/rides/partner/active')
+                .catch(() => ({ activeTrip: null })),
+            ]);
             const active = jobs.find((j) => ACTIVE_DELIVERY_STATUSES.has(j.status));
-            return active ? `/delivery/${active.id}` : null;
+            if (active) return `/delivery/${active.id}`;
+            if (rideState?.activeTrip?.id) return '/rides';
+            return null;
           } catch {
             return null;
           }

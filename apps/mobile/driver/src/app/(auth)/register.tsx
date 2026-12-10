@@ -59,6 +59,13 @@ export default function DriverRegisterScreen() {
       }
       if (identity.mobilityPartner?.verificationStatus) {
         setVerificationStatus(identity.mobilityPartner.verificationStatus as VerificationStatus);
+        if (identity.mobilityPartner.fullName) {
+          setFullName((prev) => prev || identity.mobilityPartner!.fullName);
+        }
+        const partnerMeta = identity.mobilityPartner as { city?: string };
+        if (partnerMeta.city) {
+          setCity((prev) => prev || partnerMeta.city!);
+        }
       } else {
         setVerificationStatus(null);
       }

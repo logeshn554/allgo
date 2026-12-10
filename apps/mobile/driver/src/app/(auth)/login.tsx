@@ -57,7 +57,7 @@ export default function DriverLoginScreen() {
             try {
               const res = await mobileDriverAuthClient.phoneNumber.sendOtp({ phoneNumber });
               if (res.error) throw new Error(res.error.message || 'Failed to send OTP');
-              if (phoneNumber === DEMO_PHONE) {
+              if (__DEV__ && phoneNumber === DEMO_PHONE) {
                 await verifyAndRoute(phoneNumber, DEMO_OTP);
                 return true;
               }
