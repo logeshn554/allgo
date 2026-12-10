@@ -15,9 +15,12 @@ import {
 } from '@org/validation';
 import {
   buildValidatedOrderLineItems,
+  isUniqueViolation,
+  loadBundleReplayResult,
   PaymentsWebhookController,
   releaseReservedStock,
   reserveStockSequentially,
+  scopeIdempotencyKey,
   validateStoreForOrder,
 } from '../apps/api/src/orders/orders.controller';
 
@@ -294,5 +297,49 @@ describe('Order-time store, item, and variant validation', () => {
     ]);
     expect(valid.subtotal).toBe(299);
     expect(valid.lineItems[0].unitPrice).toBe(149.5);
+  });
+});
+
+describe('Order and bundle idempotency helpers', () => {
+  it('scopes idempotency keys per customer and detects 23505 unique violations', () => {
+    expect(scopeIdempotencyKey('cust-a', 'key-1')).toBe('cust-a:key-1');
+    expect(scopeIdempotencyKey('cust-b', 'key-1')).toBe('cust-b:key-1');
+    expect(scopeIdempotencyKey('cust-a', 'key-1')).not.toBe(
+      scopeIdempotencyKey('cust-b', 'key-1'),
+    );
+
+    expect(isUniqueViolation({ code: '23505' })).toBe(true);
+    expect(isUniqueViolation({ cause: { code: '23505' } })).toBe(true);
+    expect(isUniqueViolation({ code: '22P02' })).toBe(false);
+    expect(isUniqueViolation(null)).toBe(false);
+  });
+
+  it('returns { bundle, orders, deliveryJob } on bundle idempotency replay', async () => {
+    const fakeBundle = { id: 'bnd-1', bundleNumber: 'BND-1' };
+    const fakeOrders = [{ id: 'ord-1', bundleId: 'bnd-1' }];
+    const fakeJob = { id: 'job-1', bundleId: 'bnd-1' };
+
+    let selectCount = 0;
+    const mockDb = {
+      select: () => ({
+        from: () => ({
+          where: () => {
+            if (selectCount++ === 0) {
+              return Promise.resolve(fakeOrders);
+            }
+            return {
+              limit: async () => [fakeJob],
+            };
+          },
+        }),
+      }),
+    };
+
+    const replay = await loadBundleReplayResult(mockDb as never, fakeBundle as never);
+    expect(replay).toEqual({
+      bundle: fakeBundle,
+      orders: fakeOrders,
+      deliveryJob: fakeJob,
+    });
   });
 });

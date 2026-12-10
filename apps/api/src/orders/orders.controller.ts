@@ -88,6 +88,33 @@ import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { RealtimeService } from '../notifications/realtime.service';
 
+export function scopeIdempotencyKey(customerId: string, key: string): string {
+  return `${customerId}:${key}`;
+}
+
+export function isUniqueViolation(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const candidate = err as { code?: unknown; cause?: { code?: unknown } };
+  return candidate.code === '23505' || candidate.cause?.code === '23505';
+}
+
+export async function loadBundleReplayResult(
+  db: ReturnType<typeof getDb>,
+  bundle: typeof orderBundles.$inferSelect,
+) {
+  const bundleOrders = await db.select().from(orders).where(eq(orders.bundleId, bundle.id));
+  const [deliveryJob] = await db
+    .select()
+    .from(deliveryJobs)
+    .where(eq(deliveryJobs.bundleId, bundle.id))
+    .limit(1);
+  return {
+    bundle,
+    orders: bundleOrders,
+    deliveryJob: deliveryJob ?? null,
+  };
+}
+
 export function validateStoreForOrder(
   store: {
     name: string;
@@ -492,15 +519,16 @@ export class OrdersController {
     const db = getDb();
     const env = getServerEnv();
 
-    // Idempotency check
+    const scopedKey = scopeIdempotencyKey(customerId, body.idempotencyKey);
+
+    // Idempotency check (scoped per customer)
     const [existingOrder] = await db
       .select()
       .from(orders)
-      .where(eq(orders.idempotencyKey, body.idempotencyKey))
+      .where(and(eq(orders.customerId, customerId), eq(orders.idempotencyKey, scopedKey)))
       .limit(1);
 
     if (existingOrder) {
-      assertCustomerOwnership(identity, existingOrder.customerId);
       return existingOrder;
     }
 
@@ -613,7 +641,7 @@ export class OrdersController {
       paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
         amount: totalAmount,
         referenceId: body.storeId.slice(0, 8),
-        idempotencyKey: body.idempotencyKey,
+        idempotencyKey: scopedKey,
         customerUserId: identity.userId,
       });
       if (paymentResult.status === 'failed') {
@@ -621,6 +649,16 @@ export class OrdersController {
       }
     } catch (err) {
       await releaseReservedStock(db, reservedStock);
+      if (isUniqueViolation(err)) {
+        const [replayedOrder] = await db
+          .select()
+          .from(orders)
+          .where(and(eq(orders.customerId, customerId), eq(orders.idempotencyKey, scopedKey)))
+          .limit(1);
+        if (replayedOrder) {
+          return replayedOrder;
+        }
+      }
       throw err;
     }
 
@@ -632,7 +670,7 @@ export class OrdersController {
             .insert(orders)
             .values({
               orderNumber: generateOrderNumber('ORD'),
-              idempotencyKey: body.idempotencyKey,
+              idempotencyKey: scopedKey,
               customerId,
               merchantAccountId: store.merchantAccountId,
               storeId: store.id,
@@ -699,7 +737,7 @@ export class OrdersController {
             paymentMethod: body.paymentMethod,
             amount: toMoneyString(totalAmount),
             status: paymentResult.status,
-            idempotencyKey: body.idempotencyKey,
+            idempotencyKey: scopedKey,
           })
           .returning();
 
@@ -727,6 +765,16 @@ export class OrdersController {
       });
     } catch (err) {
       await releaseReservedStock(db, reservedStock);
+      if (isUniqueViolation(err)) {
+        const [replayedOrder] = await db
+          .select()
+          .from(orders)
+          .where(and(eq(orders.customerId, customerId), eq(orders.idempotencyKey, scopedKey)))
+          .limit(1);
+        if (replayedOrder) {
+          return replayedOrder;
+        }
+      }
       throw err;
     }
 
@@ -758,15 +806,18 @@ export class OrdersController {
     const db = getDb();
     const env = getServerEnv();
 
+    const scopedKey = scopeIdempotencyKey(customerId, body.idempotencyKey);
+
     const [existingBundle] = await db
       .select()
       .from(orderBundles)
-      .where(eq(orderBundles.idempotencyKey, body.idempotencyKey))
+      .where(
+        and(eq(orderBundles.customerId, customerId), eq(orderBundles.idempotencyKey, scopedKey)),
+      )
       .limit(1);
 
     if (existingBundle) {
-      assertCustomerOwnership(identity, existingBundle.customerId);
-      return existingBundle;
+      return loadBundleReplayResult(db, existingBundle);
     }
 
     const uniqueStoreIds = new Set(body.stores.map((s) => s.storeId));
@@ -889,6 +940,21 @@ export class OrdersController {
       }
     } catch (err) {
       await releaseReservedStock(db, allBundleReserved);
+      if (isUniqueViolation(err)) {
+        const [replayedBundle] = await db
+          .select()
+          .from(orderBundles)
+          .where(
+            and(
+              eq(orderBundles.customerId, customerId),
+              eq(orderBundles.idempotencyKey, scopedKey),
+            ),
+          )
+          .limit(1);
+        if (replayedBundle) {
+          return loadBundleReplayResult(db, replayedBundle);
+        }
+      }
       throw err;
     }
 
@@ -897,7 +963,7 @@ export class OrdersController {
       paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
         amount: bundleTotal,
         referenceId: `BND_${customerId.slice(0, 6)}`,
-        idempotencyKey: body.idempotencyKey,
+        idempotencyKey: scopedKey,
         customerUserId: identity.userId,
       });
       if (paymentResult.status === 'failed') {
@@ -905,6 +971,21 @@ export class OrdersController {
       }
     } catch (err) {
       await releaseReservedStock(db, allBundleReserved);
+      if (isUniqueViolation(err)) {
+        const [replayedBundle] = await db
+          .select()
+          .from(orderBundles)
+          .where(
+            and(
+              eq(orderBundles.customerId, customerId),
+              eq(orderBundles.idempotencyKey, scopedKey),
+            ),
+          )
+          .limit(1);
+        if (replayedBundle) {
+          return loadBundleReplayResult(db, replayedBundle);
+        }
+      }
       throw err;
     }
 
@@ -925,7 +1006,7 @@ export class OrdersController {
             .insert(orderBundles)
             .values({
               bundleNumber: generateOrderNumber('BND'),
-              idempotencyKey: body.idempotencyKey,
+              idempotencyKey: scopedKey,
               customerId,
               deliveryAddressId: address.id,
               deliveryAddressSnapshot: {
@@ -960,7 +1041,7 @@ export class OrdersController {
               .insert(orders)
               .values({
                 orderNumber: generateOrderNumber('ORD'),
-                idempotencyKey: `${body.idempotencyKey}:${se.store.id}`,
+                idempotencyKey: `${scopedKey}:${se.store.id}`,
                 customerId,
                 bundleId: bundle.id,
                 merchantAccountId: se.store.merchantAccountId,
@@ -1073,7 +1154,7 @@ export class OrdersController {
             paymentMethod: body.paymentMethod,
             amount: toMoneyString(bundleTotal),
             status: paymentResult.status,
-            idempotencyKey: body.idempotencyKey,
+            idempotencyKey: scopedKey,
           })
           .returning();
 
@@ -1102,6 +1183,21 @@ export class OrdersController {
       });
     } catch (err) {
       await releaseReservedStock(db, allBundleReserved);
+      if (isUniqueViolation(err)) {
+        const [replayedBundle] = await db
+          .select()
+          .from(orderBundles)
+          .where(
+            and(
+              eq(orderBundles.customerId, customerId),
+              eq(orderBundles.idempotencyKey, scopedKey),
+            ),
+          )
+          .limit(1);
+        if (replayedBundle) {
+          return loadBundleReplayResult(db, replayedBundle);
+        }
+      }
       throw err;
     }
 
