@@ -248,7 +248,13 @@ export class RealtimeService {
           mobilityPartnerProfiles,
           eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id),
         )
-        .where(eq(partnerAvailability.isOnline, true))
+        .where(
+          and(
+            eq(partnerAvailability.isOnline, true),
+            eq(mobilityPartnerProfiles.verificationStatus, 'approved'),
+            eq(mobilityPartnerProfiles.status, 'active'),
+          ),
+        )
         .limit(50);
 
       await Promise.all(

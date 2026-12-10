@@ -94,6 +94,15 @@ export class UsersController {
 
       let createdAddress = null;
       if (body.defaultAddress) {
+        await tx
+          .update(customerAddresses)
+          .set({ isDefault: false })
+          .where(
+            and(
+              eq(customerAddresses.customerId, profile.id),
+              eq(customerAddresses.isDefault, true),
+            ),
+          );
         const [addr] = await tx
           .insert(customerAddresses)
           .values({

@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  NotFoundException,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -11,7 +12,7 @@ import {
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { and, desc, eq, getDb, inAppNotifications, sql } from '@org/database';
 import type { AuthenticatedIdentity } from '@org/types';
-import { interval, map, merge, switchMap, type Observable } from 'rxjs';
+import { EMPTY, catchError, from, interval, map, merge, switchMap, type Observable } from 'rxjs';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { RealtimeService } from './realtime.service';
 
@@ -68,6 +69,9 @@ export class NotificationsController {
       .set({ isRead: true })
       .where(and(eq(inAppNotifications.id, id), eq(inAppNotifications.userId, identity.userId)))
       .returning();
+    if (!updated) {
+      throw new NotFoundException('Notification not found');
+    }
     return updated;
   }
 
@@ -99,11 +103,15 @@ export class NotificationsController {
     );
 
     const sync$ = interval(heartbeatMs).pipe(
-      switchMap(() => fetchUnreadNotificationSummary(db, identity.userId)),
-      map((summary) => ({
-        type: 'notifications.sync',
-        data: summary,
-      })),
+      switchMap(() =>
+        from(fetchUnreadNotificationSummary(db, identity.userId)).pipe(
+          map((summary) => ({
+            type: 'notifications.sync',
+            data: summary,
+          })),
+          catchError(() => EMPTY),
+        ),
+      ),
     );
 
     return merge(instant$, sync$);

@@ -97,6 +97,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       );
     }
 
+    if (res.headersSent) {
+      return;
+    }
+
     res.status(status).json({
       success: false,
       error: {
