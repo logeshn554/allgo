@@ -23,13 +23,32 @@ export default function CustomerAddressesScreen() {
   const [label, setLabel] = useState('Home');
   const [addressLine1, setAddressLine1] = useState('');
   const [city, setCity] = useState('');
+  const [stateName, setStateName] = useState('');
   const [postalCode, setPostalCode] = useState('');
+  const [latitude, setLatitude] = useState('');
+  const [longitude, setLongitude] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const defaultLat = identity?.customerProfile?.defaultLatitude ?? 11.0168;
-  const defaultLng = identity?.customerProfile?.defaultLongitude ?? 76.9558;
+  const geocodeAddress = async (query: string): Promise<{ lat: number; lng: number } | null> => {
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
+        { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
+      );
+      if (!res.ok) return null;
+      const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
+      const lat = Number(rows[0]?.lat);
+      const lng = Number(rows[0]?.lon);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        return { lat, lng };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
 
   const loadAddresses = useCallback(async () => {
     try {
@@ -96,33 +115,86 @@ export default function CustomerAddressesScreen() {
             />
             <Input
               className="flex-1"
-              value={postalCode}
-              onChangeText={setPostalCode}
-              placeholder="Postal Code"
+              value={stateName}
+              onChangeText={setStateName}
+              placeholder="State"
+            />
+          </View>
+          <Input
+            value={postalCode}
+            onChangeText={setPostalCode}
+            placeholder="Postal Code"
+            keyboardType="numeric"
+          />
+          <View className="flex-row gap-2">
+            <Input
+              className="flex-1"
+              value={latitude}
+              onChangeText={setLatitude}
+              placeholder="Latitude (optional)"
+              keyboardType="numeric"
+            />
+            <Input
+              className="flex-1"
+              value={longitude}
+              onChangeText={setLongitude}
+              placeholder="Longitude (optional)"
               keyboardType="numeric"
             />
           </View>
           <Button
             className="rounded-full"
-            isDisabled={submitting || !addressLine1.trim() || !city.trim()}
+            isDisabled={
+              submitting ||
+              addressLine1.trim().length < 3 ||
+              city.trim().length < 2 ||
+              stateName.trim().length < 2 ||
+              postalCode.trim().length < 3
+            }
             onPress={async () => {
               setSubmitting(true);
               try {
+                let lat = Number(latitude);
+                let lng = Number(longitude);
+                if (!latitude.trim() || !longitude.trim() || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+                  const geo = await geocodeAddress(
+                    `${addressLine1.trim()}, ${city.trim()}, ${stateName.trim()}, ${postalCode.trim()}`,
+                  );
+                  if (geo) {
+                    lat = geo.lat;
+                    lng = geo.lng;
+                  } else if (
+                    identity?.customerProfile?.defaultLatitude != null &&
+                    identity.customerProfile.defaultLatitude !== 0 &&
+                    identity.customerProfile.defaultLongitude != null &&
+                    identity.customerProfile.defaultLongitude !== 0
+                  ) {
+                    lat = identity.customerProfile.defaultLatitude;
+                    lng = identity.customerProfile.defaultLongitude;
+                  } else {
+                    throw new Error('Could not resolve coordinates. Enter latitude & longitude.');
+                  }
+                }
+
                 await mobileCustomerApi.request('/customers/addresses', {
                   method: 'POST',
                   body: JSON.stringify({
                     label: label.trim() || 'Home',
                     addressLine1: addressLine1.trim(),
                     city: city.trim(),
-                    postalCode: postalCode.trim() || '641001',
-                    latitude: defaultLat,
-                    longitude: defaultLng,
+                    state: stateName.trim(),
+                    postalCode: postalCode.trim(),
+                    latitude: lat,
+                    longitude: lng,
                     isDefault: addresses.length === 0,
                   }),
                 });
                 setAddressLine1('');
                 setCity('');
+                setStateName('');
                 setPostalCode('');
+                setLatitude('');
+                setLongitude('');
                 showToast({ title: 'Address saved', tone: 'success' });
                 await loadAddresses();
               } catch (err) {
