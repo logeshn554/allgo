@@ -990,6 +990,8 @@ export class PartnersController {
           .where(eq(orderBundles.id, job.bundleId))
           .limit(1);
         isOwningCustomer = Boolean(bnd && bnd.customerId === identity.customerProfile.id);
+      } else if (job.customerId) {
+        isOwningCustomer = job.customerId === identity.customerProfile.id;
       }
     }
     if (!isAssignedPartner && !isOwningCustomer) {

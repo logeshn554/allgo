@@ -231,14 +231,14 @@ export class RidesController {
     const customerId = identity.customerProfile.id;
     const db = getDb();
 
+    const scopedKey = `${customerId}:${body.idempotencyKey}`;
     const [existing] = await db
       .select()
       .from(rideRequests)
-      .where(eq(rideRequests.idempotencyKey, body.idempotencyKey))
+      .where(and(eq(rideRequests.customerId, customerId), eq(rideRequests.idempotencyKey, scopedKey)))
       .limit(1);
 
     if (existing) {
-      assertCustomerOwnership(identity, existing.customerId);
       return existing;
     }
 
@@ -290,7 +290,7 @@ export class RidesController {
     const [request] = await db
       .insert(rideRequests)
       .values({
-        idempotencyKey: body.idempotencyKey,
+        idempotencyKey: scopedKey,
         customerId,
         categoryId: category.id,
         pickupAddress: body.pickupAddress,
@@ -325,14 +325,14 @@ export class RidesController {
     const customerId = identity.customerProfile.id;
     const db = getDb();
 
+    const scopedKey = `${customerId}:${body.idempotencyKey}`;
     const [existing] = await db
       .select()
       .from(rideRequests)
-      .where(eq(rideRequests.idempotencyKey, body.idempotencyKey))
+      .where(and(eq(rideRequests.customerId, customerId), eq(rideRequests.idempotencyKey, scopedKey)))
       .limit(1);
 
     if (existing) {
-      assertCustomerOwnership(identity, existing.customerId);
       return existing;
     }
 
@@ -373,6 +373,10 @@ export class RidesController {
         .limit(1);
       if (!bnd) throw new NotFoundException('Order bundle not found');
       assertCustomerOwnership(identity, bnd.customerId);
+    } else if (job.customerId) {
+      assertCustomerOwnership(identity, job.customerId);
+    } else {
+      throw new ForbiddenException('Delivery job has no customer owner');
     }
 
     const now = new Date();
@@ -423,7 +427,7 @@ export class RidesController {
     const [request] = await db
       .insert(rideRequests)
       .values({
-        idempotencyKey: body.idempotencyKey,
+        idempotencyKey: scopedKey,
         customerId,
         categoryId: category.id,
         sourceDeliveryJobId: job.id,
