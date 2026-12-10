@@ -23,6 +23,7 @@ interface SessionContextValue {
   cartItems: CartItem[];
   cartMerchantId: string | null;
   addToCart: (item: Omit<CartItem, 'quantity'>, merchantId: string) => boolean;
+  replaceCart: (items: CartItem[], merchantId: string) => void;
   updateCartQuantity: (id: string, quantity: number) => void;
   clearCart: () => void;
 }
@@ -67,11 +68,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       });
       setIdentity(result.identity);
       if (result.identity?.customerProfile) {
+        const installationId =
+          mobileCustomerAuthClient.getDeviceId() ?? `customer-${result.identity.userId}`;
         void mobileCustomerApi
           .request('/devices/push-token', {
             method: 'POST',
             body: JSON.stringify({
-              provider: 'expo',
+              installationId,
+              appId: APP_IDS.CUSTOMER,
+              platform: 'expo',
               token: `expo_customer_${result.identity.userId}`,
             }),
           })
@@ -122,6 +127,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [cartItems.length, cartMerchantId],
   );
 
+  const replaceCart = useCallback((items: CartItem[], merchantId: string) => {
+    const validItems = items.filter((i) => i.quantity > 0);
+    setCartItems(validItems);
+    setCartMerchantId(validItems.length > 0 ? merchantId : null);
+  }, []);
+
   const updateCartQuantity = useCallback((id: string, quantity: number) => {
     setCartItems((prev) => {
       const next =
@@ -129,7 +140,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           ? prev.filter((i) => i.id !== id)
           : prev.map((i) => (i.id === id ? { ...i, quantity } : i));
       if (next.length === 0) {
-        setCartMerchantId(null);
+        queueMicrotask(() => setCartMerchantId(null));
       }
       return next;
     });
@@ -151,6 +162,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         cartItems,
         cartMerchantId,
         addToCart,
+        replaceCart,
         updateCartQuantity,
         clearCart,
       }}
