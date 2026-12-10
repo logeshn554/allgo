@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { ApiClientError } from '@org/api-client';
 import { Button, Card, Form, Link } from '@heroui/react';
 import {
   AppButton,
@@ -80,6 +81,14 @@ export default function CustomerPage() {
   const [loading, setLoading] = useState(true);
   const [activeNav, setActiveNav] = useState('discover');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [sectionErrors, setSectionErrors] = useState<{
+    addresses?: string;
+    orders?: string;
+    subscriptions?: string;
+    sessions?: string;
+    nearby?: string;
+  }>({});
 
   // Onboarding state
   const [displayName, setDisplayName] = useState('');
@@ -104,23 +113,43 @@ export default function CustomerPage() {
   const [fareEstimates, setFareEstimates] = useState<FareEstimateResult[]>([]);
 
   const loadData = useCallback(async () => {
+    setAuthError(null);
     try {
       const me = await customerApi.getMe();
       setIdentity(me);
       if (me.customerProfile) {
-        const [addrList, orderList, subList, sessList] = await Promise.all([
+        const [addrRes, orderRes, subRes, sessRes] = await Promise.allSettled([
           customerApi.get<CustomerAddress[]>('/customers/addresses'),
           customerApi.get<CustomerOrder[]>('/orders/mine'),
           customerApi.get<SubscriptionRow[]>('/subscriptions/customer/mine'),
           customerApi.get<SessionRow[]>('/devices/sessions'),
         ]);
-        setAddresses(addrList);
-        setOrders(orderList);
-        setSubscriptions(subList);
-        setSessions(sessList);
+        const nextErrors: {
+          addresses?: string;
+          orders?: string;
+          subscriptions?: string;
+          sessions?: string;
+        } = {};
+        if (addrRes.status === 'fulfilled') setAddresses(addrRes.value);
+        else nextErrors.addresses = addrRes.reason instanceof Error ? addrRes.reason.message : 'Failed to load addresses';
+
+        if (orderRes.status === 'fulfilled') setOrders(orderRes.value);
+        else nextErrors.orders = orderRes.reason instanceof Error ? orderRes.reason.message : 'Failed to load orders';
+
+        if (subRes.status === 'fulfilled') setSubscriptions(subRes.value);
+        else nextErrors.subscriptions = subRes.reason instanceof Error ? subRes.reason.message : 'Failed to load subscriptions';
+
+        if (sessRes.status === 'fulfilled') setSessions(sessRes.value);
+        else nextErrors.sessions = sessRes.reason instanceof Error ? sessRes.reason.message : 'Failed to load sessions';
+
+        setSectionErrors((prev) => ({ ...prev, ...nextErrors }));
       }
-    } catch {
-      setIdentity(null);
+    } catch (err) {
+      if (err instanceof ApiClientError && err.statusCode === 401) {
+        setIdentity(null);
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'Failed to load account status');
+      }
     } finally {
       setLoading(false);
     }
@@ -138,8 +167,12 @@ export default function CustomerPage() {
       }
       const list = await customerApi.get<NearbyStore[]>(`/discovery/nearby?${params.toString()}`);
       setNearbyStores(list);
-    } catch {
-      setNearbyStores([]);
+      setSectionErrors((prev) => ({ ...prev, nearby: undefined }));
+    } catch (err) {
+      setSectionErrors((prev) => ({
+        ...prev,
+        nearby: err instanceof Error ? err.message : 'Failed to load nearby stores',
+      }));
     }
   }, [lat, lon, businessFilter]);
 
@@ -234,6 +267,17 @@ export default function CustomerPage() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background text-muted">
         Loading AllGo Customer...
+      </div>
+    );
+  }
+
+  if (!identity && authError) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background px-4 text-center">
+        <p className="text-sm text-danger">{authError}</p>
+        <AppButton size="sm" variant="primary" onPress={() => void loadData()}>
+          Retry
+        </AppButton>
       </div>
     );
   }
@@ -342,6 +386,12 @@ export default function CustomerPage() {
       {statusMessage ? (
         <div className="mb-4 rounded-xl border border-success/30 bg-success/10 px-4 py-2.5 text-sm text-success">
           {statusMessage}
+        </div>
+      ) : null}
+
+      {Object.values(sectionErrors).some(Boolean) ? (
+        <div className="mb-4 rounded-xl border border-danger/30 bg-danger/10 px-4 py-2.5 text-sm text-danger">
+          {Object.values(sectionErrors).filter(Boolean).join(' · ')}
         </div>
       ) : null}
 
