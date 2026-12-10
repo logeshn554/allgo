@@ -38,8 +38,6 @@ interface SessionContextValue {
 }
 
 const ACTIVE_ORDER_STATUSES = new Set([
-  'created',
-  'payment_pending',
   'confirmed',
   'merchant_accepted',
   'preparing',

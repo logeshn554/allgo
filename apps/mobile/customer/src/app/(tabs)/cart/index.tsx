@@ -4,14 +4,16 @@ import { Button } from 'heroui-native';
 import { AppEmptyState, CartLineItem, PriceSummary } from '@org/ui-mobile';
 import { useSession } from '../../../store/session';
 
+const roundMoney = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
+
 export default function CustomerCartScreen() {
   const { cartItems, updateCartQuantity } = useSession();
 
-  const subtotal = cartItems.reduce(
-    (sum, item) => sum + item.price * item.quantity,
-    0,
+  const subtotal = roundMoney(
+    cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
   );
   const deliveryFee = cartItems.length > 0 ? 25 : 0;
+  const taxAmount = roundMoney(subtotal * 0.05);
 
   if (cartItems.length === 0) {
     return (
@@ -51,9 +53,9 @@ export default function CustomerCartScreen() {
         summary={{
           subtotal,
           deliveryFee,
-          taxAmount: 0,
+          taxAmount,
           discountAmount: 0,
-          totalAmount: subtotal + deliveryFee,
+          totalAmount: roundMoney(subtotal + deliveryFee + taxAmount),
         }}
       />
 

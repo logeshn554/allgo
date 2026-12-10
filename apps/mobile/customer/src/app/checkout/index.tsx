@@ -2,6 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { ORDER_TYPES } from '@org/constants';
+
+const roundMoney = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
+function haversineDistanceKm(
+  a: { latitude: number; longitude: number },
+  b: { latitude: number; longitude: number },
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.latitude - a.latitude);
+  const dLon = toRad(b.longitude - a.longitude);
+  const lat1 = toRad(a.latitude);
+  const lat2 = toRad(b.latitude);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
 import { Button } from 'heroui-native';
 interface CustomerAddressSummary {
   id: string;
@@ -26,7 +42,7 @@ type CheckoutPaymentMethod = 'online' | 'cod' | 'wallet';
 
 export default function CustomerCheckoutScreen() {
   const { showToast } = useToast();
-  const { cartItems, cartMerchantId, clearCart } = useSession();
+  const { identity, cartItems, cartMerchantId, clearCart } = useSession();
   const [addresses, setAddresses] = useState<CustomerAddressSummary[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod>('online');
@@ -53,11 +69,20 @@ export default function CustomerCheckoutScreen() {
       .finally(() => setLoading(false));
   }, []);
 
-  const subtotal = cartItems.reduce(
-    (sum, item) => sum + item.price * item.quantity,
-    0,
+  const subtotal = roundMoney(
+    cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
   );
-  const deliveryFee = cartItems.length > 0 ? 25 : 0;
+  const selectedAddress = addresses.find((a) => a.id === selectedAddressId);
+  const storeLat = identity?.customerProfile?.defaultLatitude ?? selectedAddress?.latitude ?? 12.9716;
+  const storeLng = identity?.customerProfile?.defaultLongitude ?? selectedAddress?.longitude ?? 77.5946;
+  const distanceKm = selectedAddress
+    ? haversineDistanceKm(
+        { latitude: storeLat, longitude: storeLng },
+        { latitude: selectedAddress.latitude, longitude: selectedAddress.longitude },
+      )
+    : 0;
+  const deliveryFee = cartItems.length > 0 ? roundMoney(Math.max(25, distanceKm * 8)) : 0;
+  const taxAmount = roundMoney(subtotal * 0.05);
 
   if (loading) {
     return (
@@ -110,9 +135,9 @@ export default function CustomerCheckoutScreen() {
         summary={{
           subtotal,
           deliveryFee,
-          taxAmount: 0,
+          taxAmount,
           discountAmount: 0,
-          totalAmount: subtotal + deliveryFee,
+          totalAmount: roundMoney(subtotal + deliveryFee + taxAmount),
         }}
       />
 
