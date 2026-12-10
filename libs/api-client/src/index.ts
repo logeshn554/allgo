@@ -20,10 +20,12 @@ export interface ApiClientConfig {
   appId: AppId;
   getToken?: () => Promise<string | null> | string | null;
   getDeviceId?: () => string | null;
+  timeoutMs?: number;
 }
 
 export function createApiClient(config: ApiClientConfig) {
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
+  const defaultTimeoutMs = config.timeoutMs ?? 15_000;
 
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
@@ -42,19 +44,92 @@ export function createApiClient(config: ApiClientConfig) {
       headers.set('x-device-id', deviceId);
     }
 
-    const response = await fetch(`${baseUrl}/api${path}`, {
-      ...init,
-      headers,
-      credentials: config.getToken ? 'omit' : 'include',
-    });
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, defaultTimeoutMs);
 
-    const json = (await response.json()) as ApiResponse<T>;
-    if (!response.ok || !json.success) {
-      const err = !json.success ? json.error : { code: 'HTTP_ERROR', message: response.statusText };
-      throw new ApiClientError(err.message, err.code, response.status, err.details);
+    const callerSignal = init.signal;
+    const onCallerAbort = () => controller.abort();
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        clearTimeout(timer);
+        controller.abort();
+      } else {
+        callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+      }
     }
 
-    return json.data;
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl}/api${path}`, {
+        ...init,
+        headers,
+        signal: controller.signal,
+        credentials: config.getToken ? 'omit' : 'include',
+      });
+    } catch (err) {
+      if (timedOut) {
+        throw new ApiClientError('Request timed out', 'REQUEST_TIMEOUT', 408);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      if (callerSignal) {
+        callerSignal.removeEventListener('abort', onCallerAbort);
+      }
+    }
+
+    const rawText = await response.text();
+    let parsed: ApiResponse<T> | null = null;
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText) as ApiResponse<T>;
+      } catch {
+        parsed = null;
+      }
+    }
+
+    if (!response.ok) {
+      if (parsed && !parsed.success && parsed.error) {
+        throw new ApiClientError(
+          parsed.error.message,
+          parsed.error.code,
+          response.status,
+          parsed.error.details,
+        );
+      }
+      throw new ApiClientError(
+        rawText || response.statusText || `HTTP ${response.status}`,
+        'HTTP_ERROR',
+        response.status,
+      );
+    }
+
+    if (response.status === 204 || !rawText) {
+      return undefined as T;
+    }
+
+    if (!parsed) {
+      throw new ApiClientError(
+        'Invalid JSON response from server',
+        'INVALID_JSON',
+        response.status,
+      );
+    }
+
+    if (!parsed.success) {
+      throw new ApiClientError(
+        parsed.error.message,
+        parsed.error.code,
+        response.status,
+        parsed.error.details,
+      );
+    }
+
+    return parsed.data;
   }
 
   return {

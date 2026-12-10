@@ -1,3 +1,4 @@
+import { ApiClientError, createApiClient } from '../libs/api-client/src/index';
 import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import * as database from '@org/database';
@@ -961,5 +962,38 @@ describe('Post-commit notification isolation', () => {
     const summary = await fetchUnreadNotificationSummary(mockDb as never, 'user-1');
     expect(summary.items).toHaveLength(10);
     expect(summary.unreadCount).toBe(27);
+  });
+
+  it('ApiClient handles non-JSON error responses and request timeouts cleanly', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response('<html>Bad Gateway</html>', { status: 502, statusText: 'Bad Gateway' }),
+      )
+      .mockImplementationOnce((_url, init) => {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        });
+      });
+
+    try {
+      const client = createApiClient({
+        baseUrl: 'https://api.example.com',
+        appId: 'customer',
+        timeoutMs: 25,
+      });
+
+      await expect(client.get('/health')).rejects.toMatchObject({
+        name: 'ApiClientError',
+        code: 'HTTP_ERROR',
+        statusCode: 502,
+      });
+
+      await expect(client.get('/slow')).rejects.toThrow(ApiClientError);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
