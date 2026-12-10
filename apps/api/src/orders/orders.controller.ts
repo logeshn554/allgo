@@ -52,6 +52,7 @@ import {
   partnerAvailability,
   partnerVehicles,
   paymentTransactions,
+  productVariants,
   refunds,
   shoppingCarts,
   sql,
@@ -86,6 +87,88 @@ import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { RealtimeService } from '../notifications/realtime.service';
+
+export function validateStoreForOrder(
+  store: {
+    name: string;
+    isOpen: boolean;
+    verificationStatus: string;
+    serviceRadiusKm: number;
+  },
+  storeLoc: { latitude: number; longitude: number } | undefined,
+  address: { latitude: number; longitude: number },
+): number {
+  if (store.verificationStatus !== 'approved') {
+    throw new BadRequestException(`Store ${store.name} is not approved for orders`);
+  }
+  if (!store.isOpen) {
+    throw new BadRequestException(`Store ${store.name} is currently closed`);
+  }
+  if (!storeLoc) {
+    return 2;
+  }
+  const distanceKm = haversineDistanceKm(
+    { latitude: storeLoc.latitude, longitude: storeLoc.longitude },
+    { latitude: address.latitude, longitude: address.longitude },
+  );
+  if (distanceKm > store.serviceRadiusKm) {
+    throw new BadRequestException(
+      `Delivery address is outside ${store.name} service radius (${store.serviceRadiusKm} km)`,
+    );
+  }
+  return distanceKm;
+}
+
+export function buildValidatedOrderLineItems(
+  storeId: string,
+  itemsInCart: Array<{
+    id: string;
+    catalogItemId: string;
+    variantId: string | null;
+    quantity: number;
+    itemName: string;
+    basePrice: string;
+    itemStoreId: string;
+    itemIsAvailable: boolean;
+    variantCatalogItemId: string | null;
+    variantPrice: string | null;
+    variantIsAvailable: boolean | null;
+  }>,
+) {
+  let subtotal = 0;
+  const lineItems = itemsInCart.map((ci) => {
+    if (ci.itemStoreId !== storeId) {
+      throw new BadRequestException(`Item ${ci.itemName} does not belong to this store`);
+    }
+    if (!ci.itemIsAvailable) {
+      throw new BadRequestException(`Item ${ci.itemName} is currently unavailable`);
+    }
+    if (ci.variantId) {
+      if (ci.variantCatalogItemId !== ci.catalogItemId) {
+        throw new BadRequestException(`Selected variant does not belong to ${ci.itemName}`);
+      }
+      if (ci.variantIsAvailable === false) {
+        throw new BadRequestException(`Selected variant for ${ci.itemName} is unavailable`);
+      }
+    }
+    const unitPrice = Number.parseFloat(
+      ci.variantId && ci.variantPrice ? ci.variantPrice : ci.basePrice,
+    );
+    const lineTotal = roundMoney(unitPrice * ci.quantity);
+    subtotal = roundMoney(subtotal + lineTotal);
+    return {
+      id: ci.id,
+      catalogItemId: ci.catalogItemId,
+      variantId: ci.variantId,
+      quantity: ci.quantity,
+      itemName: ci.itemName,
+      basePrice: ci.basePrice,
+      unitPrice,
+      lineTotal,
+    };
+  });
+  return { lineItems, subtotal };
+}
 
 type ReservedStockItem = {
   inventoryId: string;
@@ -321,6 +404,25 @@ export class OrdersController {
       throw new NotFoundException('Catalog item not available in this store');
     }
 
+    let resolvedUnitPrice = item.basePrice;
+    if (body.variantId) {
+      const [variant] = await db
+        .select()
+        .from(productVariants)
+        .where(
+          and(
+            eq(productVariants.id, body.variantId),
+            eq(productVariants.catalogItemId, item.id),
+            eq(productVariants.isAvailable, true),
+          ),
+        )
+        .limit(1);
+      if (!variant) {
+        throw new BadRequestException('Selected product variant is unavailable for this item');
+      }
+      resolvedUnitPrice = variant.price;
+    }
+
     return db.transaction(async (tx) => {
       let [cart] = await tx
         .select()
@@ -356,7 +458,7 @@ export class OrdersController {
             .update(cartItems)
             .set({
               quantity: body.quantity,
-              unitPrice: item.basePrice,
+              unitPrice: resolvedUnitPrice,
               notes: body.notes ?? existingLine.notes,
             })
             .where(eq(cartItems.id, existingLine.id))
@@ -368,7 +470,7 @@ export class OrdersController {
               catalogItemId: item.id,
               variantId: body.variantId ?? null,
               quantity: body.quantity,
-              unitPrice: item.basePrice,
+              unitPrice: resolvedUnitPrice,
               notes: body.notes ?? null,
             })
             .returning();
@@ -444,39 +546,23 @@ export class OrdersController {
         quantity: cartItems.quantity,
         itemName: catalogItems.name,
         basePrice: catalogItems.basePrice,
+        itemStoreId: catalogItems.storeId,
+        itemIsAvailable: catalogItems.isAvailable,
+        variantCatalogItemId: productVariants.catalogItemId,
+        variantPrice: productVariants.price,
+        variantIsAvailable: productVariants.isAvailable,
       })
       .from(cartItems)
       .innerJoin(catalogItems, eq(cartItems.catalogItemId, catalogItems.id))
+      .leftJoin(productVariants, eq(cartItems.variantId, productVariants.id))
       .where(eq(cartItems.cartId, cart.id));
 
     if (itemsInCart.length === 0) {
       throw new BadRequestException('Shopping cart is empty');
     }
 
-    // Server-side price calculation: never trust client prices
-    let subtotal = 0;
-    const lineItems = itemsInCart.map((ci) => {
-      const unitPrice = Number.parseFloat(ci.basePrice);
-      const lineTotal = roundMoney(unitPrice * ci.quantity);
-      subtotal = roundMoney(subtotal + lineTotal);
-      return {
-        id: ci.id,
-        catalogItemId: ci.catalogItemId,
-        variantId: ci.variantId,
-        quantity: ci.quantity,
-        itemName: ci.itemName,
-        basePrice: ci.basePrice,
-        unitPrice,
-        lineTotal,
-      };
-    });
-
-    const distanceKm = storeLoc
-      ? haversineDistanceKm(
-          { latitude: storeLoc.latitude, longitude: storeLoc.longitude },
-          { latitude: address.latitude, longitude: address.longitude },
-        )
-      : 2;
+    const distanceKm = validateStoreForOrder(store, storeLoc, address);
+    const { lineItems, subtotal } = buildValidatedOrderLineItems(store.id, itemsInCart);
 
     const deliveryFee = roundMoney(Math.max(25, distanceKm * 8));
 
@@ -727,21 +813,25 @@ export class OrdersController {
             quantity: cartItems.quantity,
             itemName: catalogItems.name,
             basePrice: catalogItems.basePrice,
+            itemStoreId: catalogItems.storeId,
+            itemIsAvailable: catalogItems.isAvailable,
+            variantCatalogItemId: productVariants.catalogItemId,
+            variantPrice: productVariants.price,
+            variantIsAvailable: productVariants.isAvailable,
           })
           .from(cartItems)
           .innerJoin(catalogItems, eq(cartItems.catalogItemId, catalogItems.id))
+          .leftJoin(productVariants, eq(cartItems.variantId, productVariants.id))
           .where(eq(cartItems.cartId, cart.id));
         if (itemsInCart.length === 0) {
           throw new BadRequestException(`Shopping cart is empty for store ${store.name}`);
         }
 
-        let storeSubtotal = 0;
-        const lineItems = itemsInCart.map((ci) => {
-          const unitPrice = Number.parseFloat(ci.basePrice);
-          const lineTotal = roundMoney(unitPrice * ci.quantity);
-          storeSubtotal = roundMoney(storeSubtotal + lineTotal);
-          return { ...ci, unitPrice, lineTotal };
-        });
+        validateStoreForOrder(store, storeLoc, address);
+        const { lineItems, subtotal: storeSubtotal } = buildValidatedOrderLineItems(
+          store.id,
+          itemsInCart,
+        );
 
         return {
           store,

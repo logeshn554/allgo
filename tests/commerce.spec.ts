@@ -14,9 +14,11 @@ import {
   updateCatalogItemSchema,
 } from '@org/validation';
 import {
+  buildValidatedOrderLineItems,
   PaymentsWebhookController,
   releaseReservedStock,
   reserveStockSequentially,
+  validateStoreForOrder,
 } from '../apps/api/src/orders/orders.controller';
 
 describe('Commerce validation schemas', () => {
@@ -213,5 +215,84 @@ describe('Atomic stock reservation', () => {
       await releaseReservedStock(mockDb as never, fulfilled[0].value);
     }
     expect(stock[0].reservedQuantity).toBe(0);
+  });
+});
+
+describe('Order-time store, item, and variant validation', () => {
+  const approvedOpenStore = {
+    name: 'Fresh Mart',
+    isOpen: true,
+    verificationStatus: 'approved',
+    serviceRadiusKm: 5,
+  };
+  const storeLoc = { latitude: 12.9716, longitude: 77.5946 };
+
+  it('rejects unapproved, closed, and out-of-radius stores', () => {
+    expect(() =>
+      validateStoreForOrder(
+        { ...approvedOpenStore, verificationStatus: 'pending' },
+        storeLoc,
+        storeLoc,
+      ),
+    ).toThrow(BadRequestException);
+
+    expect(() =>
+      validateStoreForOrder({ ...approvedOpenStore, isOpen: false }, storeLoc, storeLoc),
+    ).toThrow(BadRequestException);
+
+    // ~15 km away > 5 km radius
+    expect(() =>
+      validateStoreForOrder(approvedOpenStore, storeLoc, { latitude: 13.1, longitude: 77.5946 }),
+    ).toThrow(BadRequestException);
+
+    expect(validateStoreForOrder(approvedOpenStore, storeLoc, storeLoc)).toBe(0);
+  });
+
+  it('rejects wrong-store items, unavailable items, invalid variants, and uses variant price', () => {
+    const baseLine = {
+      id: 'ci-1',
+      catalogItemId: 'item-1',
+      variantId: null as string | null,
+      quantity: 2,
+      itemName: 'Masala Dosa',
+      basePrice: '100.00',
+      itemStoreId: 'store-1',
+      itemIsAvailable: true,
+      variantCatalogItemId: null as string | null,
+      variantPrice: null as string | null,
+      variantIsAvailable: null as boolean | null,
+    };
+
+    expect(() =>
+      buildValidatedOrderLineItems('store-1', [{ ...baseLine, itemStoreId: 'other-store' }]),
+    ).toThrow(BadRequestException);
+
+    expect(() =>
+      buildValidatedOrderLineItems('store-1', [{ ...baseLine, itemIsAvailable: false }]),
+    ).toThrow(BadRequestException);
+
+    expect(() =>
+      buildValidatedOrderLineItems('store-1', [
+        {
+          ...baseLine,
+          variantId: 'var-1',
+          variantCatalogItemId: 'other-item',
+          variantPrice: '150.00',
+          variantIsAvailable: true,
+        },
+      ]),
+    ).toThrow(BadRequestException);
+
+    const valid = buildValidatedOrderLineItems('store-1', [
+      {
+        ...baseLine,
+        variantId: 'var-1',
+        variantCatalogItemId: 'item-1',
+        variantPrice: '149.50',
+        variantIsAvailable: true,
+      },
+    ]);
+    expect(valid.subtotal).toBe(299);
+    expect(valid.lineItems[0].unitPrice).toBe(149.5);
   });
 });
