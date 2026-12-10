@@ -9,46 +9,23 @@ export interface AuthStorage {
   removeItem(key: string): Promise<void> | void;
 }
 
-function createDefaultAuthStorage(): AuthStorage {
+export function createMemoryAuthStorage(): AuthStorage {
   const memory = new Map<string, string>();
-  const hasLocalStorage =
-    typeof globalThis !== 'undefined' &&
-    'localStorage' in globalThis &&
-    globalThis.localStorage !== null &&
-    globalThis.localStorage !== undefined;
-
   return {
     getItem(key: string) {
-      if (hasLocalStorage) {
-        try {
-          return globalThis.localStorage.getItem(key);
-        } catch {
-          return memory.get(key) ?? null;
-        }
-      }
       return memory.get(key) ?? null;
     },
     setItem(key: string, value: string) {
       memory.set(key, value);
-      if (hasLocalStorage) {
-        try {
-          globalThis.localStorage.setItem(key, value);
-        } catch {
-          // ignore storage quota / private mode errors
-        }
-      }
     },
     removeItem(key: string) {
       memory.delete(key);
-      if (hasLocalStorage) {
-        try {
-          globalThis.localStorage.removeItem(key);
-        } catch {
-          // ignore
-        }
-      }
     },
   };
+}
+
+function createDefaultAuthStorage(): AuthStorage {
+  return createMemoryAuthStorage();
 }
 
 function generateDeviceId(): string {
