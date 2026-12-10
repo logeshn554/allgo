@@ -41,6 +41,16 @@ interface RideRequestRow {
   currency: string;
 }
 
+interface ActivePartnerTrip {
+  id: string;
+  rideRequestId: string;
+  status: string;
+  pickupAddress: string;
+  dropoffAddress: string;
+  estimatedFare: string;
+  currency: string;
+}
+
 interface EarningRow {
   id: string;
   sourceType: string;
@@ -74,7 +84,10 @@ export default function MobilityPartnerPage() {
   const [registrationNumber, setRegistrationNumber] = useState('');
 
   // Partner data
+  const [activeDeliveries, setActiveDeliveries] = useState<DeliveryJobRow[]>([]);
   const [deliveryJobs, setDeliveryJobs] = useState<DeliveryJobRow[]>([]);
+  const [activeTrip, setActiveTrip] = useState<ActivePartnerTrip | null>(null);
+  const [startPin, setStartPin] = useState('');
   const [rideRequests, setRideRequests] = useState<RideRequestRow[]>([]);
   const [earnings, setEarnings] = useState<EarningRow[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
@@ -84,16 +97,21 @@ export default function MobilityPartnerPage() {
       const me = await driverApi.getMe();
       setIdentity(me);
       if (me.mobilityPartner) {
-        const [jobs, rides, earn, sess] = await Promise.all([
-          driverApi.get<DeliveryJobRow[]>('/partners/deliveries/available'),
-          driverApi.get<RideRequestRow[]>('/rides/available'),
-          driverApi.get<EarningRow[]>('/partners/earnings'),
-          driverApi.get<SessionRow[]>('/devices/sessions'),
-        ]);
-        setDeliveryJobs(jobs);
-        setRideRequests(rides);
-        setEarnings(earn);
-        setSessions(sess);
+        const [activeDelRes, jobsRes, rideStateRes, ridesRes, earnRes, sessRes] =
+          await Promise.allSettled([
+            driverApi.get<DeliveryJobRow[]>('/partners/deliveries/active'),
+            driverApi.get<DeliveryJobRow[]>('/partners/deliveries/available'),
+            driverApi.get<{ activeTrip: ActivePartnerTrip | null }>('/rides/partner/active'),
+            driverApi.get<RideRequestRow[]>('/rides/available'),
+            driverApi.get<EarningRow[]>('/partners/earnings'),
+            driverApi.get<SessionRow[]>('/devices/sessions'),
+          ]);
+        if (activeDelRes.status === 'fulfilled') setActiveDeliveries(activeDelRes.value);
+        if (jobsRes.status === 'fulfilled') setDeliveryJobs(jobsRes.value);
+        if (rideStateRes.status === 'fulfilled') setActiveTrip(rideStateRes.value?.activeTrip ?? null);
+        if (ridesRes.status === 'fulfilled') setRideRequests(ridesRes.value);
+        if (earnRes.status === 'fulfilled') setEarnings(earnRes.value);
+        if (sessRes.status === 'fulfilled') setSessions(sessRes.value);
       }
     } catch {
       setIdentity(null);
@@ -113,29 +131,40 @@ export default function MobilityPartnerPage() {
     if (enableRide) capabilities.push('ride');
     if (capabilities.length === 0) capabilities.push('delivery');
 
-    await driverApi.post('/partners/onboard', {
-      fullName,
-      city,
-      serviceLatitude: 12.9716,
-      serviceLongitude: 77.5946,
-      capabilities,
-      vehicle: {
-        vehicleType,
-        make: vehicleMake,
-        model: vehicleModel,
-        registrationNumber,
-      },
-    });
-    setStatusMessage('Partner profile submitted for admin approval!');
-    await loadData();
+    try {
+      await driverApi.post('/partners/onboard', {
+        fullName,
+        city,
+        serviceLatitude: 12.9716,
+        serviceLongitude: 77.5946,
+        capabilities,
+        vehicle: {
+          vehicleType,
+          make: vehicleMake,
+          model: vehicleModel,
+          registrationNumber,
+        },
+      });
+      setStatusMessage('Partner profile submitted for admin approval!');
+      await loadData();
+    } catch (err) {
+      appToast.danger('Onboarding failed', err instanceof Error ? err.message : 'Unable to submit');
+    }
   }
 
   async function handleToggleOnline() {
     if (!identity?.mobilityPartner) return;
-    await driverApi.patch('/partners/availability', {
-      isOnline: !identity.mobilityPartner.isOnline,
-    });
-    await loadData();
+    try {
+      await driverApi.patch('/partners/availability', {
+        isOnline: !identity.mobilityPartner.isOnline,
+      });
+      await loadData();
+    } catch (err) {
+      appToast.danger(
+        'Availability update failed',
+        err instanceof Error ? err.message : 'Unable to update duty status',
+      );
+    }
   }
 
   if (loading) {
@@ -301,6 +330,10 @@ export default function MobilityPartnerPage() {
         <Button
           size="sm"
           variant={identity.mobilityPartner.isOnline ? 'danger-soft' : 'primary'}
+          isDisabled={
+            !identity.mobilityPartner.isOnline &&
+            identity.mobilityPartner.verificationStatus !== 'approved'
+          }
           onPress={handleToggleOnline}
         >
           {identity.mobilityPartner.isOnline ? 'Go Offline' : 'Go Online'}
@@ -314,72 +347,272 @@ export default function MobilityPartnerPage() {
       ) : null}
 
       {activeNav === 'jobs' ? (
-        <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
-          <h2 className="text-lg font-semibold text-foreground">Available Delivery Jobs</h2>
-          <div className="mt-4 divide-y divide-separator">
-            {deliveryJobs.length === 0 ? (
-              <p className="py-4 text-sm text-muted">No pending delivery jobs right now.</p>
-            ) : (
-              deliveryJobs.map((job) => (
-                <div key={job.id} className="flex items-center justify-between py-3">
-                  <div>
-                    <p className="text-sm font-medium text-foreground">
-                      Delivery #{job.id.slice(0, 8)} · {formatDistanceKm(job.estimatedDistanceKm)}
-                    </p>
-                    <p className="text-xs text-muted">
-                      Payout: {formatCurrency(job.payoutAmount, job.currency)}
-                    </p>
+        <div className="space-y-4">
+          {activeDeliveries.length > 0 ? (
+            <div className="rounded-2xl border border-accent/40 bg-surface p-6 shadow-surface">
+              <h2 className="text-lg font-semibold text-foreground">Active Deliveries</h2>
+              <div className="mt-4 divide-y divide-separator">
+                {activeDeliveries.map((job) => (
+                  <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">
+                        Delivery #{job.id.slice(0, 8)} · {job.status.replace(/_/g, ' ').toUpperCase()}
+                      </p>
+                      <p className="text-xs text-muted">
+                        Payout: {formatCurrency(job.payoutAmount, job.currency)}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {job.status === 'accepted' ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onPress={async () => {
+                            try {
+                              await driverApi.post(`/partners/deliveries/${job.id}/arrived-at-merchant`);
+                              setStatusMessage('Marked arrived at store.');
+                              await loadData();
+                            } catch (err) {
+                              appToast.danger('Update failed', err instanceof Error ? err.message : 'Error');
+                            }
+                          }}
+                        >
+                          Arrived at Store
+                        </Button>
+                      ) : null}
+                      {job.status === 'accepted' || job.status === 'arrived_at_merchant' ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onPress={async () => {
+                            try {
+                              await driverApi.post(`/partners/deliveries/${job.id}/pickup`);
+                              setStatusMessage('Order marked picked up!');
+                              await loadData();
+                            } catch (err) {
+                              appToast.danger('Pickup failed', err instanceof Error ? err.message : 'Error');
+                            }
+                          }}
+                        >
+                          Confirm Pickup
+                        </Button>
+                      ) : null}
+                      {job.status === 'picked_up' ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onPress={async () => {
+                            try {
+                              await driverApi.post(`/partners/deliveries/${job.id}/arrived-at-customer`);
+                              setStatusMessage('Customer notified of arrival.');
+                              await loadData();
+                            } catch (err) {
+                              appToast.danger('Update failed', err instanceof Error ? err.message : 'Error');
+                            }
+                          }}
+                        >
+                          Arrived at Customer
+                        </Button>
+                      ) : null}
+                      {job.status === 'picked_up' || job.status === 'arrived_at_customer' ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onPress={async () => {
+                            try {
+                              await driverApi.post(`/partners/deliveries/${job.id}/complete`, {});
+                              setStatusMessage('Delivery completed!');
+                              await loadData();
+                            } catch (err) {
+                              appToast.danger('Completion failed', err instanceof Error ? err.message : 'Error');
+                            }
+                          }}
+                        >
+                          Complete Delivery
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onPress={async () => {
-                      await driverApi.post(`/partners/deliveries/${job.id}/accept`);
-                      setStatusMessage('Delivery job accepted!');
-                      await loadData();
-                    }}
-                  >
-                    Accept Job
-                  </Button>
-                </div>
-              ))
-            )}
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
+            <h2 className="text-lg font-semibold text-foreground">Available Delivery Jobs</h2>
+            <div className="mt-4 divide-y divide-separator">
+              {deliveryJobs.length === 0 ? (
+                <p className="py-4 text-sm text-muted">No pending delivery jobs right now.</p>
+              ) : (
+                deliveryJobs.map((job) => (
+                  <div key={job.id} className="flex items-center justify-between py-3">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">
+                        Delivery #{job.id.slice(0, 8)} · {formatDistanceKm(job.estimatedDistanceKm)}
+                      </p>
+                      <p className="text-xs text-muted">
+                        Payout: {formatCurrency(job.payoutAmount, job.currency)}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onPress={async () => {
+                        try {
+                          await driverApi.post(`/partners/deliveries/${job.id}/accept`);
+                          setStatusMessage('Delivery job accepted!');
+                          await loadData();
+                        } catch (err) {
+                          appToast.danger('Accept failed', err instanceof Error ? err.message : 'Error');
+                        }
+                      }}
+                    >
+                      Accept Job
+                    </Button>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       ) : null}
 
       {activeNav === 'rides' ? (
-        <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
-          <h2 className="text-lg font-semibold text-foreground">Passenger Ride Requests</h2>
-          <div className="mt-4 divide-y divide-separator">
-            {rideRequests.length === 0 ? (
-              <p className="py-4 text-sm text-muted">No active passenger ride requests.</p>
-            ) : (
-              rideRequests.map((ride) => (
-                <div key={ride.id} className="flex items-center justify-between py-3">
-                  <div>
-                    <p className="text-sm font-medium text-foreground">
-                      {ride.pickupAddress} → {ride.dropoffAddress}
-                    </p>
-                    <p className="text-xs text-muted">
-                      {formatDistanceKm(ride.estimatedDistanceKm)} · Est.{' '}
-                      {formatCurrency(ride.estimatedFare, ride.currency)}
-                    </p>
-                  </div>
+        <div className="space-y-4">
+          {activeTrip ? (
+            <div className="rounded-2xl border border-accent/40 bg-surface p-6 shadow-surface">
+              <h2 className="text-lg font-semibold text-foreground">
+                Active Ride · {activeTrip.status.replace(/_/g, ' ').toUpperCase()}
+              </h2>
+              <p className="mt-1 text-sm text-foreground">
+                {activeTrip.pickupAddress} → {activeTrip.dropoffAddress}
+              </p>
+              <p className="text-xs text-muted">
+                Est. {formatCurrency(activeTrip.estimatedFare, activeTrip.currency)}
+              </p>
+              <div className="mt-4 flex flex-wrap items-end gap-2">
+                {activeTrip.status !== 'in_progress' ? (
+                  <>
+                    {activeTrip.status !== 'partner_arrived' ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onPress={async () => {
+                          try {
+                            await driverApi.post(`/rides/trips/${activeTrip.id}/arrived`);
+                            setStatusMessage('Passenger notified of arrival.');
+                            await loadData();
+                          } catch (err) {
+                            appToast.danger('Update failed', err instanceof Error ? err.message : 'Error');
+                          }
+                        }}
+                      >
+                        Arrived at Pickup
+                      </Button>
+                    ) : null}
+                    <div className="w-40">
+                      <AppInput
+                        name="startPin"
+                        label="Start PIN"
+                        placeholder="4-digit PIN"
+                        value={startPin}
+                        onChange={setStartPin}
+                      />
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onPress={async () => {
+                        try {
+                          await driverApi.post(`/rides/trips/${activeTrip.id}/start`, {
+                            startPin: startPin.trim(),
+                          });
+                          setStartPin('');
+                          setStatusMessage('Ride started!');
+                          await loadData();
+                        } catch (err) {
+                          appToast.danger('Start failed', err instanceof Error ? err.message : 'Error');
+                        }
+                      }}
+                    >
+                      Start Ride
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger-soft"
+                      onPress={async () => {
+                        try {
+                          await driverApi.post(`/rides/trips/${activeTrip.id}/cancel`, {
+                            reason: 'Cancelled by driver',
+                          });
+                          setStatusMessage('Ride cancelled.');
+                          await loadData();
+                        } catch (err) {
+                          appToast.danger('Cancel failed', err instanceof Error ? err.message : 'Error');
+                        }
+                      }}
+                    >
+                      Cancel Ride
+                    </Button>
+                  </>
+                ) : (
                   <Button
                     size="sm"
                     variant="primary"
                     onPress={async () => {
-                      await driverApi.post(`/rides/${ride.id}/accept`);
-                      setStatusMessage('Ride request accepted!');
-                      await loadData();
+                      try {
+                        await driverApi.post(`/rides/trips/${activeTrip.id}/complete`, {});
+                        setStatusMessage('Ride completed!');
+                        await loadData();
+                      } catch (err) {
+                        appToast.danger('Complete failed', err instanceof Error ? err.message : 'Error');
+                      }
                     }}
                   >
-                    Accept Ride
+                    Complete Ride
                   </Button>
-                </div>
-              ))
-            )}
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
+            <h2 className="text-lg font-semibold text-foreground">Passenger Ride Requests</h2>
+            <div className="mt-4 divide-y divide-separator">
+              {rideRequests.length === 0 ? (
+                <p className="py-4 text-sm text-muted">No active passenger ride requests.</p>
+              ) : (
+                rideRequests.map((ride) => (
+                  <div key={ride.id} className="flex items-center justify-between py-3">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">
+                        {ride.pickupAddress} → {ride.dropoffAddress}
+                      </p>
+                      <p className="text-xs text-muted">
+                        {formatDistanceKm(ride.estimatedDistanceKm)} · Est.{' '}
+                        {formatCurrency(ride.estimatedFare, ride.currency)}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      isDisabled={Boolean(activeTrip)}
+                      onPress={async () => {
+                        try {
+                          await driverApi.post(`/rides/${ride.id}/accept`);
+                          setStatusMessage('Ride request accepted!');
+                          await loadData();
+                        } catch (err) {
+                          appToast.danger('Accept failed', err instanceof Error ? err.message : 'Error');
+                        }
+                      }}
+                    >
+                      Accept Ride
+                    </Button>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       ) : null}
