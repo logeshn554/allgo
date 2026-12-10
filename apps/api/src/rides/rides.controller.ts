@@ -20,6 +20,7 @@ import {
   eq,
   getDb,
   inAppNotifications,
+  inArray,
   mobilityPartnerProfiles,
   orderBundles,
   orders,
@@ -71,6 +72,28 @@ const safetyEventSchema = z.object({
   longitude: z.number().min(-180).max(180).optional(),
   notes: z.string().max(500).optional(),
 });
+
+const ACTIVE_RIDE_STATUSES = [
+  RIDE_STATUSES.REQUESTED,
+  RIDE_STATUSES.HANDOFF_OFFERED,
+  RIDE_STATUSES.SEARCHING_PARTNER,
+  RIDE_STATUSES.PARTNER_ASSIGNED,
+  RIDE_STATUSES.PARTNER_ARRIVING,
+  RIDE_STATUSES.PARTNER_ARRIVED,
+  RIDE_STATUSES.IN_PROGRESS,
+] as const;
+
+export function computeRideCancellationFee(status: string, estimatedFare: string): number {
+  if (
+    status === RIDE_STATUSES.PARTNER_ARRIVING ||
+    status === RIDE_STATUSES.PARTNER_ARRIVED
+  ) {
+    const fare = Number.parseFloat(estimatedFare);
+    const pct = Number.isFinite(fare) ? fare * 0.1 : 25;
+    return Math.round(Math.min(50, Math.max(20, pct)) * 100) / 100;
+  }
+  return 0;
+}
 
 const cancelRideSchema = z.object({
   reason: z.string().min(2).max(300),
@@ -219,6 +242,21 @@ export class RidesController {
       return existing;
     }
 
+    const [activeRequest] = await db
+      .select({ id: rideRequests.id, status: rideRequests.status })
+      .from(rideRequests)
+      .where(
+        and(
+          eq(rideRequests.customerId, customerId),
+          inArray(rideRequests.status, [...ACTIVE_RIDE_STATUSES]),
+        ),
+      )
+      .limit(1);
+
+    if (activeRequest) {
+      throw new BadRequestException('You already have an active ride request');
+    }
+
     const [category] = await db
       .select()
       .from(rideCategories)
@@ -296,6 +334,21 @@ export class RidesController {
     if (existing) {
       assertCustomerOwnership(identity, existing.customerId);
       return existing;
+    }
+
+    const [activeRequest] = await db
+      .select({ id: rideRequests.id, status: rideRequests.status })
+      .from(rideRequests)
+      .where(
+        and(
+          eq(rideRequests.customerId, customerId),
+          inArray(rideRequests.status, [...ACTIVE_RIDE_STATUSES]),
+        ),
+      )
+      .limit(1);
+
+    if (activeRequest) {
+      throw new BadRequestException('You already have an active ride request');
     }
 
     const [job] = await db
@@ -912,22 +965,100 @@ export class RidesController {
     }
     assertCustomerOwnership(identity, reqRow.customerId);
 
-    return db.transaction(async (tx) => {
-      const [updated] = await tx
+    if (!canTransitionRideStatus(reqRow.status as RideStatus, RIDE_STATUSES.CANCELLED_BY_CUSTOMER)) {
+      throw new BadRequestException(`Ride cannot be cancelled from status "${reqRow.status}"`);
+    }
+
+    const cancellationFee = computeRideCancellationFee(reqRow.status, reqRow.estimatedFare);
+
+    const { updated, trip } = await db.transaction(async (tx) => {
+      const [existingCancel] = await tx
+        .select({ id: rideCancellations.id })
+        .from(rideCancellations)
+        .where(eq(rideCancellations.rideRequestId, reqRow.id))
+        .limit(1);
+
+      if (existingCancel) {
+        throw new BadRequestException('Ride request has already been cancelled');
+      }
+
+      const [cancelledReq] = await tx
         .update(rideRequests)
         .set({ status: RIDE_STATUSES.CANCELLED_BY_CUSTOMER })
-        .where(eq(rideRequests.id, reqRow.id))
+        .where(and(eq(rideRequests.id, reqRow.id), eq(rideRequests.status, reqRow.status)))
         .returning();
+
+      if (!cancelledReq) {
+        throw new BadRequestException('Ride status changed concurrently; please refresh');
+      }
+
+      const [tripRow] = await tx
+        .select()
+        .from(rideTrips)
+        .where(eq(rideTrips.rideRequestId, reqRow.id))
+        .limit(1);
+
+      if (tripRow) {
+        if (
+          !canTransitionRideStatus(tripRow.status as RideStatus, RIDE_STATUSES.CANCELLED_BY_CUSTOMER)
+        ) {
+          throw new BadRequestException(
+            `Ride trip cannot be cancelled from status "${tripRow.status}"`,
+          );
+        }
+        await tx
+          .update(rideTrips)
+          .set({ status: RIDE_STATUSES.CANCELLED_BY_CUSTOMER })
+          .where(eq(rideTrips.id, tripRow.id));
+
+        await tx.insert(rideStatusHistory).values({
+          rideTripId: tripRow.id,
+          fromStatus: tripRow.status,
+          toStatus: RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+          changedByUserId: identity.userId,
+        });
+      }
 
       await tx.insert(rideCancellations).values({
         rideRequestId: reqRow.id,
         cancelledByRole: 'customer',
         reason: body.reason,
-        cancellationFee: '0.00',
+        cancellationFee: toMoneyString(cancellationFee),
       });
 
-      return updated;
+      return { updated: cancelledReq, trip: tripRow ?? null };
     });
+
+    if (trip?.partnerId) {
+      try {
+        const [partner] = await db
+          .select({ userId: mobilityPartnerProfiles.userId })
+          .from(mobilityPartnerProfiles)
+          .where(eq(mobilityPartnerProfiles.id, trip.partnerId))
+          .limit(1);
+        if (partner) {
+          await this.realtime.notifyUser({
+            userId: partner.userId,
+            appId: APP_IDS.DRIVER,
+            eventType: 'ride.cancelled',
+            title: 'Ride Cancelled by Customer',
+            body: body.reason ? `Cancelled: ${body.reason}` : 'Customer cancelled the ride.',
+            payload: {
+              rideRequestId: updated.id,
+              tripId: trip.id,
+              cancellationFee: toMoneyString(cancellationFee),
+            },
+          });
+        }
+      } catch {
+        // Post-commit notification failure must not fail cancellation.
+      }
+    }
+
+    return {
+      ...updated,
+      cancellationFee: toMoneyString(cancellationFee),
+    };
   }
 
   @Post('trips/:tripId/safety-event')
