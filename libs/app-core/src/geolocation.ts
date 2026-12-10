@@ -172,3 +172,24 @@ export async function detectCurrentLocation(): Promise<GeocodedLocation | null> 
     displayName: `${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)}`,
   };
 }
+
+export async function searchAddressSuggestions(
+  query: string,
+  limit = 5,
+): Promise<GeocodedLocation[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 3) return [];
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=${Math.min(8, Math.max(1, limit))}&q=${encodeURIComponent(trimmed)}`,
+      { headers: { Accept: 'application/json' } },
+    );
+    if (!res.ok) return [];
+    const rows = (await res.json()) as NominatimResult[];
+    return rows
+      .map((row) => parseNominatimResult(row))
+      .filter((item): item is GeocodedLocation => item !== null);
+  } catch {
+    return [];
+  }
+}

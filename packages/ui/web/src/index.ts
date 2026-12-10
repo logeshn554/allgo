@@ -11,5 +11,6 @@ export {
   isValidGeoPoint,
   resolveCoordinatesFromAddress,
   reverseGeocode,
+  searchAddressSuggestions,
   type GeocodedLocation,
 } from '@org/app-core';

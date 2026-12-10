@@ -14,6 +14,9 @@ import {
   DELIVERY_JOB_STATUSES,
   detectCurrentLocation,
   geocodeAddress,
+  reverseGeocode,
+  searchAddressSuggestions,
+  type GeocodedLocation,
   formatRideEstimateSummary,
   getDeliveryStatusLabel,
   getRideStatusLabel,
@@ -35,6 +38,7 @@ export function LocationPicker({
 }: LocationPickerProps) {
   const [text, setText] = useState(address);
   const [searching, setSearching] = useState(false);
+  const [suggestions, setSuggestions] = useState<GeocodedLocation[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -53,31 +57,41 @@ export function LocationPicker({
     setSearching(true);
     setSearchError(null);
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(trimmed)}`,
-      );
-      if (!res.ok) {
-        setSearchError('Location search is temporarily unavailable.');
+      const results = await searchAddressSuggestions(trimmed, 5);
+      if (results.length === 0) {
+        setSearchError('No matching address found. Try a nearby landmark or city.');
+        setSuggestions([]);
         return;
       }
-      const rows = (await res.json()) as Array<{
-        lat?: string;
-        lon?: string;
-        display_name?: string;
-      }>;
-      const lat = Number(rows[0]?.lat);
-      const lng = Number(rows[0]?.lon);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-        setSearchError('No matching address found.');
-        return;
-      }
-      const resolved = rows[0]?.display_name || trimmed;
-      setText(resolved);
-      onChange({ latitude: lat, longitude: lng }, resolved);
+      setSuggestions(results);
+      const first = results[0];
+      setText(first.displayName);
+      onChange({ latitude: first.latitude, longitude: first.longitude }, first.displayName);
     } catch {
       setSearchError('Unable to reach geocoding service.');
     } finally {
       setSearching(false);
+    }
+  };
+
+  const handleSelectSuggestion = (item: GeocodedLocation) => {
+    setText(item.displayName);
+    setSuggestions([]);
+    setSearchError(null);
+    onChange({ latitude: item.latitude, longitude: item.longitude }, item.displayName);
+  };
+
+  const handleNudgePin = async (dLat: number, dLng: number) => {
+    if (!value) return;
+    const nextPoint = {
+      latitude: Number((value.latitude + dLat).toFixed(6)),
+      longitude: Number((value.longitude + dLng).toFixed(6)),
+    };
+    onChange(nextPoint, text || 'Pinned Location');
+    const rev = await reverseGeocode(nextPoint);
+    if (rev) {
+      setText(rev.displayName);
+      onChange(nextPoint, rev.displayName);
     }
   };
 
@@ -94,7 +108,7 @@ export function LocationPicker({
               onChange(value, next);
             }
           }}
-          placeholder="Search street, landmark, or city"
+          placeholder="Search street, landmark, or area..."
           aria-label="Location address"
           className="min-w-0 flex-1"
         />
@@ -105,7 +119,7 @@ export function LocationPicker({
           isDisabled={text.trim().length < 3}
           onPress={() => void handleGeocode()}
         >
-          Find
+          Find on Map
         </AppButton>
         <AppButton
           size="sm"
@@ -117,9 +131,43 @@ export function LocationPicker({
           Use Current GPS
         </AppButton>
       </div>
+      {suggestions.length > 1 ? (
+        <div className="divide-y divide-separator rounded-xl border border-border bg-surface shadow-sm">
+          {suggestions.map((item) => (
+            <button
+              key={`${item.latitude}-${item.longitude}`}
+              type="button"
+              onClick={() => handleSelectSuggestion(item)}
+              className="flex w-full items-start justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-surface-secondary"
+            >
+              <span className="line-clamp-2 font-medium text-foreground">{item.displayName}</span>
+              <span className="shrink-0 font-mono text-[10px] text-muted">Pin</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       {searchError ? <p className="text-xs text-danger">{searchError}</p> : null}
       {value ? (
-        <MapPreview point={value} label={text.trim() || 'Selected Location'} compact />
+        <div className="space-y-2">
+          <MapPreview point={value} label={text.trim() || 'Selected Location'} compact />
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-secondary px-3 py-1.5 text-[11px] text-muted">
+            <span>Fine-tune map pin:</span>
+            <div className="flex items-center gap-1">
+              <AppButton size="sm" variant="ghost" onPress={() => void handleNudgePin(0.0008, 0)}>
+                N
+              </AppButton>
+              <AppButton size="sm" variant="ghost" onPress={() => void handleNudgePin(-0.0008, 0)}>
+                S
+              </AppButton>
+              <AppButton size="sm" variant="ghost" onPress={() => void handleNudgePin(0, -0.0008)}>
+                W
+              </AppButton>
+              <AppButton size="sm" variant="ghost" onPress={() => void handleNudgePin(0, 0.0008)}>
+                E
+              </AppButton>
+            </div>
+          </div>
+        </div>
       ) : (
         <p className="text-xs text-muted">No location pinned yet. Search or use GPS.</p>
       )}
