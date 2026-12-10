@@ -6,6 +6,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -54,7 +55,7 @@ const updateInventorySchema = z.object({
 @Controller('catalog')
 export class CatalogController {
   @Get('stores/:storeId/items')
-  async listStoreItems(@Param('storeId') storeId: string) {
+  async listStoreItems(@Param('storeId', ParseUUIDPipe) storeId: string) {
     const db = getDb();
     return db
       .select({
@@ -75,7 +76,7 @@ export class CatalogController {
   }
 
   @Get('items/:itemId')
-  async getItemById(@Param('itemId') itemId: string) {
+  async getItemById(@Param('itemId', ParseUUIDPipe) itemId: string) {
     const db = getDb();
     const [row] = await db
       .select({
@@ -167,7 +168,7 @@ export class CatalogController {
   @ApiCookieAuth('allgo.session_token')
   async updateInventory(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('itemId') itemId: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
     @Body(new ZodValidationPipe(updateInventorySchema))
     body: z.infer<typeof updateInventorySchema>,
   ) {
@@ -217,7 +218,7 @@ export class CatalogController {
   }
 
   @Get('stores/:storeId/categories')
-  async listStoreCategories(@Param('storeId') storeId: string) {
+  async listStoreCategories(@Param('storeId', ParseUUIDPipe) storeId: string) {
     const db = getDb();
     return db
       .select()
@@ -267,7 +268,7 @@ export class CatalogController {
   @ApiCookieAuth('allgo.session_token')
   async updateItem(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('itemId') itemId: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
     @Body(new ZodValidationPipe(updateCatalogItemSchema))
     body: z.infer<typeof updateCatalogItemSchema>,
   ) {
@@ -321,7 +322,7 @@ export class CatalogController {
   @ApiCookieAuth('allgo.session_token')
   async deleteItem(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('itemId') itemId: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
   ) {
     const db = getDb();
     const [item] = await db
@@ -358,7 +359,7 @@ export class CatalogController {
   @ApiCookieAuth('allgo.session_token')
   async createVariant(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('itemId') itemId: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
     @Body(new ZodValidationPipe(createProductVariantSchema))
     body: z.infer<typeof createProductVariantSchema>,
   ) {
@@ -416,7 +417,7 @@ export class CatalogController {
   @ApiCookieAuth('allgo.session_token')
   async addImage(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('itemId') itemId: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
     @Body(new ZodValidationPipe(addProductImageSchema))
     body: z.infer<typeof addProductImageSchema>,
   ) {
@@ -455,7 +456,7 @@ export class CatalogController {
   }
 
   @Get('stores/:storeId/menus')
-  async listStoreMenus(@Param('storeId') storeId: string) {
+  async listStoreMenus(@Param('storeId', ParseUUIDPipe) storeId: string) {
     const db = getDb();
     return db
       .select()
@@ -510,7 +511,7 @@ export class CatalogController {
   }
 
   @Get('stores/:storeId/offers')
-  async listStoreOffers(@Param('storeId') storeId: string) {
+  async listStoreOffers(@Param('storeId', ParseUUIDPipe) storeId: string) {
     const db = getDb();
     return db
       .select()
@@ -558,7 +559,7 @@ export class CatalogController {
   }
 
   @Get('stores/:storeId/promotions')
-  async listStorePromotions(@Param('storeId') storeId: string) {
+  async listStorePromotions(@Param('storeId', ParseUUIDPipe) storeId: string) {
     const db = getDb();
     return db
       .select()

@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import * as database from '@org/database';
 import * as envModule from '@org/env';
-import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, ParseUUIDPipe, UnauthorizedException } from '@nestjs/common';
 import {
   addProductImageSchema,
   createCatalogCategorySchema,
@@ -925,5 +925,16 @@ describe('Post-commit notification isolation', () => {
     } finally {
       dbSpy.mockRestore();
     }
+  });
+
+  it('ParseUUIDPipe rejects invalid UUID route parameters with BadRequestException', async () => {
+    const pipe = new ParseUUIDPipe();
+    await expect(pipe.transform('not-a-uuid', { type: 'param', data: 'id' })).rejects.toThrow(
+      BadRequestException,
+    );
+    const validUuid = '550e8400-e29b-41d4-a716-446655440000';
+    await expect(
+      pipe.transform(validUuid, { type: 'param', data: 'id' }),
+    ).resolves.toBe(validUuid);
   });
 });

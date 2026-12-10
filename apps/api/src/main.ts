@@ -7,6 +7,7 @@ import { getAuthServer } from '@org/auth';
 import { buildCorsConfig, getServerEnv } from '@org/env';
 import { toNodeHandler } from 'better-auth/node';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import helmet from 'helmet';
 import { AppModule } from './app/app.module';
 import { GlobalExceptionFilter } from './common/http-exception.filter';
 import { ResponseEnvelopeInterceptor } from './common/response.interceptor';
@@ -18,6 +19,8 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     bodyParser: false,
   });
+
+  app.use(helmet());
 
   app.enableCors({
     origin: corsConfig.origins,

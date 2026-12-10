@@ -9,6 +9,7 @@ import {
   Headers,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Req,
@@ -457,7 +458,7 @@ export class OrdersController {
   @Get('cart/:storeId')
   async getCart(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('storeId') storeId: string,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
   ) {
     if (!identity.customerProfile) {
       return { cart: null, items: [] };
@@ -1366,7 +1367,7 @@ export class OrdersController {
   @Get('orders/:orderId')
   async getOrderTrackingDetail(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
   ) {
     const db = getDb();
     const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
@@ -1474,7 +1475,7 @@ export class OrdersController {
   @Get('orders/store/:storeId')
   async listStoreOrders(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('storeId') storeId: string,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
   ) {
     const db = getDb();
     const [store] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
@@ -1498,7 +1499,7 @@ export class OrdersController {
   @Post('orders/:orderId/cancel')
   async cancelCustomerOrder(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body(new ZodValidationPipe(cancelOrderSchema))
     body: z.infer<typeof cancelOrderSchema> = {},
   ) {
@@ -1613,7 +1614,7 @@ export class OrdersController {
   @Patch('orders/:orderId/status')
   async transitionOrderStatus(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body(new ZodValidationPipe(transitionOrderSchema))
     body: z.infer<typeof transitionOrderSchema>,
   ) {
@@ -1709,7 +1710,7 @@ export class OrdersController {
   @Patch('cart/items/:itemId')
   async updateCartItem(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('itemId') itemId: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
     @Body(new ZodValidationPipe(updateCartItemSchema))
     body: z.infer<typeof updateCartItemSchema>,
   ) {
@@ -1746,7 +1747,7 @@ export class OrdersController {
   @Delete('cart/items/:itemId')
   async removeCartItem(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('itemId') itemId: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
   ) {
     const db = getDb();
     const [existing] = await db
@@ -1772,7 +1773,7 @@ export class OrdersController {
   @Post('orders/:orderId/refund')
   async refundOrder(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body(new ZodValidationPipe(createRefundSchema))
     body: z.infer<typeof createRefundSchema>,
   ) {
@@ -1851,7 +1852,7 @@ export class OrdersController {
   @Post('orders/:orderId/review')
   async reviewOrder(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('orderId') orderId: string,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
     @Body(new ZodValidationPipe(createReviewSchema))
     body: z.infer<typeof createReviewSchema>,
   ) {
@@ -2142,7 +2143,7 @@ export class OrdersController {
   @Get('parcels/:id')
   async getParcelById(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     if (!identity.customerProfile) {
       throw new BadRequestException('Customer profile required');
@@ -2180,7 +2181,7 @@ export class OrdersController {
   @Post('parcels/:id/cancel')
   async cancelParcel(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     if (!identity.customerProfile) {
       throw new BadRequestException('Customer profile required');

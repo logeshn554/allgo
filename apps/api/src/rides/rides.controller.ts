@@ -7,6 +7,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -458,7 +459,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async respondToRideHandoff(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('requestId') requestId: string,
+    @Param('requestId', ParseUUIDPipe) requestId: string,
     @Body(new ZodValidationPipe(rideHandoffRespondSchema))
     body: z.infer<typeof rideHandoffRespondSchema>,
   ) {
@@ -580,7 +581,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async acceptRideRequest(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('requestId') requestId: string,
+    @Param('requestId', ParseUUIDPipe) requestId: string,
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -663,7 +664,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async arriveAtPickup(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('tripId') tripId: string,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -718,7 +719,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async startTrip(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('tripId') tripId: string,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
     @Body(new ZodValidationPipe(startRideTripSchema))
     body: z.infer<typeof startRideTripSchema>,
   ) {
@@ -790,7 +791,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async completeTrip(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('tripId') tripId: string,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
     @Body(new ZodValidationPipe(completeRideTripSchema))
     body?: z.infer<typeof completeRideTripSchema>,
   ) {
@@ -949,7 +950,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async cancelRide(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('requestId') requestId: string,
+    @Param('requestId', ParseUUIDPipe) requestId: string,
     @Body(new ZodValidationPipe(cancelRideSchema))
     body: z.infer<typeof cancelRideSchema>,
   ) {
@@ -1067,7 +1068,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async reportSafetyEvent(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('tripId') tripId: string,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
     @Body(new ZodValidationPipe(safetyEventSchema))
     body: z.infer<typeof safetyEventSchema>,
   ) {
@@ -1102,7 +1103,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async getTrip(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('tripId') tripId: string,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
   ): Promise<RideTripSummary> {
     const db = getDb();
     const [trip] = await db.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);

@@ -5,6 +5,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
@@ -173,7 +174,7 @@ export class MerchantsController {
   @Get(':merchantId/stores')
   async listMerchantStores(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
   ) {
     assertMerchantAccess(identity, merchantId, 'merchant:read');
     const db = getDb();
@@ -183,7 +184,7 @@ export class MerchantsController {
   @Post(':merchantId/brands')
   async createBrand(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(createBrandSchema))
     body: z.infer<typeof createBrandSchema>,
   ) {
@@ -206,7 +207,7 @@ export class MerchantsController {
   @Post(':merchantId/stores')
   async createStore(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(createStoreSchema))
     body: z.infer<typeof createStoreSchema>,
   ) {
@@ -248,7 +249,7 @@ export class MerchantsController {
   @Post(':merchantId/staff/invite')
   async inviteStaff(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(inviteMerchantMemberSchema))
     body: z.infer<typeof inviteMerchantMemberSchema>,
   ) {
@@ -352,7 +353,7 @@ export class MerchantsController {
   @Post(':merchantId/documents')
   async uploadDocument(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(uploadMerchantDocumentSchema))
     body: z.infer<typeof uploadMerchantDocumentSchema>,
   ) {
@@ -374,7 +375,7 @@ export class MerchantsController {
   @Put('stores/:storeId/hours')
   async upsertBusinessHours(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('storeId') storeId: string,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
     @Body(new ZodValidationPipe(upsertBusinessHoursSchema))
     body: z.infer<typeof upsertBusinessHoursSchema>,
   ) {
@@ -415,7 +416,7 @@ export class MerchantsController {
   @Put('stores/:storeId/service-areas')
   async upsertServiceAreas(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('storeId') storeId: string,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
     @Body(new ZodValidationPipe(upsertServiceAreasSchema))
     body: z.infer<typeof upsertServiceAreasSchema>,
   ) {
@@ -451,7 +452,7 @@ export class MerchantsController {
   @Post(':merchantId/content')
   async createContent(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(createMerchantContentSchema))
     body: z.infer<typeof createMerchantContentSchema>,
   ) {
@@ -473,7 +474,7 @@ export class MerchantsController {
   @Patch('stores/:storeId/status')
   async toggleStoreStatus(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('storeId') storeId: string,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
     @Body(new ZodValidationPipe(z.object({ isOpen: z.boolean() })))
     body: { isOpen: boolean },
   ) {

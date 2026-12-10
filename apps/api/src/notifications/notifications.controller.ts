@@ -1,4 +1,13 @@
-import { Controller, Get, Param, Patch, Sse, UseGuards, type MessageEvent } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Sse,
+  UseGuards,
+  type MessageEvent,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { and, desc, eq, getDb, inAppNotifications } from '@org/database';
 import type { AuthenticatedIdentity } from '@org/types';
@@ -26,7 +35,7 @@ export class NotificationsController {
   }
 
   @Patch(':id/read')
-  async markAsRead(@CurrentIdentity() identity: AuthenticatedIdentity, @Param('id') id: string) {
+  async markAsRead(@CurrentIdentity() identity: AuthenticatedIdentity, @Param('id', ParseUUIDPipe) id: string) {
     const db = getDb();
     const [updated] = await db
       .update(inAppNotifications)

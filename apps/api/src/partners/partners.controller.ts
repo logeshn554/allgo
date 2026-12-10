@@ -6,6 +6,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -370,7 +371,7 @@ export class PartnersController {
   @Post('deliveries/:jobId/accept')
   async acceptDeliveryJob(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('jobId') jobId: string,
+    @Param('jobId', ParseUUIDPipe) jobId: string,
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -463,7 +464,7 @@ export class PartnersController {
   @Post('deliveries/:jobId/arrived-at-merchant')
   async arrivedAtMerchant(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('jobId') jobId: string,
+    @Param('jobId', ParseUUIDPipe) jobId: string,
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -525,7 +526,7 @@ export class PartnersController {
   @Post('deliveries/:jobId/pickup')
   async pickupDeliveryJob(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('jobId') jobId: string,
+    @Param('jobId', ParseUUIDPipe) jobId: string,
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -610,7 +611,7 @@ export class PartnersController {
   @Post('deliveries/:jobId/arrived-at-customer')
   async arrivedAtCustomer(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('jobId') jobId: string,
+    @Param('jobId', ParseUUIDPipe) jobId: string,
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -684,7 +685,7 @@ export class PartnersController {
   @Post('deliveries/:jobId/complete')
   async completeDeliveryJob(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('jobId') jobId: string,
+    @Param('jobId', ParseUUIDPipe) jobId: string,
     @Body(new ZodValidationPipe(deliveryProofSchema))
     body: z.infer<typeof deliveryProofSchema>,
   ) {
@@ -847,7 +848,7 @@ export class PartnersController {
   @Get('deliveries/:jobId/stops')
   async listDeliveryStops(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('jobId') jobId: string,
+    @Param('jobId', ParseUUIDPipe) jobId: string,
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -868,8 +869,8 @@ export class PartnersController {
   @Post('deliveries/:jobId/stops/:stopId/complete')
   async completeDeliveryStop(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('jobId') jobId: string,
-    @Param('stopId') stopId: string,
+    @Param('jobId', ParseUUIDPipe) jobId: string,
+    @Param('stopId', ParseUUIDPipe) stopId: string,
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -961,7 +962,7 @@ export class PartnersController {
   @Get('deliveries/:jobId/ride-eligibility')
   async getRideHandoffEligibility(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('jobId') jobId: string,
+    @Param('jobId', ParseUUIDPipe) jobId: string,
   ) {
     const db = getDb();
     const [job] = await db.select().from(deliveryJobs).where(eq(deliveryJobs.id, jobId)).limit(1);

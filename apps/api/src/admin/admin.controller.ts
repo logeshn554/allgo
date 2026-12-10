@@ -7,6 +7,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
@@ -698,7 +699,7 @@ export class AdminController {
   @RequirePlatformPermission('merchants:verify')
   async verifyMerchant(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(verifyEntitySchema))
     body: z.infer<typeof verifyEntitySchema>,
   ) {
@@ -754,7 +755,7 @@ export class AdminController {
   @RequirePlatformPermission('partners:verify')
   async verifyPartner(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('partnerId') partnerId: string,
+    @Param('partnerId', ParseUUIDPipe) partnerId: string,
     @Body(new ZodValidationPipe(verifyEntitySchema))
     body: z.infer<typeof verifyEntitySchema>,
   ) {
@@ -894,7 +895,7 @@ export class AdminController {
   @RequirePlatformPermission('partners:payouts:manage')
   async processPayout(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('payoutId') payoutId: string,
+    @Param('payoutId', ParseUUIDPipe) payoutId: string,
     @Body(new ZodValidationPipe(processPayoutSchema))
     body: z.infer<typeof processPayoutSchema>,
   ) {

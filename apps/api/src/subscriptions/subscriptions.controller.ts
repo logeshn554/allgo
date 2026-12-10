@@ -7,6 +7,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -133,7 +134,7 @@ export class SubscriptionsController {
   @ApiCookieAuth('allgo.session_token')
   async unfollowBusiness(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('subscriptionId') subscriptionId: string,
+    @Param('subscriptionId', ParseUUIDPipe) subscriptionId: string,
   ) {
     if (!identity.customerProfile) {
       throw new BadRequestException('Customer profile required');
@@ -162,7 +163,7 @@ export class SubscriptionsController {
   @ApiCookieAuth('allgo.session_token')
   async subscribeMerchantPlan(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(merchantPlanSubscribeSchema))
     body: z.infer<typeof merchantPlanSubscribeSchema>,
   ) {

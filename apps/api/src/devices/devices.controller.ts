@@ -6,6 +6,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -83,7 +84,7 @@ export class DevicesController {
   @Delete('sessions/:sessionId')
   async revokeSession(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('sessionId') sessionId: string,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
   ) {
     const db = getDb();
     const deleted = await db
