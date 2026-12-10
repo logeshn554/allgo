@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
@@ -13,7 +13,9 @@ export default function CustomerExploreOrdersScreen() {
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [hasMore, setHasMore] = useState(false);
+  const [reviewedOrderIds, setReviewedOrderIds] = useState<Set<string>>(new Set());
 
   const fetchOrders = useCallback(
     async (offset: number, append: boolean) => {
@@ -48,7 +50,20 @@ export default function CustomerExploreOrdersScreen() {
   }
 
   return (
-    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4 pb-8">
+    <ScrollView
+      className="flex-1 bg-background"
+      contentContainerClassName="gap-4 p-4 pb-8"
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={async () => {
+            setRefreshing(true);
+            await fetchOrders(0, false);
+            setRefreshing(false);
+          }}
+        />
+      }
+    >
       <Text className="text-lg font-semibold text-foreground">Your Orders</Text>
       {orders.length === 0 ? (
         <AppEmptyState
@@ -60,7 +75,7 @@ export default function CustomerExploreOrdersScreen() {
           {orders.map((order) => (
             <View key={order.id} className="gap-2">
               <OrderCard order={order} onSelect={(id) => router.push(`/orders/${id}`)} />
-              {order.status === 'delivered' ? (
+              {order.status === 'delivered' && !reviewedOrderIds.has(order.id) ? (
                 <OrderReviewPrompt
                   onSubmit={async (rating, comment) => {
                     try {
@@ -68,11 +83,16 @@ export default function CustomerExploreOrdersScreen() {
                         method: 'POST',
                         body: JSON.stringify({ rating, comment }),
                       });
+                      setReviewedOrderIds((prev) => new Set(prev).add(order.id));
                       showToast({ title: 'Review submitted', tone: 'success' });
                     } catch (err) {
+                      const msg = err instanceof Error ? err.message : 'Unable to submit review';
+                      if (msg.toLowerCase().includes('already been reviewed')) {
+                        setReviewedOrderIds((prev) => new Set(prev).add(order.id));
+                      }
                       showToast({
                         title: 'Review failed',
-                        description: err instanceof Error ? err.message : 'Unable to submit review',
+                        description: msg,
                         tone: 'danger',
                       });
                     }
