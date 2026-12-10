@@ -45,7 +45,7 @@ export function ToastHost({ children }: { children: ReactNode }) {
                     ? 'border-danger/40 bg-danger/10'
                     : t.tone === 'success'
                       ? 'border-success/40 bg-success/10'
-                      : 'border-divider bg-surface'
+                      : 'border-border bg-surface'
                 }`}
               >
                 <Text className="text-sm font-semibold text-foreground">{t.title}</Text>

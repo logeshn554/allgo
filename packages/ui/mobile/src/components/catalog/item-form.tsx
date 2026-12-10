@@ -34,7 +34,7 @@ export function ItemForm({ initialValues, onSubmit, isSubmitting = false }: Item
           value={name}
           onChangeText={setName}
           placeholder="Masala Dosa"
-          className="border-divider min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
       </View>
       <View className="flex-row gap-2">
@@ -43,14 +43,14 @@ export function ItemForm({ initialValues, onSubmit, isSubmitting = false }: Item
           onChangeText={setPrice}
           keyboardType="numeric"
           placeholder="Price (INR)"
-          className="border-divider min-h-11 flex-1 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          className="border-border min-h-11 flex-1 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
         <TextInput
           value={stockQuantity}
           onChangeText={setStockQuantity}
           keyboardType="numeric"
           placeholder="Stock"
-          className="border-divider min-h-11 w-28 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          className="border-border min-h-11 w-28 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
       </View>
       <SelectField
@@ -68,7 +68,7 @@ export function ItemForm({ initialValues, onSubmit, isSubmitting = false }: Item
         value={description}
         onChangeText={setDescription}
         placeholder="Description (optional)"
-        className="border-divider min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
+        className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
       />
       <Button
         isDisabled={isSubmitting || !name.trim() || !price.trim()}

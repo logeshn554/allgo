@@ -19,7 +19,7 @@ export function NotificationItem({ item, onPress }: NotificationItemProps) {
       onPress={() => onPress?.(item.id)}
       accessibilityRole="button"
       accessibilityLabel={item.title}
-      className={`border-divider min-h-11 gap-1 rounded-2xl border p-3.5 ${
+      className={`border-border min-h-11 gap-1 rounded-2xl border p-3.5 ${
         item.isRead ? 'bg-surface' : 'border-accent/40 bg-accent/10'
       }`}
     >

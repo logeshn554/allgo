@@ -23,7 +23,7 @@ export function FileUpload({
   };
 
   return (
-    <View className="border-divider gap-2 rounded-2xl border border-dashed bg-surface p-4">
+    <View className="border-border gap-2 rounded-2xl border border-dashed bg-surface p-4">
       <Text className="text-sm font-semibold text-foreground">{label}</Text>
       <Text className="text-xs text-muted">
         {value ? `Uploaded: ${value}` : 'No file selected'}

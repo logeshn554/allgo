@@ -10,13 +10,23 @@ export interface DriverInfoCardProps {
 
 export function DriverInfoCard({ name, vehicleLabel, rating = 5 }: DriverInfoCardProps) {
   return (
-    <View className="border-divider flex-row items-center gap-3 rounded-2xl border bg-surface p-4">
-      <Avatar name={name} size="md" />
-      <View className="flex-1 gap-0.5">
-        <Text className="text-sm font-semibold text-foreground">{name}</Text>
-        {vehicleLabel ? <Text className="text-xs text-muted">{vehicleLabel}</Text> : null}
+    <View className="flex-row items-center gap-3.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+      <View className="rounded-full border-2 border-accent/25 p-0.5">
+        <Avatar name={name} size="md" />
       </View>
-      <RatingStars value={rating} />
+      <View className="flex-1 gap-0.5">
+        <Text className="text-base font-bold text-foreground" numberOfLines={1}>
+          {name}
+        </Text>
+        {vehicleLabel ? (
+          <Text className="text-xs font-medium text-muted" numberOfLines={1}>
+            {vehicleLabel}
+          </Text>
+        ) : null}
+      </View>
+      <View className="rounded-full bg-warning/10 px-2.5 py-1">
+        <RatingStars value={rating} />
+      </View>
     </View>
   );
 }

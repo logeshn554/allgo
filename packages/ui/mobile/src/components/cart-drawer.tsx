@@ -6,7 +6,7 @@ import { CartLineItem } from './cart-line-item';
 import { PriceSummary } from './price-summary';
 
 /**
- * Slide-up mobile cart drawer modal.
+ * Slide-up mobile cart drawer modal styled in AllGo rounded-t-3xl sheet language.
  */
 export function CartDrawer({
   isOpen,
@@ -22,9 +22,12 @@ export function CartDrawer({
     <Modal visible={isOpen} animationType="slide" transparent onRequestClose={onClose}>
       <View className="flex-1 justify-end bg-black/50">
         <View className="max-h-[85%] rounded-t-3xl bg-background p-5">
+          <View className="mb-3 items-center">
+            <View className="h-1.5 w-12 rounded-full bg-border" />
+          </View>
           <View className="mb-4 flex-row items-center justify-between">
-            <Text className="text-lg font-semibold text-foreground">Your Cart</Text>
-            <Button size="sm" variant="ghost" onPress={onClose}>
+            <Text className="text-xl font-extrabold text-foreground">Your Cart</Text>
+            <Button size="sm" variant="ghost" className="rounded-full" onPress={onClose}>
               Close
             </Button>
           </View>
@@ -48,8 +51,8 @@ export function CartDrawer({
               </View>
               <PriceSummary summary={summary} />
               <View className="mt-4">
-                <Button isDisabled={isCheckingOut} onPress={onCheckout}>
-                  {isCheckingOut ? 'Checking out...' : 'Checkout'}
+                <Button isDisabled={isCheckingOut} className="rounded-full" onPress={onCheckout}>
+                  {isCheckingOut ? 'Checking out...' : 'Proceed to Checkout →'}
                 </Button>
               </View>
             </ScrollView>

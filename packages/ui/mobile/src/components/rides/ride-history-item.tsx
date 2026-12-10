@@ -14,7 +14,7 @@ export function RideHistoryItem({ trip, onPress }: RideHistoryItemProps) {
       onPress={() => onPress?.(trip.id)}
       accessibilityRole="button"
       accessibilityLabel={`Ride from ${trip.pickupAddress} to ${trip.dropoffAddress}`}
-      className="border-divider min-h-11 gap-1.5 rounded-2xl border bg-surface p-4"
+      className="border-border min-h-11 gap-1.5 rounded-3xl border bg-surface shadow-sm p-4"
     >
       <View className="flex-row items-center justify-between gap-2">
         <StatusBadge kind="ride" status={trip.status} />

@@ -30,7 +30,7 @@ export function AddressPicker({ addresses, selectedId, onSelect, onAddNew }: Add
                 key={address.id}
                 onPress={() => onSelect(address.id)}
                 className={`rounded-xl border p-3.5 ${
-                  isSelected ? 'border-accent bg-accent/10' : 'border-divider bg-surface'
+                  isSelected ? 'border-accent bg-accent/10' : 'border-border bg-surface'
                 }`}
               >
                 <View className="flex-row items-center justify-between">

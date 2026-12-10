@@ -24,7 +24,7 @@ export function CategoryChips({ categories, selectedId, onSelect }: CategoryChip
             accessibilityState={{ selected }}
             accessibilityLabel={cat.label}
             className={`mr-2 min-h-10 justify-center rounded-full border px-4 ${
-              selected ? 'border-accent bg-accent' : 'border-divider bg-surface'
+              selected ? 'border-accent bg-accent' : 'border-border bg-surface'
             }`}
           >
             <Text className={`text-xs font-semibold ${selected ? 'text-white' : 'text-foreground'}`}>

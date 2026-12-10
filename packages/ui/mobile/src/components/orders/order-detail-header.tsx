@@ -9,7 +9,7 @@ export interface OrderDetailHeaderProps {
 
 export function OrderDetailHeader({ order }: OrderDetailHeaderProps) {
   return (
-    <View className="border-divider flex-row items-center justify-between gap-3 rounded-2xl border bg-surface p-4">
+    <View className="border-border flex-row items-center justify-between gap-3 rounded-3xl border bg-surface shadow-sm p-4">
       <View className="gap-1">
         <Text className="text-base font-bold text-foreground">#{order.orderNumber}</Text>
         <StatusBadge kind="order" status={order.status} />

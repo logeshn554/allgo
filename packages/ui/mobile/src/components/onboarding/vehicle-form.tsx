@@ -46,7 +46,7 @@ export function VehicleForm({ initialValues, onSubmit, isSubmitting = false }: V
           value={make}
           onChangeText={setMake}
           placeholder="Honda"
-          className="border-divider min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
       </View>
       <View className="gap-1">
@@ -55,7 +55,7 @@ export function VehicleForm({ initialValues, onSubmit, isSubmitting = false }: V
           value={model}
           onChangeText={setModel}
           placeholder="Activa 6G"
-          className="border-divider min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
       </View>
       <View className="gap-1">
@@ -64,7 +64,7 @@ export function VehicleForm({ initialValues, onSubmit, isSubmitting = false }: V
           value={registrationNumber}
           onChangeText={setRegistrationNumber}
           placeholder="KA01AB1234"
-          className="border-divider min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
       </View>
       <Button

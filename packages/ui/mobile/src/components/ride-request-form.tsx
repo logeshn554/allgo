@@ -16,7 +16,7 @@ export function RideRequestForm({
   isEstimating = false,
 }: RideRequestFormProps) {
   return (
-    <View className="border-divider gap-4 rounded-2xl border bg-surface p-4">
+    <View className="border-border gap-4 rounded-3xl border bg-surface shadow-sm p-4">
       <View className="gap-1.5">
         <Text className="text-xs font-semibold tracking-wide text-muted uppercase">Pickup</Text>
         <LocationPicker
@@ -44,7 +44,7 @@ export function RideRequestForm({
           {categories.map((cat) => (
             <View
               key={cat.id}
-              className="border-divider rounded-full border bg-background px-3 py-1"
+              className="border-border rounded-full border bg-background px-3 py-1"
             >
               <Text className="text-xs font-medium text-foreground">{cat.name}</Text>
             </View>

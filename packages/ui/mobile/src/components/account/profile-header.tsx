@@ -17,13 +17,19 @@ export function ProfileHeader({
   verificationStatus,
 }: ProfileHeaderProps) {
   return (
-    <View className="border-divider flex-row items-center gap-3.5 rounded-2xl border bg-surface p-4">
-      <Avatar name={name} uri={avatarUri} size="lg" />
+    <View className="flex-row items-center gap-4 rounded-3xl border border-border bg-surface p-5 shadow-sm">
+      <View className="rounded-full border-2 border-accent/25 p-0.5">
+        <Avatar name={name} uri={avatarUri} size="lg" />
+      </View>
       <View className="flex-1 gap-1">
-        <Text className="text-base font-semibold text-foreground">{name}</Text>
-        {phone ? <Text className="text-xs text-muted">{phone}</Text> : null}
+        <Text className="text-lg font-extrabold text-foreground" numberOfLines={1}>
+          {name}
+        </Text>
+        {phone ? <Text className="text-xs font-medium text-muted">{phone}</Text> : null}
         {verificationStatus ? (
-          <StatusBadge kind="verification" status={verificationStatus} />
+          <View className="mt-1 self-start">
+            <StatusBadge kind="verification" status={verificationStatus} />
+          </View>
         ) : null}
       </View>
     </View>

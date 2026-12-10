@@ -34,7 +34,7 @@ export function Avatar({ name, uri, size = 'md' }: AvatarProps) {
     <View
       accessibilityRole="image"
       accessibilityLabel={`${name} avatar`}
-      className={`${SIZE_CLASSES[size]} border-divider items-center justify-center rounded-full border bg-accent/10`}
+      className={`${SIZE_CLASSES[size]} border-border items-center justify-center rounded-full border bg-accent/10`}
     >
       <Text className="text-sm font-semibold text-accent">{initials || '?'}</Text>
     </View>

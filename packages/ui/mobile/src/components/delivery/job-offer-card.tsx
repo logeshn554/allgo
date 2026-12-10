@@ -18,26 +18,45 @@ export function JobOfferCard({
   onDecline,
 }: JobOfferCardProps) {
   return (
-    <View className="border-accent/40 gap-3 rounded-2xl border bg-surface p-4">
+    <View className="gap-3.5 rounded-3xl border border-accent/35 bg-surface p-4 shadow-sm">
       <View className="flex-row items-center justify-between gap-2">
-        <Text className="text-base font-bold text-foreground">
-          New Delivery • {formatCurrency(job.payoutAmount)}
-        </Text>
+        <View className="gap-0.5">
+          <Text className="text-[11px] font-bold tracking-wider text-accent uppercase">
+            Incoming Delivery Offer
+          </Text>
+          <Text className="text-xl font-extrabold text-foreground">
+            {formatCurrency(job.payoutAmount)}
+          </Text>
+        </View>
         {typeof secondsRemaining === 'number' ? (
-          <AppBadge label={`${secondsRemaining}s`} tone="warning" />
+          <AppBadge label={`${secondsRemaining}s left`} tone="warning" />
         ) : null}
       </View>
-      <Text className="text-xs text-muted">
-        Estimated distance: {job.estimatedDistanceKm.toFixed(1)} km
-      </Text>
-      <View className="flex-row gap-2">
+
+      <View className="flex-row items-center gap-2 rounded-2xl bg-background px-3 py-2">
+        <View className="h-2 w-2 rounded-full bg-accent" />
+        <Text className="text-xs font-medium text-muted">
+          Estimated distance: {job.estimatedDistanceKm.toFixed(1)} km
+        </Text>
+      </View>
+
+      <View className="flex-row gap-2.5">
         {onDecline ? (
-          <Button size="sm" variant="tertiary" onPress={() => onDecline(job.id)}>
+          <Button
+            size="sm"
+            variant="tertiary"
+            className="rounded-full px-4"
+            onPress={() => onDecline(job.id)}
+          >
             Decline
           </Button>
         ) : null}
-        <Button size="sm" onPress={() => onAccept(job.id)} className="flex-1">
-          Accept Offer
+        <Button
+          size="sm"
+          className="flex-1 rounded-full"
+          onPress={() => onAccept(job.id)}
+        >
+          Accept Offer →
         </Button>
       </View>
     </View>

@@ -15,7 +15,7 @@ export function DeliveryTrackingCard({
   etaMinutes,
 }: DeliveryTrackingCardProps) {
   return (
-    <View className="border-divider gap-2 rounded-2xl border bg-surface p-4">
+    <View className="border-border gap-2 rounded-3xl border bg-surface shadow-sm p-4">
       <View className="flex-row items-center justify-between gap-2">
         <Text className="text-sm font-semibold text-foreground">
           {getDeliveryStatusLabel(status)}

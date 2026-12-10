@@ -13,7 +13,7 @@ export function LocationPicker({
   isLocating = false,
 }: LocationPickerProps) {
   return (
-    <View className="border-divider gap-2 rounded-xl border bg-surface p-3.5">
+    <View className="border-border gap-2 rounded-xl border bg-surface p-3.5">
       <TextInput
         value={address ?? ''}
         onChangeText={(text) => {
@@ -22,7 +22,7 @@ export function LocationPicker({
           }
         }}
         placeholder="Enter address or location"
-        className="border-divider rounded-lg border bg-background px-3 py-2 text-sm text-foreground"
+        className="border-border rounded-lg border bg-background px-3 py-2 text-sm text-foreground"
       />
       <View className="flex-row items-center justify-between gap-2">
         <Text className="text-xs text-muted">

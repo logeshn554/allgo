@@ -8,7 +8,7 @@ export interface AddressSummaryProps {
 
 export function AddressSummary({ label, addressLine1, city }: AddressSummaryProps) {
   return (
-    <View className="border-divider gap-0.5 rounded-2xl border bg-surface p-3.5">
+    <View className="border-border gap-0.5 rounded-3xl border bg-surface shadow-sm p-3.5">
       <Text className="text-xs font-semibold tracking-wide text-muted uppercase">{label}</Text>
       <Text className="text-sm text-foreground">{addressLine1}</Text>
       {city ? <Text className="text-xs text-muted">{city}</Text> : null}

@@ -18,20 +18,40 @@ export function MerchantItemRow({
   isAvailable,
   onToggleAvailability,
 }: MerchantItemRowProps) {
+  const isLowStock = stock <= 5;
+
   return (
-    <View className="border-divider flex-row items-center justify-between gap-3 rounded-2xl border bg-surface p-3.5">
-      <View className="flex-1 gap-0.5">
-        <Text className="text-sm font-semibold text-foreground" numberOfLines={1}>
+    <View className="flex-row items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+      <View className="flex-1 gap-1.5">
+        <Text className="text-sm font-bold text-foreground" numberOfLines={1}>
           {name}
         </Text>
-        <View className="flex-row items-center gap-2">
-          <MoneyText amount={price} className="text-xs font-medium text-muted" />
-          <Text className="text-xs text-muted">• Stock: {stock}</Text>
+        <View className="flex-row flex-wrap items-center gap-2">
+          <MoneyText amount={price} className="text-sm font-extrabold text-accent" />
+          <View
+            className={
+              isLowStock
+                ? 'rounded-full bg-warning/15 px-2.5 py-0.5'
+                : 'rounded-full bg-background px-2.5 py-0.5'
+            }
+          >
+            <Text
+              className={
+                isLowStock
+                  ? 'text-[11px] font-semibold text-warning'
+                  : 'text-[11px] font-medium text-muted'
+              }
+            >
+              Stock: {stock}
+            </Text>
+          </View>
         </View>
       </View>
       <Switch
         value={isAvailable}
         onValueChange={(next) => onToggleAvailability(id, next)}
+        trackColor={{ false: '#E8E3FA', true: '#5B33F6' }}
+        thumbColor="#FFFFFF"
         accessibilityLabel={`Toggle availability for ${name}`}
       />
     </View>

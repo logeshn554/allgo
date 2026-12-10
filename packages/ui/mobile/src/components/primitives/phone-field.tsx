@@ -12,18 +12,19 @@ export function PhoneField({
   value,
   onChangeText,
   label = 'Mobile Number',
-  placeholder = '9876543210',
+  placeholder = 'Enter mobile number',
   error,
 }: PhoneFieldProps) {
   return (
     <View className="gap-1.5">
-      <Text className="text-xs font-medium text-muted">{label}</Text>
+      <Text className="text-xs font-semibold text-muted">{label}</Text>
       <View
-        className={`min-h-11 flex-row items-center rounded-xl border bg-surface px-3 ${
-          error ? 'border-danger' : 'border-divider'
+        className={`min-h-12 flex-row items-center rounded-full border bg-background px-4 ${
+          error ? 'border-danger' : 'border-border'
         }`}
       >
-        <Text className="mr-2 text-sm font-semibold text-muted">+91</Text>
+        <Text className="mr-2.5 text-sm font-bold text-foreground">+91</Text>
+        <View className="mr-2.5 h-5 w-px bg-border" />
         <TextInput
           value={value}
           onChangeText={(t) => onChangeText(t.replace(/\D/g, '').slice(0, 10))}
@@ -31,10 +32,10 @@ export function PhoneField({
           maxLength={10}
           placeholder={placeholder}
           accessibilityLabel={label}
-          className="flex-1 py-2 text-sm text-foreground"
+          className="flex-1 py-2.5 text-sm font-medium text-foreground"
         />
       </View>
-      {error ? <Text className="text-xs text-danger">{error}</Text> : null}
+      {error ? <Text className="text-xs font-medium text-danger">{error}</Text> : null}
     </View>
   );
 }

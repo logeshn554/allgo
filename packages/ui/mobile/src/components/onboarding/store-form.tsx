@@ -29,7 +29,7 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
           value={storeName}
           onChangeText={setStoreName}
           placeholder="Store branch name"
-          className="border-divider min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
       </View>
       <View className="gap-1">
@@ -38,7 +38,7 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
           value={addressLine1}
           onChangeText={setAddressLine1}
           placeholder="Street address"
-          className="border-divider min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
       </View>
       <View className="flex-row gap-2">
@@ -46,13 +46,13 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
           value={city}
           onChangeText={setCity}
           placeholder="City"
-          className="border-divider min-h-11 flex-1 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          className="border-border min-h-11 flex-1 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
         <TextInput
           value={postalCode}
           onChangeText={setPostalCode}
           placeholder="Postal code"
-          className="border-divider min-h-11 w-32 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          className="border-border min-h-11 w-32 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
       </View>
       <Button

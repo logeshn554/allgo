@@ -9,13 +9,13 @@ export interface MenuSectionProps {
 
 export function MenuSection({ title, items }: MenuSectionProps) {
   return (
-    <View className="gap-1.5">
+    <View className="gap-2">
       {title ? (
-        <Text className="px-1 text-xs font-semibold tracking-wide text-muted uppercase">
+        <Text className="px-1.5 text-xs font-bold tracking-wider text-muted uppercase">
           {title}
         </Text>
       ) : null}
-      <View className="border-divider overflow-hidden rounded-2xl border bg-surface">
+      <View className="overflow-hidden rounded-3xl border border-border bg-surface shadow-sm">
         {items.map((item, idx) => (
           <View key={item.title}>
             <ListRow {...item} />

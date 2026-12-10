@@ -14,7 +14,7 @@ export function BottomSheet({ visible, title, onClose, children }: BottomSheetPr
       <Pressable onPress={onClose} className="flex-1 justify-end bg-black/50">
         <Pressable
           onPress={(e) => e.stopPropagation()}
-          className="border-divider rounded-t-3xl border-t bg-background p-5"
+          className="border-border rounded-t-3xl border-t bg-background p-5"
         >
           {title ? <Text className="mb-3 text-base font-semibold text-foreground">{title}</Text> : null}
           {children}

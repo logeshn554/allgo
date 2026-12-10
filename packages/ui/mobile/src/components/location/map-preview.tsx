@@ -8,7 +8,7 @@ export interface MapPreviewProps {
 
 export function MapPreview({ point, label = 'Map Preview' }: MapPreviewProps) {
   return (
-    <View className="border-divider h-40 items-center justify-center gap-1 rounded-2xl border bg-surface p-4">
+    <View className="border-border h-40 items-center justify-center gap-1 rounded-3xl border bg-surface shadow-sm p-4">
       <Text className="text-sm font-semibold text-foreground">{label}</Text>
       <Text className="text-xs text-muted">
         {point

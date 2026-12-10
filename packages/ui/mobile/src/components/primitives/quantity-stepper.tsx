@@ -14,7 +14,7 @@ export function QuantityStepper({
   onChange,
 }: QuantityStepperProps) {
   return (
-    <View className="border-divider flex-row items-center rounded-xl border bg-surface">
+    <View className="border-border flex-row items-center rounded-xl border bg-surface">
       <Pressable
         onPress={() => onChange(Math.max(min, value - 1))}
         disabled={value <= min}

@@ -10,7 +10,7 @@ export function Skeleton({ className = 'h-4 w-full' }: SkeletonProps) {
 
 export function SkeletonCard() {
   return (
-    <View className="border-divider gap-2.5 rounded-2xl border bg-surface p-4">
+    <View className="border-border gap-2.5 rounded-3xl border bg-surface shadow-sm p-4">
       <Skeleton className="h-4 w-2/3" />
       <Skeleton className="h-3 w-1/2" />
       <Skeleton className="h-3 w-1/3" />

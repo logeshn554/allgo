@@ -19,34 +19,51 @@ export function StockAdjuster({
   const [reason, setReason] = useState('Restock');
 
   return (
-    <View className="border-divider gap-3 rounded-2xl border bg-surface p-4">
-      <View className="flex-row items-center justify-between">
-        <Text className="text-sm font-semibold text-foreground">{itemName}</Text>
-        <Text className="text-xs text-muted">On hand: {currentStock}</Text>
+    <View className="gap-3.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="flex-1 text-sm font-bold text-foreground" numberOfLines={1}>
+          {itemName}
+        </Text>
+        <View className="rounded-full bg-accent/10 px-2.5 py-0.5">
+          <Text className="text-xs font-semibold text-accent">On hand: {currentStock}</Text>
+        </View>
       </View>
+
       <View className="flex-row items-center gap-2">
-        <Button size="sm" variant="tertiary" onPress={() => setDelta((d) => d - 1)}>
+        <Button
+          size="sm"
+          variant="tertiary"
+          className="rounded-full"
+          onPress={() => setDelta((d) => d - 1)}
+        >
           -1
         </Button>
-        <Text className="min-w-12 text-center text-sm font-semibold text-foreground">
+        <Text className="min-w-12 text-center text-sm font-extrabold text-foreground">
           {delta > 0 ? `+${delta}` : delta}
         </Text>
-        <Button size="sm" variant="tertiary" onPress={() => setDelta((d) => d + 1)}>
+        <Button
+          size="sm"
+          variant="tertiary"
+          className="rounded-full"
+          onPress={() => setDelta((d) => d + 1)}
+        >
           +1
         </Button>
         <TextInput
           value={reason}
           onChangeText={setReason}
           placeholder="Reason"
-          className="border-divider min-h-10 flex-1 rounded-xl border bg-background px-3 text-xs text-foreground"
+          className="min-h-10 flex-1 rounded-full border border-border bg-background px-3.5 text-xs text-foreground"
         />
       </View>
+
       <Button
         size="sm"
+        className="rounded-full"
         isDisabled={isSubmitting || delta === 0}
         onPress={() => onAdjust(delta, reason)}
       >
-        Apply Adjustment
+        {isSubmitting ? 'Updating Stock...' : 'Apply Adjustment'}
       </Button>
     </View>
   );

@@ -42,7 +42,7 @@ export function DataTable<T extends Record<string, unknown>>({
           onChangeText={setQuery}
           placeholder={searchPlaceholder}
           accessibilityLabel={searchPlaceholder}
-          className="border-divider min-h-11 rounded-xl border bg-surface px-3 py-2 text-sm text-foreground"
+          className="border-border min-h-11 rounded-xl border bg-surface px-3 py-2 text-sm text-foreground"
         />
       ) : null}
 
@@ -62,7 +62,7 @@ export function DataTable<T extends Record<string, unknown>>({
           {filteredData.map((row) => (
             <View
               key={String(row[keyField])}
-              className="border-divider gap-1.5 rounded-xl border bg-surface p-3.5"
+              className="border-border gap-1.5 rounded-xl border bg-surface p-3.5"
             >
               {columns.map((col) => (
                 <View key={String(col.key)} className="flex-row items-center justify-between gap-3">

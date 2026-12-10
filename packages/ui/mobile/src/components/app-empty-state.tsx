@@ -21,12 +21,12 @@ export function AppEmptyState({
 }: AppEmptyStateProps) {
   return (
     <View
-      className={`border-divider items-center justify-center rounded-2xl border border-dashed bg-surface/60 px-6 py-8 ${className}`.trim()}
+      className={`items-center justify-center rounded-3xl border border-dashed border-border bg-surface/80 px-6 py-9 ${className}`.trim()}
     >
       {icon ? <View className="mb-3">{icon}</View> : null}
-      <Text className="text-center text-base font-semibold text-foreground">{title}</Text>
+      <Text className="text-center text-base font-bold text-foreground">{title}</Text>
       {description ? (
-        <Text className="mt-1 text-center text-sm text-muted">{description}</Text>
+        <Text className="mt-1.5 text-center text-sm leading-5 text-muted">{description}</Text>
       ) : null}
       {action ? <View className="mt-4">{action}</View> : null}
     </View>

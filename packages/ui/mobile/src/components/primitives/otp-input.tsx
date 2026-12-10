@@ -18,7 +18,7 @@ export function OtpInput({ value, onChangeText, length = 6 }: OtpInputProps) {
             <View
               key={idx}
               className={`min-h-12 flex-1 items-center justify-center rounded-xl border bg-surface ${
-                char ? 'border-accent' : 'border-divider'
+                char ? 'border-accent' : 'border-border'
               }`}
             >
               <Text className="text-lg font-semibold text-foreground">{char}</Text>
@@ -35,7 +35,7 @@ export function OtpInput({ value, onChangeText, length = 6 }: OtpInputProps) {
         maxLength={length}
         accessibilityLabel="One-time verification code"
         placeholder="Enter 6-digit code"
-        className="border-divider min-h-11 rounded-xl border bg-surface px-3 py-2 text-center text-sm text-foreground"
+        className="border-border min-h-11 rounded-xl border bg-surface px-3 py-2 text-center text-sm text-foreground"
       />
     </View>
   );

@@ -15,7 +15,7 @@ export interface OrderItemsListProps {
 
 export function OrderItemsList({ items, currency }: OrderItemsListProps) {
   return (
-    <View className="border-divider gap-2 rounded-2xl border bg-surface p-4">
+    <View className="border-border gap-2 rounded-3xl border bg-surface shadow-sm p-4">
       {items.map((item) => (
         <View key={item.id} className="flex-row items-center justify-between gap-2">
           <Text className="flex-1 text-sm text-foreground">

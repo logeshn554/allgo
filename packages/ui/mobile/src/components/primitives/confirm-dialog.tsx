@@ -25,7 +25,7 @@ export function ConfirmDialog({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <View className="flex-1 items-center justify-center bg-black/50 p-6">
-        <View className="border-divider w-full max-w-sm gap-4 rounded-2xl border bg-background p-5">
+        <View className="border-border w-full max-w-sm gap-4 rounded-2xl border bg-background p-5">
           <View className="gap-1">
             <Text className="text-base font-semibold text-foreground">{title}</Text>
             {description ? <Text className="text-sm text-muted">{description}</Text> : null}

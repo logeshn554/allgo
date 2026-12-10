@@ -16,17 +16,29 @@ export function PayoutCard({
   isRequesting = false,
 }: PayoutCardProps) {
   return (
-    <View className="border-divider gap-3 rounded-2xl border bg-surface p-4">
-      <View className="gap-0.5">
-        <Text className="text-xs font-medium text-muted">Available Balance</Text>
-        <MoneyText
-          amount={availableBalance}
-          currency={currency}
-          className="text-2xl font-bold text-foreground"
-        />
+    <View className="gap-4 rounded-3xl border border-accent/20 bg-surface p-5 shadow-sm">
+      <View className="flex-row items-center justify-between">
+        <View className="gap-1">
+          <Text className="text-xs font-semibold tracking-wider text-muted uppercase">
+            Available Balance
+          </Text>
+          <MoneyText
+            amount={availableBalance}
+            currency={currency}
+            className="text-3xl font-extrabold text-foreground"
+          />
+        </View>
+        <View className="rounded-full bg-success/15 px-3 py-1">
+          <Text className="text-xs font-bold text-success">Instant</Text>
+        </View>
       </View>
-      <Button isDisabled={isRequesting} onPress={onRequestPayout}>
-        Request Payout
+
+      <Button
+        isDisabled={isRequesting}
+        className="rounded-full"
+        onPress={onRequestPayout}
+      >
+        {isRequesting ? 'Requesting Payout...' : 'Request Payout →'}
       </Button>
     </View>
   );

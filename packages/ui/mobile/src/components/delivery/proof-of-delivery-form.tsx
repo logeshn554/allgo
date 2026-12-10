@@ -27,20 +27,20 @@ export function ProofOfDeliveryForm({
   const [photoUri, setPhotoUri] = useState<string | null>(null);
 
   return (
-    <View className="border-divider gap-3 rounded-2xl border bg-surface p-4">
+    <View className="border-border gap-3 rounded-3xl border bg-surface shadow-sm p-4">
       <Text className="text-sm font-semibold text-foreground">Proof of Delivery</Text>
       <TextInput
         value={recipientName}
         onChangeText={setRecipientName}
         placeholder="Recipient name"
-        className="border-divider min-h-11 rounded-xl border bg-background px-3 text-sm text-foreground"
+        className="border-border min-h-11 rounded-xl border bg-background px-3 text-sm text-foreground"
       />
       <OtpInput value={otpCode} onChangeText={setOtpCode} length={4} />
       <TextInput
         value={notes}
         onChangeText={setNotes}
         placeholder="Delivery notes (optional)"
-        className="border-divider min-h-11 rounded-xl border bg-background px-3 text-sm text-foreground"
+        className="border-border min-h-11 rounded-xl border bg-background px-3 text-sm text-foreground"
       />
       {onPickPhoto ? (
         <Button

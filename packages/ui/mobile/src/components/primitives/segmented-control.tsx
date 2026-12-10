@@ -17,7 +17,7 @@ export function SegmentedControl<T extends string>({
   onChange,
 }: SegmentedControlProps<T>) {
   return (
-    <View className="border-divider flex-row rounded-xl border bg-surface p-1">
+    <View className="border-border flex-row rounded-xl border bg-surface p-1">
       {options.map((option) => {
         const selected = option.value === value;
         return (

@@ -31,7 +31,7 @@ export function BusinessForm({ initialValues, onSubmit, isSubmitting = false }: 
           value={ownerName}
           onChangeText={setOwnerName}
           placeholder="Owner full name"
-          className="border-divider min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
       </View>
       <View className="gap-1">
@@ -40,7 +40,7 @@ export function BusinessForm({ initialValues, onSubmit, isSubmitting = false }: 
           value={businessName}
           onChangeText={setBusinessName}
           placeholder="Business name"
-          className="border-divider min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
       </View>
       <SelectField
