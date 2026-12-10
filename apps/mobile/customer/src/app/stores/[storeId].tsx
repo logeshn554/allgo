@@ -56,7 +56,17 @@ export default function StoreDetailScreen() {
               quantityInCart={qty}
               onAdd={() => {
                 const ok = addToCart(
-                  { id: item.id, name: item.name, price: unitPrice },
+                  {
+                    id: item.id,
+                    name: item.name,
+                    price: unitPrice,
+                    itemType:
+                      item.itemType === 'grocery' ||
+                      item.itemType === 'product' ||
+                      item.itemType === 'home_food'
+                        ? item.itemType
+                        : 'food',
+                  },
                   storeId ?? '',
                 );
                 if (!ok) {

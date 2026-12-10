@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { ORDER_TYPES } from '@org/constants';
 import { Button } from 'heroui-native';
 interface CustomerAddressSummary {
   id: string;
@@ -11,17 +12,28 @@ interface CustomerAddressSummary {
   longitude: number;
   isDefault: boolean;
 }
-import { AddressPicker, AppEmptyState, PriceSummary, useToast } from '@org/ui-mobile';
+import {
+  AddressPicker,
+  AppEmptyState,
+  PriceSummary,
+  SegmentedControl,
+  useToast,
+} from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../lib/auth';
 import { useSession } from '../../store/session';
+
+type CheckoutPaymentMethod = 'online' | 'cod' | 'wallet';
 
 export default function CustomerCheckoutScreen() {
   const { showToast } = useToast();
   const { cartItems, cartMerchantId, clearCart } = useSession();
   const [addresses, setAddresses] = useState<CustomerAddressSummary[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod>('online');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+
+  const derivedOrderType = cartItems[0]?.itemType ?? ORDER_TYPES.FOOD;
 
   useEffect(() => {
     void mobileCustomerApi
@@ -77,6 +89,19 @@ export default function CustomerCheckoutScreen() {
         onAddNew={() => router.push('/addresses')}
       />
 
+      <View className="gap-2">
+        <Text className="text-lg font-semibold text-foreground">Payment Method</Text>
+        <SegmentedControl
+          value={paymentMethod}
+          onChange={(v) => setPaymentMethod(v as CheckoutPaymentMethod)}
+          options={[
+            { value: 'online', label: 'Online' },
+            { value: 'cod', label: 'Cash (COD)' },
+            { value: 'wallet', label: 'Wallet' },
+          ]}
+        />
+      </View>
+
       <PriceSummary
         summary={{
           subtotal,
@@ -110,8 +135,8 @@ export default function CustomerCheckoutScreen() {
               body: JSON.stringify({
                 storeId: cartMerchantId,
                 addressId: selectedAddressId,
-                orderType: 'food',
-                paymentMethod: 'online',
+                orderType: derivedOrderType,
+                paymentMethod,
                 idempotencyKey: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
               }),
             });

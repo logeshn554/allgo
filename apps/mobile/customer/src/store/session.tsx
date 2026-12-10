@@ -14,11 +14,14 @@ import {
 import type { AuthenticatedIdentity } from '@org/types';
 import { mobileCustomerApi, mobileCustomerAuthClient } from '../lib/auth';
 
+export type CartOrderType = 'food' | 'grocery' | 'product' | 'home_food';
+
 export interface CartItem {
   id: string;
   name: string;
   price: number;
   quantity: number;
+  itemType?: CartOrderType;
 }
 
 interface SessionContextValue {
