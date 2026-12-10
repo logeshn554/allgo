@@ -15,6 +15,25 @@ interface CustomerAddressSummary {
   isDefault: boolean;
 }
 
+async function geocodeAddress(query: string): Promise<{ lat: number; lng: number } | null> {
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
+      { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
+    const lat = Number(rows[0]?.lat);
+    const lng = Number(rows[0]?.lon);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      return { lat, lng };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export default function CustomerAddressesScreen() {
   const { showToast } = useToast();
   const { identity } = useSession();
@@ -31,30 +50,10 @@ export default function CustomerAddressesScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const geocodeAddress = async (query: string): Promise<{ lat: number; lng: number } | null> => {
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
-        { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
-      );
-      if (!res.ok) return null;
-      const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
-      const lat = Number(rows[0]?.lat);
-      const lng = Number(rows[0]?.lon);
-      if (Number.isFinite(lat) && Number.isFinite(lng)) {
-        return { lat, lng };
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  };
-
   const loadAddresses = useCallback(async () => {
     try {
-      const list = await mobileCustomerApi.request<CustomerAddressSummary[]>(
-        '/customers/addresses',
-      );
+      const list =
+        await mobileCustomerApi.request<CustomerAddressSummary[]>('/customers/addresses');
       setAddresses(list);
       const def = list.find((a) => a.isDefault) ?? list[0];
       if (def) setSelectedId(def.id);
@@ -107,12 +106,7 @@ export default function CustomerAddressesScreen() {
             placeholder="Street address & landmark"
           />
           <View className="flex-row gap-2">
-            <Input
-              className="flex-1"
-              value={city}
-              onChangeText={setCity}
-              placeholder="City"
-            />
+            <Input className="flex-1" value={city} onChangeText={setCity} placeholder="City" />
             <Input
               className="flex-1"
               value={stateName}
@@ -156,7 +150,12 @@ export default function CustomerAddressesScreen() {
               try {
                 let lat = Number(latitude);
                 let lng = Number(longitude);
-                if (!latitude.trim() || !longitude.trim() || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+                if (
+                  !latitude.trim() ||
+                  !longitude.trim() ||
+                  !Number.isFinite(lat) ||
+                  !Number.isFinite(lng)
+                ) {
                   const geo = await geocodeAddress(
                     `${addressLine1.trim()}, ${city.trim()}, ${stateName.trim()}, ${postalCode.trim()}`,
                   );
@@ -164,9 +163,12 @@ export default function CustomerAddressesScreen() {
                     lat = geo.lat;
                     lng = geo.lng;
                   } else if (
-                    identity?.customerProfile?.defaultLatitude != null &&
+                    identity?.customerProfile &&
+                    identity.customerProfile.defaultLatitude !== null &&
+                    identity.customerProfile.defaultLatitude !== undefined &&
                     identity.customerProfile.defaultLatitude !== 0 &&
-                    identity.customerProfile.defaultLongitude != null &&
+                    identity.customerProfile.defaultLongitude !== null &&
+                    identity.customerProfile.defaultLongitude !== undefined &&
                     identity.customerProfile.defaultLongitude !== 0
                   ) {
                     lat = identity.customerProfile.defaultLatitude;
@@ -220,11 +222,7 @@ export default function CustomerAddressesScreen() {
           description="Add a delivery address above for faster checkout."
         />
       ) : (
-        <AddressPicker
-          addresses={addresses}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-        />
+        <AddressPicker addresses={addresses} selectedId={selectedId} onSelect={setSelectedId} />
       )}
     </ScrollView>
   );

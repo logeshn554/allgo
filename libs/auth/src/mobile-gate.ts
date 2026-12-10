@@ -1,9 +1,5 @@
 import type { AuthenticatedIdentity } from '@org/types';
-import {
-  resolveIdentityRoute,
-  type IdentityRouteState,
-  type MobileAppId,
-} from './client';
+import { resolveIdentityRoute, type IdentityRouteState, type MobileAppId } from './client';
 
 export interface MobileAuthGateClient {
   getToken(): Promise<string | null>;
@@ -19,7 +15,9 @@ export interface ResolveBootRouteOptions {
   appId: MobileAppId;
   authClient: MobileAuthGateClient;
   apiClient: MobileGateApiClient;
-  getCrashRecoveryRoute?: (identity: AuthenticatedIdentity) => Promise<string | null> | string | null;
+  getCrashRecoveryRoute?: (
+    identity: AuthenticatedIdentity,
+  ) => Promise<string | null> | string | null;
 }
 
 export interface BootRouteResult {
@@ -33,9 +31,7 @@ export interface BootRouteResult {
  * Validates persisted token against /me, checks app access/onboarding status,
  * and checks for an active order/delivery crash-recovery route.
  */
-export async function resolveBootRoute(
-  options: ResolveBootRouteOptions,
-): Promise<BootRouteResult> {
+export async function resolveBootRoute(options: ResolveBootRouteOptions): Promise<BootRouteResult> {
   const token = await options.authClient.getToken();
   if (!token) {
     return { target: 'login', identity: null, crashRecoveryRoute: null };
@@ -57,7 +53,7 @@ export async function resolveBootRoute(
     const status =
       typeof err === 'object' && err !== null
         ? ((err as { statusCode?: number; status?: number }).statusCode ??
-            (err as { status?: number }).status)
+          (err as { status?: number }).status)
         : undefined;
     if (status === 401 || status === 403) {
       await options.authClient.clearToken();

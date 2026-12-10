@@ -4,18 +4,16 @@ import { router } from 'expo-router';
 import { ORDER_TYPES } from '@org/constants';
 
 const roundMoney = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
+const toRad = (deg: number) => (deg * Math.PI) / 180;
 function haversineDistanceKm(
   a: { latitude: number; longitude: number },
   b: { latitude: number; longitude: number },
 ): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
   const dLat = toRad(b.latitude - a.latitude);
   const dLon = toRad(b.longitude - a.longitude);
   const lat1 = toRad(a.latitude);
   const lat2 = toRad(b.latitude);
-  const h =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
 import { Button } from 'heroui-native';
@@ -62,6 +60,7 @@ export default function CustomerCheckoutScreen() {
         setAddresses(list);
         const preferred = list.find((a) => a.isDefault) ?? list[0];
         if (preferred) setSelectedAddressId(preferred.id);
+        return null;
       })
       .catch(() => {
         // ignore transient address fetch errors
@@ -69,12 +68,12 @@ export default function CustomerCheckoutScreen() {
       .finally(() => setLoading(false));
   }, []);
 
-  const subtotal = roundMoney(
-    cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
-  );
+  const subtotal = roundMoney(cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0));
   const selectedAddress = addresses.find((a) => a.id === selectedAddressId);
-  const storeLat = identity?.customerProfile?.defaultLatitude ?? selectedAddress?.latitude ?? 12.9716;
-  const storeLng = identity?.customerProfile?.defaultLongitude ?? selectedAddress?.longitude ?? 77.5946;
+  const storeLat =
+    identity?.customerProfile?.defaultLatitude ?? selectedAddress?.latitude ?? 12.9716;
+  const storeLng =
+    identity?.customerProfile?.defaultLongitude ?? selectedAddress?.longitude ?? 77.5946;
   const distanceKm = selectedAddress
     ? haversineDistanceKm(
         { latitude: storeLat, longitude: storeLng },
@@ -149,20 +148,24 @@ export default function CustomerCheckoutScreen() {
           try {
             // Sync local cart items once per checkout attempt (server addToCart is idempotent upsert)
             if (!cartSyncedRef.current) {
-              for (const item of cartItems) {
-                await mobileCustomerApi.request('/cart/items', {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    storeId: cartMerchantId,
-                    catalogItemId: item.id,
-                    quantity: item.quantity,
+              await Promise.all(
+                cartItems.map((item) =>
+                  mobileCustomerApi.request('/cart/items', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      storeId: cartMerchantId,
+                      catalogItemId: item.id,
+                      quantity: item.quantity,
+                    }),
                   }),
-                });
-              }
+                ),
+              );
               cartSyncedRef.current = true;
             }
 
-            const created = await mobileCustomerApi.request<{ order: { id: string } } | { id: string }>('/orders', {
+            const created = await mobileCustomerApi.request<
+              { order: { id: string } } | { id: string }
+            >('/orders', {
               method: 'POST',
               body: JSON.stringify({
                 storeId: cartMerchantId,

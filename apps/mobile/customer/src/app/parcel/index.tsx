@@ -41,6 +41,22 @@ const SIZE_OPTIONS: Array<{ key: ParcelSize; label: string }> = [
   { key: PARCEL_SIZES.LARGE, label: 'Large (<25 kg)' },
 ];
 
+async function geocodePlace(query: string): Promise<{ lat: number; lng: number } | null> {
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
+      { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
+    const lat = Number(rows[0]?.lat);
+    const lng = Number(rows[0]?.lon);
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function CustomerParcelScreen() {
   const { showToast } = useToast();
   const [pickupAddress, setPickupAddress] = useState('');
@@ -56,22 +72,6 @@ export default function CustomerParcelScreen() {
   const [submitting, setSubmitting] = useState(false);
   const parcelKeyRef = useRef(`parcel-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
-  const geocodePlace = async (query: string): Promise<{ lat: number; lng: number } | null> => {
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
-        { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
-      );
-      if (!res.ok) return null;
-      const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
-      const lat = Number(rows[0]?.lat);
-      const lng = Number(rows[0]?.lon);
-      return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
-    } catch {
-      return null;
-    }
-  };
-
   const loadParcels = useCallback(async () => {
     try {
       const list = await mobileCustomerApi.request<ParcelItem[]>('/parcels/mine').catch(() => []);
@@ -86,10 +86,19 @@ export default function CustomerParcelScreen() {
     void loadParcels().finally(() => setLoading(false));
   }, [loadParcels]);
 
-  useLivePolling(loadParcels, 15_000, parcels.some((p) => p.status !== 'delivered' && p.status !== 'cancelled'));
+  useLivePolling(
+    loadParcels,
+    15_000,
+    parcels.some((p) => p.status !== 'delivered' && p.status !== 'cancelled'),
+  );
 
   const handleRequestParcel = async () => {
-    if (!pickupAddress.trim() || !dropoffAddress.trim() || !recipientName.trim() || recipientPhone.trim().length < 7) {
+    if (
+      !pickupAddress.trim() ||
+      !dropoffAddress.trim() ||
+      !recipientName.trim() ||
+      recipientPhone.trim().length < 7
+    ) {
       showToast({
         title: 'Recipient details required',
         description: 'Enter pickup, dropoff, recipient name, and a valid phone number.',
@@ -241,9 +250,7 @@ export default function CustomerParcelScreen() {
               <Text className="text-xs font-medium text-muted">
                 Est. {estimate.distanceKm.toFixed(1)} km • ~{estimate.estimatedMinutes} mins
               </Text>
-              <Text className="text-base font-extrabold text-accent">
-                ₹{estimate.estimatedFee}
-              </Text>
+              <Text className="text-base font-extrabold text-accent">₹{estimate.estimatedFee}</Text>
             </View>
           ) : null}
 
@@ -252,9 +259,7 @@ export default function CustomerParcelScreen() {
             isDisabled={submitting}
             onPress={() => void handleRequestParcel()}
           >
-            <Button.Label>
-              {submitting ? 'Booking Pickup...' : 'Book Parcel Pickup →'}
-            </Button.Label>
+            <Button.Label>{submitting ? 'Booking Pickup...' : 'Book Parcel Pickup →'}</Button.Label>
           </Button>
         </View>
       </Card>
@@ -292,7 +297,10 @@ export default function CustomerParcelScreen() {
                 <DriverInfoCard
                   name={parcel.driver.name}
                   vehicleLabel={
-                    parcel.driver.latitude != null && parcel.driver.longitude != null
+                    parcel.driver.latitude !== null &&
+                    parcel.driver.latitude !== undefined &&
+                    parcel.driver.longitude !== null &&
+                    parcel.driver.longitude !== undefined
                       ? `Live GPS: ${parcel.driver.latitude.toFixed(4)}, ${parcel.driver.longitude.toFixed(4)}`
                       : 'AllGo Courier Partner'
                   }

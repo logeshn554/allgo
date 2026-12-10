@@ -8,12 +8,7 @@ export interface OtpInputProps {
   autoFocus?: boolean;
 }
 
-export function OtpInput({
-  value,
-  onChangeText,
-  length = 6,
-  autoFocus = true,
-}: OtpInputProps) {
+export function OtpInput({ value, onChangeText, length = 6, autoFocus = true }: OtpInputProps) {
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const digits = value.replace(/\D/g, '').slice(0, length);
 
@@ -51,7 +46,7 @@ export function OtpInput({
         maxLength={length}
         accessibilityLabel="One-time verification code"
         placeholder="Tap here or boxes to enter 6-digit code"
-        className="border-border min-h-11 rounded-xl border bg-surface px-3 py-2 text-center text-sm text-foreground"
+        className="min-h-11 rounded-xl border border-border bg-surface px-3 py-2 text-center text-sm text-foreground"
       />
     </View>
   );

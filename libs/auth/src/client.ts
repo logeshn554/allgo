@@ -1,10 +1,6 @@
 import { createAuthClient } from 'better-auth/react';
 import { adminClient, organizationClient, phoneNumberClient } from 'better-auth/client/plugins';
-import {
-  ACCOUNT_STATUSES,
-  VERIFICATION_STATUSES,
-  type AppId,
-} from '@org/constants';
+import { ACCOUNT_STATUSES, VERIFICATION_STATUSES, type AppId } from '@org/constants';
 import type { AuthenticatedIdentity } from '@org/types';
 
 export interface AuthStorage {
@@ -18,7 +14,8 @@ function createDefaultAuthStorage(): AuthStorage {
   const hasLocalStorage =
     typeof globalThis !== 'undefined' &&
     'localStorage' in globalThis &&
-    globalThis.localStorage != null;
+    globalThis.localStorage !== null &&
+    globalThis.localStorage !== undefined;
 
   return {
     getItem(key: string) {
@@ -89,6 +86,7 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
         cachedDeviceId = nextId;
         void storage.setItem(deviceIdKey, nextId);
       }
+      return null;
     });
   } else {
     const nextId = generateDeviceId();
@@ -172,8 +170,7 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
         const headerToken = res.headers.get('set-auth-token');
         const sessionObj = parsed?.session as { token?: string } | undefined;
         const bodyToken =
-          (typeof parsed?.token === 'string' ? parsed.token : undefined) ??
-          sessionObj?.token;
+          (typeof parsed?.token === 'string' ? parsed.token : undefined) ?? sessionObj?.token;
         const nextToken = headerToken || bodyToken;
         if (nextToken) {
           await setToken(nextToken);
@@ -237,9 +234,7 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
         }
         const headerToken = ctx.response?.headers?.get('set-auth-token');
         const data = ctx.data as
-          | { token?: string; session?: { token?: string } }
-          | null
-          | undefined;
+          { token?: string; session?: { token?: string } } | null | undefined;
         const bodyToken = data?.token ?? data?.session?.token;
         const token = headerToken || bodyToken;
         if (token) {
@@ -263,12 +258,7 @@ export type AppAuthClient = ReturnType<typeof createAppAuthClient>;
 export type MobileAppId = 'customer' | 'merchant' | 'driver';
 
 export type IdentityRouteState =
-  | 'login'
-  | 'onboarding'
-  | 'pending_verification'
-  | 'rejected'
-  | 'suspended'
-  | 'home';
+  'login' | 'onboarding' | 'pending_verification' | 'rejected' | 'suspended' | 'home';
 
 export function resolveIdentityRoute(
   identity: AuthenticatedIdentity | null | undefined,

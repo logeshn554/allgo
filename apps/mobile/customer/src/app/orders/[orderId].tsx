@@ -79,8 +79,7 @@ export default function OrderDetailScreen() {
     void loadOrder().finally(() => setLoading(false));
   }, [loadOrder]);
 
-  const isTerminal =
-    order?.status === 'cancelled' || order?.status === 'refunded';
+  const isTerminal = order?.status === 'cancelled' || order?.status === 'refunded';
   useLivePolling(loadOrder, 6_000, Boolean(orderId) && !isTerminal);
 
   if (loading) {
@@ -128,9 +127,7 @@ export default function OrderDetailScreen() {
           mode="customer"
           expiresAt={handoff.expiresAt}
           partnerName={handoff.partnerName ?? order.driver?.name ?? undefined}
-          onPrimaryAction={() =>
-            router.push(`/rides?deliveryJobId=${order.deliveryJobId ?? ''}`)
-          }
+          onPrimaryAction={() => router.push(`/rides?deliveryJobId=${order.deliveryJobId ?? ''}`)}
         />
       ) : null}
 
@@ -142,13 +139,14 @@ export default function OrderDetailScreen() {
             name={order.driver.name}
             vehicleLabel={vehicleLabel || 'AllGo Delivery Partner'}
           />
-          {order.driver.latitude != null && order.driver.longitude != null ? (
+          {order.driver.latitude !== null &&
+          order.driver.latitude !== undefined &&
+          order.driver.longitude !== null &&
+          order.driver.longitude !== undefined ? (
             <View className="flex-row items-center justify-between rounded-3xl border border-border bg-surface px-4 py-3 shadow-sm">
               <View className="flex-row items-center gap-2">
                 <View className="h-2.5 w-2.5 rounded-full bg-success" />
-                <Text className="text-xs font-semibold text-foreground">
-                  Driver Live GPS
-                </Text>
+                <Text className="text-xs font-semibold text-foreground">Driver Live GPS</Text>
               </View>
               <Text className="text-xs font-medium text-muted">
                 {order.driver.latitude.toFixed(4)}, {order.driver.longitude.toFixed(4)}

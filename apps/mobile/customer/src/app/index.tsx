@@ -15,7 +15,7 @@ export default function Index() {
     return bootstrap().then((res) => {
       if (res.target === 'retry') {
         setRetryable(true);
-        return;
+        return null;
       }
       if (res.crashRecoveryRoute) {
         setTarget(res.crashRecoveryRoute);
@@ -26,6 +26,7 @@ export default function Index() {
       } else {
         setTarget('/(auth)/register');
       }
+      return null;
     });
   }, [bootstrap]);
 

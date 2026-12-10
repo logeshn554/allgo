@@ -41,15 +41,14 @@ export default function CustomerBundleCheckoutScreen() {
       mobileCustomerApi
         .request<NearbyStoreResult[]>(`/discovery/nearby?latitude=${lat}&longitude=${lon}`)
         .catch(() => []),
-      mobileCustomerApi
-        .request<CustomerAddressSummary[]>('/customers/addresses')
-        .catch(() => []),
+      mobileCustomerApi.request<CustomerAddressSummary[]>('/customers/addresses').catch(() => []),
     ])
       .then(([storeList, addressList]) => {
         setStores(storeList);
         setAddresses(addressList);
         const preferred = addressList.find((a) => a.isDefault) ?? addressList[0];
         if (preferred) setSelectedAddressId(preferred.id);
+        return null;
       })
       .finally(() => setLoading(false));
   }, [lat, lon]);
@@ -72,6 +71,7 @@ export default function CustomerBundleCheckoutScreen() {
   const selectedStores = stores.filter((s) => selectedIds.includes(s.storeId));
   // Grocery/retail picked up first, hot food last
   const orderedStops = [...selectedStores]
+    // oxlint-disable-next-line unicorn/no-array-sort
     .sort((a, b) => {
       const aFood = a.businessType === 'restaurant' || a.businessType === 'home_kitchen' ? 2 : 1;
       const bFood = b.businessType === 'restaurant' || b.businessType === 'home_kitchen' ? 2 : 1;
@@ -87,7 +87,9 @@ export default function CustomerBundleCheckoutScreen() {
           : 'grocery',
       status: 'pending' as const,
       distanceLabel:
-        store.distanceKm != null ? `${store.distanceKm.toFixed(1)} km` : undefined,
+        store.distanceKm !== null && store.distanceKm !== undefined
+          ? `${store.distanceKm.toFixed(1)} km`
+          : undefined,
     }));
 
   if (loading) {
@@ -149,7 +151,8 @@ export default function CustomerBundleCheckoutScreen() {
           summaryText={`${orderedStops.length} Stops • 1 Partner`}
           stops={orderedStops}
           dropoffAddress={
-            addresses.find((a) => a.id === selectedAddressId)?.addressLine1 ?? 'Select address below'
+            addresses.find((a) => a.id === selectedAddressId)?.addressLine1 ??
+            'Select address below'
           }
         />
       ) : null}

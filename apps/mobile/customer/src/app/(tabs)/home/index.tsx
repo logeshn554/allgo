@@ -26,8 +26,8 @@ export default function CustomerHomeScreen() {
 
   const rawLat = identity?.customerProfile?.defaultLatitude;
   const rawLon = identity?.customerProfile?.defaultLongitude;
-  const lat = rawLat != null && rawLat !== 0 ? rawLat : 12.9716;
-  const lon = rawLon != null && rawLon !== 0 ? rawLon : 77.5946;
+  const lat = rawLat !== null && rawLat !== undefined && rawLat !== 0 ? rawLat : 12.9716;
+  const lon = rawLon !== null && rawLon !== undefined && rawLon !== 0 ? rawLon : 77.5946;
 
   useEffect(() => {
     void mobileCustomerApi

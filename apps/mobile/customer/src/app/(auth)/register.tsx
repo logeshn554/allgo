@@ -131,7 +131,12 @@ export default function CustomerRegisterScreen() {
             const rows = (await geoRes.json()) as Array<{ lat?: string; lon?: string }>;
             const parsedLat = Number(rows[0]?.lat);
             const parsedLng = Number(rows[0]?.lon);
-            if (Number.isFinite(parsedLat) && Number.isFinite(parsedLng) && parsedLat !== 0 && parsedLng !== 0) {
+            if (
+              Number.isFinite(parsedLat) &&
+              Number.isFinite(parsedLng) &&
+              parsedLat !== 0 &&
+              parsedLng !== 0
+            ) {
               lat = parsedLat;
               lng = parsedLng;
             }
@@ -142,7 +147,8 @@ export default function CustomerRegisterScreen() {
         if (lat === 0 || lng === 0) {
           showToast({
             title: 'Location not resolved',
-            description: 'Could not geocode this address. Please check street, city, and postal code.',
+            description:
+              'Could not geocode this address. Please check street, city, and postal code.',
             tone: 'warning',
           });
           setIsSubmitting(false);

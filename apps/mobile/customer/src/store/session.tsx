@@ -1,16 +1,6 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useState,
-  type ReactNode,
-} from 'react';
+import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
 import { APP_IDS } from '@org/constants';
-import {
-  performSafeSignOut,
-  resolveBootRoute,
-  type BootRouteResult,
-} from '@org/auth/mobile-gate';
+import { performSafeSignOut, resolveBootRoute, type BootRouteResult } from '@org/auth/mobile-gate';
 import type { AuthenticatedIdentity } from '@org/types';
 import { mobileCustomerApi, mobileCustomerAuthClient } from '../lib/auth';
 
@@ -64,9 +54,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         apiClient: mobileCustomerApi,
         getCrashRecoveryRoute: async () => {
           try {
-            const orders = await mobileCustomerApi.request<Array<{ id: string; status: string }>>(
-              '/orders/mine',
-            );
+            const orders =
+              await mobileCustomerApi.request<Array<{ id: string; status: string }>>(
+                '/orders/mine',
+              );
             const active = orders.find((o) => ACTIVE_ORDER_STATUSES.has(o.status));
             return active ? `/orders/${active.id}` : null;
           } catch {
@@ -111,9 +102,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setCartItems((prev) => {
         const existing = prev.find((i) => i.id === item.id);
         if (existing) {
-          return prev.map((i) =>
-            i.id === item.id ? { ...i, quantity: i.quantity + 1 } : i,
-          );
+          return prev.map((i) => (i.id === item.id ? { ...i, quantity: i.quantity + 1 } : i));
         }
         return [...prev, { ...item, quantity: 1 }];
       });

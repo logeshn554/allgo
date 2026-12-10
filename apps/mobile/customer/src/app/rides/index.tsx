@@ -22,6 +22,22 @@ interface RideCategory {
   baseFare?: string | number;
 }
 
+async function geocodePlace(query: string): Promise<{ lat: number; lng: number } | null> {
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
+      { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
+    const lat = Number(rows[0]?.lat);
+    const lng = Number(rows[0]?.lon);
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function CustomerRidesScreen() {
   const { deliveryJobId } = useLocalSearchParams<{ deliveryJobId?: string }>();
   const { showToast } = useToast();
@@ -32,7 +48,10 @@ export default function CustomerRidesScreen() {
   const [trips, setTrips] = useState<RideTripSummary[]>([]);
   const [dropoffAddress, setDropoffAddress] = useState('');
   const [pickupAddress, setPickupAddress] = useState('Current Location');
-  const [rideEstimate, setRideEstimate] = useState<{ estimatedFare?: number; distanceKm?: number } | null>(null);
+  const [rideEstimate, setRideEstimate] = useState<{
+    estimatedFare?: number;
+    distanceKm?: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -40,24 +59,8 @@ export default function CustomerRidesScreen() {
 
   const rawLat = identity?.customerProfile?.defaultLatitude;
   const rawLng = identity?.customerProfile?.defaultLongitude;
-  const pickupLat = rawLat != null && rawLat !== 0 ? rawLat : 12.9716;
-  const pickupLng = rawLng != null && rawLng !== 0 ? rawLng : 77.5946;
-
-  const geocodePlace = async (query: string): Promise<{ lat: number; lng: number } | null> => {
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
-        { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
-      );
-      if (!res.ok) return null;
-      const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
-      const lat = Number(rows[0]?.lat);
-      const lng = Number(rows[0]?.lon);
-      return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
-    } catch {
-      return null;
-    }
-  };
+  const pickupLat = rawLat !== null && rawLat !== undefined && rawLat !== 0 ? rawLat : 12.9716;
+  const pickupLng = rawLng !== null && rawLng !== undefined && rawLng !== 0 ? rawLng : 77.5946;
 
   const loadData = useCallback(async () => {
     try {
@@ -222,7 +225,7 @@ export default function CustomerRidesScreen() {
             onChangeText={setDropoffAddress}
             placeholder="Enter dropoff destination"
           />
-          {rideEstimate?.estimatedFare != null ? (
+          {rideEstimate?.estimatedFare !== null && rideEstimate?.estimatedFare !== undefined ? (
             <Text className="text-xs font-semibold text-accent">
               Estimated Fare: ₹{rideEstimate.estimatedFare} ({rideEstimate.distanceKm ?? '—'} km)
             </Text>
@@ -297,11 +300,24 @@ export default function CustomerRidesScreen() {
               </Text>
             </View>
           ) : null}
-          {(activeTrip as unknown as { driver?: { name: string; latitude?: number | null; longitude?: number | null } | null }).driver ? (
+          {(
+            activeTrip as unknown as {
+              driver?: { name: string; latitude?: number | null; longitude?: number | null } | null;
+            }
+          ).driver ? (
             <DriverInfoCard
               name={(activeTrip as unknown as { driver: { name: string } }).driver.name}
               vehicleLabel={
-                (activeTrip as unknown as { driver: { latitude?: number | null; longitude?: number | null } }).driver.latitude != null
+                (
+                  activeTrip as unknown as {
+                    driver: { latitude?: number | null; longitude?: number | null };
+                  }
+                ).driver.latitude !== null &&
+                (
+                  activeTrip as unknown as {
+                    driver: { latitude?: number | null; longitude?: number | null };
+                  }
+                ).driver.latitude !== undefined
                   ? `Live GPS: ${(activeTrip as unknown as { driver: { latitude: number } }).driver.latitude.toFixed(4)}, ${(activeTrip as unknown as { driver: { longitude: number } }).driver.longitude.toFixed(4)}`
                   : 'AllGo Ride Partner'
               }
@@ -329,19 +345,23 @@ export default function CustomerRidesScreen() {
                     onPress: () => {
                       void (async () => {
                         try {
-                          await mobileCustomerApi.request(`/rides/trips/${targetTripId}/safety-event`, {
-                            method: 'POST',
-                            body: JSON.stringify({
-                              eventType: 'sos',
-                              latitude: pickupLat,
-                              longitude: pickupLng,
-                            }),
-                          });
+                          await mobileCustomerApi.request(
+                            `/rides/trips/${targetTripId}/safety-event`,
+                            {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                eventType: 'sos',
+                                latitude: pickupLat,
+                                longitude: pickupLng,
+                              }),
+                            },
+                          );
                           showToast({ title: 'Safety alert sent', tone: 'danger' });
                         } catch (err) {
                           showToast({
                             title: 'SOS failed',
-                            description: err instanceof Error ? err.message : 'Unable to send safety alert',
+                            description:
+                              err instanceof Error ? err.message : 'Unable to send safety alert',
                             tone: 'danger',
                           });
                         }

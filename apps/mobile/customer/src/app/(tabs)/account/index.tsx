@@ -29,8 +29,7 @@ export default function CustomerAccountScreen() {
       });
   }, [identity, refreshIdentity]);
 
-  const displayName =
-    identity?.customerProfile?.displayName || identity?.name || 'Customer';
+  const displayName = identity?.customerProfile?.displayName || identity?.name || 'Customer';
   const phone = identity?.phoneNumber || '';
 
   return (

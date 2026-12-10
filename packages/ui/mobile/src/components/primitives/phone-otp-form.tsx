@@ -10,11 +10,7 @@ export interface PhoneOtpFormProps {
   isSubmitting?: boolean;
 }
 
-export function PhoneOtpForm({
-  onSendOtp,
-  onVerifyOtp,
-  isSubmitting = false,
-}: PhoneOtpFormProps) {
+export function PhoneOtpForm({ onSendOtp, onVerifyOtp, isSubmitting = false }: PhoneOtpFormProps) {
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
