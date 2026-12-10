@@ -10,10 +10,11 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { DELIVERY_JOB_STATUSES, PARTNER_CAPABILITIES, RIDE_STATUSES, type RideStatus } from '@org/constants';
+import { APP_IDS, DELIVERY_JOB_STATUSES, PARTNER_CAPABILITIES, RIDE_STATUSES, type RideStatus } from '@org/constants';
 import {
   and,
   asc,
+  customerProfiles,
   deliveryJobs,
   desc,
   eq,
@@ -62,6 +63,7 @@ import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { RealtimeService } from '../notifications/realtime.service';
 
 const safetyEventSchema = z.object({
   eventType: z.enum(['sos', 'route_deviation', 'support_alert']),
@@ -77,6 +79,8 @@ const cancelRideSchema = z.object({
 @ApiTags('Rides')
 @Controller('rides')
 export class RidesController {
+  constructor(private readonly realtime: RealtimeService) {}
+
   @Get('categories')
   async listCategories() {
     const db = getDb();
@@ -579,7 +583,80 @@ export class RidesController {
       });
 
       return trip;
+    }).then(async (trip) => {
+      const [cust] = await db
+        .select({ userId: customerProfiles.userId })
+        .from(customerProfiles)
+        .where(eq(customerProfiles.id, trip.customerId))
+        .limit(1);
+      if (cust) {
+        const driverName = identity.mobilityPartner?.fullName ?? 'Your AllGo driver';
+        await this.realtime.notifyUser({
+          userId: cust.userId,
+          appId: APP_IDS.CUSTOMER,
+          eventType: 'ride.accepted',
+          title: 'Ride Confirmed!',
+          body: `${driverName} is on the way. Start PIN: ${trip.startPin}`,
+          payload: { tripId: trip.id, startPin: trip.startPin, status: trip.status },
+        });
+      }
+      return trip;
     });
+  }
+
+  @Post('trips/:tripId/arrived')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async arriveAtPickup(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('tripId') tripId: string,
+  ) {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const db = getDb();
+    const [trip] = await db.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);
+    if (!trip || !trip.partnerId) {
+      throw new NotFoundException('Trip not found');
+    }
+    assertPartnerOwnership(identity, trip.partnerId);
+
+    const [updated] = await db
+      .update(rideTrips)
+      .set({ status: RIDE_STATUSES.PARTNER_ARRIVED })
+      .where(eq(rideTrips.id, trip.id))
+      .returning();
+
+    await db
+      .update(rideRequests)
+      .set({ status: RIDE_STATUSES.PARTNER_ARRIVED })
+      .where(eq(rideRequests.id, trip.rideRequestId));
+
+    await db.insert(rideStatusHistory).values({
+      rideTripId: trip.id,
+      fromStatus: trip.status,
+      toStatus: RIDE_STATUSES.PARTNER_ARRIVED,
+      changedByUserId: identity.userId,
+    });
+
+    const [cust] = await db
+      .select({ userId: customerProfiles.userId })
+      .from(customerProfiles)
+      .where(eq(customerProfiles.id, trip.customerId))
+      .limit(1);
+    if (cust) {
+      await this.realtime.notifyUser({
+        userId: cust.userId,
+        appId: APP_IDS.CUSTOMER,
+        eventType: 'ride.arrived',
+        title: 'Driver Arrived at Pickup',
+        body: `Your driver is waiting at the pickup point. Share PIN ${trip.startPin} to begin.`,
+        payload: { tripId: trip.id, status: RIDE_STATUSES.PARTNER_ARRIVED },
+      });
+    }
+
+    return updated;
   }
 
   @Post('trips/:tripId/start')
@@ -623,12 +700,33 @@ export class RidesController {
       .where(eq(rideTrips.id, trip.id))
       .returning();
 
+    await db
+      .update(rideRequests)
+      .set({ status: RIDE_STATUSES.IN_PROGRESS })
+      .where(eq(rideRequests.id, trip.rideRequestId));
+
     await db.insert(rideStatusHistory).values({
       rideTripId: trip.id,
       fromStatus: trip.status,
       toStatus: RIDE_STATUSES.IN_PROGRESS,
       changedByUserId: identity.userId,
     });
+
+    const [cust] = await db
+      .select({ userId: customerProfiles.userId })
+      .from(customerProfiles)
+      .where(eq(customerProfiles.id, trip.customerId))
+      .limit(1);
+    if (cust) {
+      await this.realtime.notifyUser({
+        userId: cust.userId,
+        appId: APP_IDS.CUSTOMER,
+        eventType: 'ride.started',
+        title: 'Ride Started',
+        body: 'Your AllGo trip is now in progress. Have a safe journey!',
+        payload: { tripId: trip.id, status: RIDE_STATUSES.IN_PROGRESS },
+      });
+    }
 
     return updated;
   }
@@ -768,6 +866,27 @@ export class RidesController {
       });
 
       return { trip: updated, fare };
+    }).then(async (result) => {
+      const [cust] = await db
+        .select({ userId: customerProfiles.userId })
+        .from(customerProfiles)
+        .where(eq(customerProfiles.id, trip.customerId))
+        .limit(1);
+      if (cust) {
+        await this.realtime.notifyUser({
+          userId: cust.userId,
+          appId: APP_IDS.CUSTOMER,
+          eventType: 'ride.completed',
+          title: 'Ride Completed',
+          body: `You have arrived! Final fare: ${toMoneyString(result.fare.totalFare)} ${trip.currency}.`,
+          payload: {
+            tripId: trip.id,
+            status: RIDE_STATUSES.COMPLETED,
+            finalFare: toMoneyString(result.fare.totalFare),
+          },
+        });
+      }
+      return result;
     });
   }
 

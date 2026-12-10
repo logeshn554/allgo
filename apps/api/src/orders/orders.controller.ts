@@ -38,17 +38,21 @@ import {
   inventory,
   inventoryMovements,
   lte,
+  mobilityPartnerProfiles,
   offers,
   orderBundles,
   orderItems,
   orderPayments,
   orders,
   orderStatusHistory,
+  partnerAvailability,
+  partnerVehicles,
   paymentTransactions,
   refunds,
   shoppingCarts,
   storeLocations,
   stores,
+  user,
 } from '@org/database';
 import {
   assertOrderTransition,
@@ -76,6 +80,7 @@ import {
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { RealtimeService } from '../notifications/realtime.service';
 
 const transitionOrderSchema = z.object({
   status: z.enum([
@@ -93,6 +98,8 @@ const transitionOrderSchema = z.object({
 @Controller()
 @UseGuards(AuthGuard)
 export class OrdersController {
+  constructor(private readonly realtime: RealtimeService) {}
+
   @Get('cart/:storeId')
   async getCart(
     @CurrentIdentity() identity: AuthenticatedIdentity,
@@ -480,6 +487,15 @@ export class OrdersController {
       });
 
       return createdOrder;
+    }).then(async (createdOrder) => {
+      await this.realtime.notifyOrderParties({
+        orderId: createdOrder.id,
+        eventType: 'order.created',
+        merchantTitle: `New Order ${createdOrder.orderNumber}`,
+        merchantBody: `New order received at ${store.name}. Tap to accept & prepare.`,
+        payload: { status: createdOrder.status, orderNumber: createdOrder.orderNumber },
+      });
+      return createdOrder;
     });
   }
 
@@ -837,6 +853,21 @@ export class OrdersController {
         orders: Array.from(createdOrdersByStore.values()),
         deliveryJob,
       };
+    }).then(async (result) => {
+      await this.realtime.notifyBundleParties({
+        bundleId: result.bundle.id,
+        eventType: 'order.bundle.created',
+        merchantTitle: `New Bundle Order ${result.bundle.bundleNumber}`,
+        merchantBody: `New bundled order received across ${result.orders.length} stores.`,
+        payload: { bundleId: result.bundle.id, deliveryJobId: result.deliveryJob.id },
+      });
+      await this.realtime.broadcastToOnlinePartners({
+        eventType: 'delivery.available',
+        title: 'New Bundled Delivery Available',
+        body: `Multi-store bundle (${result.orders.length} stops) ready to accept.`,
+        payload: { deliveryJobId: result.deliveryJob.id, bundleId: result.bundle.id },
+      });
+      return result;
     });
   }
 
@@ -846,12 +877,139 @@ export class OrdersController {
       return [];
     }
     const db = getDb();
-    return db
+    const rows = await db
       .select()
       .from(orders)
       .where(eq(orders.customerId, identity.customerProfile.id))
       .orderBy(desc(orders.createdAt))
       .limit(50);
+
+    return Promise.all(
+      rows.map(async (order) => {
+        const [job] = await db
+          .select({ id: deliveryJobs.id, status: deliveryJobs.status })
+          .from(deliveryJobs)
+          .where(
+            order.bundleId
+              ? eq(deliveryJobs.bundleId, order.bundleId)
+              : eq(deliveryJobs.orderId, order.id),
+          )
+          .limit(1);
+        return {
+          ...order,
+          deliveryJobId: job?.id ?? null,
+          deliveryStatus: job?.status ?? null,
+        };
+      }),
+    );
+  }
+
+  @Get('orders/:orderId')
+  async getOrderTrackingDetail(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('orderId') orderId: string,
+  ) {
+    const db = getDb();
+    const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+
+    const isCustomerOwner = identity.customerProfile?.id === order.customerId;
+    if (!isCustomerOwner) {
+      assertMerchantAccess(identity, order.merchantAccountId, 'orders:read', {
+        storeId: order.storeId,
+      });
+    }
+
+    const [items, timeline, jobRows] = await Promise.all([
+      db.select().from(orderItems).where(eq(orderItems.orderId, order.id)),
+      db
+        .select()
+        .from(orderStatusHistory)
+        .where(eq(orderStatusHistory.orderId, order.id))
+        .orderBy(desc(orderStatusHistory.createdAt)),
+      db
+        .select()
+        .from(deliveryJobs)
+        .where(
+          order.bundleId
+            ? eq(deliveryJobs.bundleId, order.bundleId)
+            : eq(deliveryJobs.orderId, order.id),
+        )
+        .limit(1),
+    ]);
+
+    const job = jobRows[0] ?? null;
+    let driver: {
+      id: string;
+      name: string;
+      phone: string | null;
+      vehicleType: string | null;
+      vehicleNumber: string | null;
+      latitude: number | null;
+      longitude: number | null;
+      lastHeartbeatAt: string | null;
+    } | null = null;
+
+    if (job?.partnerId) {
+      const [partnerRow] = await db
+        .select({
+          id: mobilityPartnerProfiles.id,
+          name: mobilityPartnerProfiles.fullName,
+          phone: user.phoneNumber,
+          latitude: partnerAvailability.currentLatitude,
+          longitude: partnerAvailability.currentLongitude,
+          lastHeartbeatAt: partnerAvailability.lastHeartbeatAt,
+        })
+        .from(mobilityPartnerProfiles)
+        .innerJoin(user, eq(mobilityPartnerProfiles.userId, user.id))
+        .leftJoin(
+          partnerAvailability,
+          eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id),
+        )
+        .where(eq(mobilityPartnerProfiles.id, job.partnerId))
+        .limit(1);
+
+      const [vehicleRow] = await db
+        .select({
+          vehicleType: partnerVehicles.vehicleType,
+          registrationNumber: partnerVehicles.registrationNumber,
+        })
+        .from(partnerVehicles)
+        .where(eq(partnerVehicles.partnerId, job.partnerId))
+        .limit(1);
+
+      if (partnerRow) {
+        driver = {
+          id: partnerRow.id,
+          name: partnerRow.name,
+          phone: partnerRow.phone ?? null,
+          vehicleType: vehicleRow?.vehicleType ?? null,
+          vehicleNumber: vehicleRow?.registrationNumber ?? null,
+          latitude: partnerRow.latitude ?? null,
+          longitude: partnerRow.longitude ?? null,
+          lastHeartbeatAt: partnerRow.lastHeartbeatAt
+            ? partnerRow.lastHeartbeatAt.toISOString()
+            : null,
+        };
+      }
+    }
+
+    return {
+      ...order,
+      items,
+      timeline,
+      deliveryJobId: job?.id ?? null,
+      deliveryStatus: job?.status ?? null,
+      pickedUpAt: job?.pickedUpAt ? job.pickedUpAt.toISOString() : null,
+      deliveredAt: job?.deliveredAt ? job.deliveredAt.toISOString() : null,
+      rideHandoffEligible: job?.rideHandoffEligible ?? false,
+      rideHandoffExpiresAt: job?.rideHandoffExpiresAt
+        ? job.rideHandoffExpiresAt.toISOString()
+        : null,
+      driver,
+    };
   }
 
   @Get('orders/store/:storeId')
@@ -940,6 +1098,32 @@ export class OrdersController {
             payoutAmount: toMoneyString(Math.max(20, distKm * 7)),
           })
           .onConflictDoNothing();
+      }
+
+      return updated;
+    }).then(async (updated) => {
+      const statusLabels: Record<string, string> = {
+        [ORDER_STATUSES.MERCHANT_ACCEPTED]: 'Merchant accepted your order!',
+        [ORDER_STATUSES.PREPARING]: 'Your order is now being prepared.',
+        [ORDER_STATUSES.READY_FOR_PICKUP]: 'Your order is packed and ready for driver pickup.',
+        [ORDER_STATUSES.CANCELLED]: 'Your order was cancelled.',
+      };
+
+      await this.realtime.notifyOrderParties({
+        orderId: updated.id,
+        eventType: 'order.status_changed',
+        customerTitle: `Order ${updated.orderNumber} Update`,
+        customerBody: statusLabels[updated.status] ?? `Order status is now ${updated.status}`,
+        payload: { status: updated.status },
+      });
+
+      if (updated.status === ORDER_STATUSES.READY_FOR_PICKUP && !updated.bundleId) {
+        await this.realtime.broadcastToOnlinePartners({
+          eventType: 'delivery.available',
+          title: 'New Delivery Job Available',
+          body: `Order ${updated.orderNumber} is ready for pickup.`,
+          payload: { orderId: updated.id },
+        });
       }
 
       return updated;

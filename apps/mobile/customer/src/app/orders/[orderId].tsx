@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import type { OrderSummary } from '@org/types';
 import {
   AppEmptyState,
   BrandHeader,
+  DriverInfoCard,
   OrderDetailHeader,
   OrderItemsList,
   OrderStatusTimeline,
@@ -14,8 +15,23 @@ import {
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../lib/auth';
 
+interface LiveDriverTelemetry {
+  id: string;
+  name: string;
+  phone?: string | null;
+  vehicleType?: string | null;
+  vehicleNumber?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  lastHeartbeatAt?: string | null;
+}
+
 interface OrderDetail extends OrderSummary {
   deliveryJobId?: string | null;
+  deliveryStatus?: string | null;
+  rideHandoffEligible?: boolean;
+  rideHandoffExpiresAt?: string | null;
+  driver?: LiveDriverTelemetry | null;
   items?: Array<{ id: string; name: string; quantity: number; unitPrice: number | string }>;
 }
 
@@ -34,9 +50,9 @@ export default function OrderDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   const loadOrder = useCallback(async () => {
+    if (!orderId) return;
     try {
-      const orders = await mobileCustomerApi.request<OrderDetail[]>('/orders/mine');
-      const found = orders.find((o) => o.id === orderId) ?? null;
+      const found = await mobileCustomerApi.request<OrderDetail>(`/orders/${orderId}`);
       setOrder(found);
 
       if (found?.status === 'delivered' && found.deliveryJobId) {
@@ -65,7 +81,7 @@ export default function OrderDetailScreen() {
 
   const isTerminal =
     order?.status === 'cancelled' || order?.status === 'refunded';
-  useLivePolling(loadOrder, 8_000, Boolean(orderId) && !isTerminal);
+  useLivePolling(loadOrder, 6_000, Boolean(orderId) && !isTerminal);
 
   if (loading) {
     return (
@@ -85,6 +101,10 @@ export default function OrderDetailScreen() {
       </View>
     );
   }
+
+  const vehicleLabel = [order.driver?.vehicleType, order.driver?.vehicleNumber]
+    .filter(Boolean)
+    .join(' • ');
 
   return (
     <ScrollView
@@ -107,7 +127,7 @@ export default function OrderDetailScreen() {
         <RideHandoffBanner
           mode="customer"
           expiresAt={handoff.expiresAt}
-          partnerName={handoff.partnerName ?? undefined}
+          partnerName={handoff.partnerName ?? order.driver?.name ?? undefined}
           onPrimaryAction={() =>
             router.push(`/rides?deliveryJobId=${order.deliveryJobId ?? ''}`)
           }
@@ -115,7 +135,31 @@ export default function OrderDetailScreen() {
       ) : null}
 
       <OrderDetailHeader order={order} />
+
+      {order.driver ? (
+        <View className="gap-2">
+          <DriverInfoCard
+            name={order.driver.name}
+            vehicleLabel={vehicleLabel || 'AllGo Delivery Partner'}
+          />
+          {order.driver.latitude != null && order.driver.longitude != null ? (
+            <View className="flex-row items-center justify-between rounded-3xl border border-border bg-surface px-4 py-3 shadow-sm">
+              <View className="flex-row items-center gap-2">
+                <View className="h-2.5 w-2.5 rounded-full bg-success" />
+                <Text className="text-xs font-semibold text-foreground">
+                  Driver Live GPS
+                </Text>
+              </View>
+              <Text className="text-xs font-medium text-muted">
+                {order.driver.latitude.toFixed(4)}, {order.driver.longitude.toFixed(4)}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
       <OrderStatusTimeline status={order.status} />
+
       {order.items && order.items.length > 0 ? (
         <OrderItemsList items={order.items as never} />
       ) : null}

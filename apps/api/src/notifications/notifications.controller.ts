@@ -2,8 +2,9 @@ import { Controller, Get, Param, Patch, Sse, UseGuards, type MessageEvent } from
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { and, desc, eq, getDb, inAppNotifications } from '@org/database';
 import type { AuthenticatedIdentity } from '@org/types';
-import { interval, map, switchMap, type Observable } from 'rxjs';
+import { interval, map, merge, switchMap, type Observable } from 'rxjs';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
+import { RealtimeService } from './realtime.service';
 
 @ApiTags('Notifications')
 @ApiBearerAuth()
@@ -11,6 +12,8 @@ import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 @Controller('notifications')
 @UseGuards(AuthGuard)
 export class NotificationsController {
+  constructor(private readonly realtime: RealtimeService) {}
+
   @Get()
   async listMyNotifications(@CurrentIdentity() identity: AuthenticatedIdentity) {
     const db = getDb();
@@ -33,12 +36,34 @@ export class NotificationsController {
     return updated;
   }
 
+  @Patch('read-all')
+  async markAllAsRead(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    const db = getDb();
+    const updated = await db
+      .update(inAppNotifications)
+      .set({ isRead: true })
+      .where(
+        and(eq(inAppNotifications.userId, identity.userId), eq(inAppNotifications.isRead, false)),
+      )
+      .returning({ id: inAppNotifications.id });
+    return { updatedCount: updated.length };
+  }
+
   @Sse('stream')
   streamNotifications(
     @CurrentIdentity() identity: AuthenticatedIdentity,
   ): Observable<MessageEvent> {
     const db = getDb();
-    return interval(5000).pipe(
+    const heartbeatMs = Math.max(3000, Number(process.env.REALTIME_HEARTBEAT_MS || 15000));
+
+    const instant$ = this.realtime.streamForUser(identity.userId).pipe(
+      map((event) => ({
+        type: event.eventType,
+        data: event,
+      })),
+    );
+
+    const sync$ = interval(heartbeatMs).pipe(
       switchMap(() =>
         db
           .select()
@@ -53,8 +78,11 @@ export class NotificationsController {
           .limit(10),
       ),
       map((items) => ({
+        type: 'notifications.sync',
         data: { unreadCount: items.length, items },
       })),
     );
+
+    return merge(instant$, sync$);
   }
 }

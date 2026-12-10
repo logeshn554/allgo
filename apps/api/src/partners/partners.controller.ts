@@ -23,6 +23,7 @@ import {
 } from '@org/constants';
 import {
   and,
+  customerProfiles,
   deliveryAssignments,
   deliveryJobs,
   deliveryProofs,
@@ -43,6 +44,7 @@ import {
   partnerRatings,
   partnerServiceCapabilities,
   partnerVehicles,
+  rideTrips,
   userAppAccess,
 } from '@org/database';
 import { canTransitionDeliveryJob, isRideHandoffWindowActive } from '@org/domain';
@@ -65,6 +67,7 @@ import {
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { RealtimeService } from '../notifications/realtime.service';
 
 const locationUpdateSchema = z.object({
   latitude: z.number().min(-90).max(90),
@@ -81,6 +84,8 @@ const locationUpdateSchema = z.object({
 @Controller('partners')
 @UseGuards(AuthGuard)
 export class PartnersController {
+  constructor(private readonly realtime: RealtimeService) {}
+
   @Get('me')
   getMyPartnerProfile(@CurrentIdentity() identity: AuthenticatedIdentity) {
     return identity.mobilityPartner;
@@ -226,7 +231,105 @@ export class PartnersController {
         activeJobId: body.activeJobId ?? null,
       })
       .returning();
+
+    // Push live driver coordinates to customers & merchants with active jobs/rides
+    void this.broadcastDriverLocation(identity.mobilityPartner.id, {
+      latitude: body.latitude,
+      longitude: body.longitude,
+      heading: body.heading ?? null,
+      speedKmh: body.speedKmh ?? null,
+    });
+
     return loc;
+  }
+
+  private async broadcastDriverLocation(
+    partnerId: string,
+    coords: {
+      latitude: number;
+      longitude: number;
+      heading: number | null;
+      speedKmh: number | null;
+    },
+  ): Promise<void> {
+    try {
+      const db = getDb();
+      const activeJobs = await db
+        .select()
+        .from(deliveryJobs)
+        .where(eq(deliveryJobs.partnerId, partnerId))
+        .limit(10);
+
+      for (const job of activeJobs) {
+        if (
+          job.status === DELIVERY_JOB_STATUSES.ACCEPTED ||
+          job.status === DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT ||
+          job.status === DELIVERY_JOB_STATUSES.PICKED_UP ||
+          job.status === DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER
+        ) {
+          const payload = {
+            deliveryJobId: job.id,
+            status: job.status,
+            ...coords,
+            updatedAt: new Date().toISOString(),
+          };
+          if (job.orderId) {
+            await this.realtime.notifyOrderParties({
+              orderId: job.orderId,
+              eventType: 'driver.location_updated',
+              customerTitle: 'Driver Location Updated',
+              customerBody: 'Live location updated',
+              merchantTitle: 'Driver Location Updated',
+              merchantBody: 'Live location updated',
+              payload,
+              persist: false,
+            });
+          } else if (job.bundleId) {
+            await this.realtime.notifyBundleParties({
+              bundleId: job.bundleId,
+              eventType: 'driver.location_updated',
+              customerTitle: 'Driver Location Updated',
+              customerBody: 'Live location updated',
+              merchantTitle: 'Driver Location Updated',
+              merchantBody: 'Live location updated',
+              payload,
+              persist: false,
+            });
+          }
+        }
+      }
+
+      const activeTrips = await db
+        .select({
+          id: rideTrips.id,
+          status: rideTrips.status,
+          customerUserId: customerProfiles.userId,
+        })
+        .from(rideTrips)
+        .innerJoin(customerProfiles, eq(rideTrips.customerId, customerProfiles.id))
+        .where(eq(rideTrips.partnerId, partnerId))
+        .limit(5);
+
+      for (const trip of activeTrips) {
+        if (trip.status !== 'completed' && !trip.status.startsWith('cancelled')) {
+          this.realtime.emitToUser({
+            userId: trip.customerUserId,
+            appId: APP_IDS.CUSTOMER,
+            eventType: 'driver.location_updated',
+            title: 'Driver Location Updated',
+            body: 'Live ride location updated',
+            payload: {
+              tripId: trip.id,
+              status: trip.status,
+              ...coords,
+              updatedAt: new Date().toISOString(),
+            },
+          });
+        }
+      }
+    } catch {
+      // Non-fatal telemetry broadcast
+    }
   }
 
   @Get('deliveries/active')
@@ -330,7 +433,93 @@ export class PartnersController {
       });
 
       return job;
+    }).then(async (job) => {
+      const driverName = identity.mobilityPartner?.fullName ?? 'Your AllGo partner';
+      if (job.orderId) {
+        await this.realtime.notifyOrderParties({
+          orderId: job.orderId,
+          eventType: 'delivery.accepted',
+          customerTitle: 'Driver Assigned',
+          customerBody: `${driverName} is heading to the store to pick up your order.`,
+          merchantTitle: 'Driver Assigned',
+          merchantBody: `${driverName} accepted pickup for order #${job.orderId.slice(0, 8)}.`,
+          payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.ACCEPTED },
+        });
+      } else if (job.bundleId) {
+        await this.realtime.notifyBundleParties({
+          bundleId: job.bundleId,
+          eventType: 'delivery.accepted',
+          customerTitle: 'Driver Assigned',
+          customerBody: `${driverName} is heading to pick up your bundled order.`,
+          merchantTitle: 'Driver Assigned',
+          merchantBody: `${driverName} accepted bundled pickup.`,
+          payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.ACCEPTED },
+        });
+      }
+      return job;
     });
+  }
+
+  @Post('deliveries/:jobId/arrived-at-merchant')
+  async arrivedAtMerchant(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('jobId') jobId: string,
+  ) {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const db = getDb();
+    const [job] = await db.select().from(deliveryJobs).where(eq(deliveryJobs.id, jobId)).limit(1);
+    if (!job || !job.partnerId) {
+      throw new NotFoundException('Delivery job not found');
+    }
+    assertPartnerOwnership(identity, job.partnerId);
+
+    if (
+      !canTransitionDeliveryJob(
+        job.status as DeliveryJobStatus,
+        DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT,
+      )
+    ) {
+      throw new BadRequestException('Cannot mark arrived at merchant from current state');
+    }
+
+    const [updated] = await db
+      .update(deliveryJobs)
+      .set({ status: DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT })
+      .where(eq(deliveryJobs.id, job.id))
+      .returning();
+
+    await db.insert(deliveryTrackingEvents).values({
+      deliveryJobId: job.id,
+      status: DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT,
+      note: 'Partner arrived at store for pickup',
+    });
+
+    const driverName = identity.mobilityPartner.fullName;
+    if (job.orderId) {
+      await this.realtime.notifyOrderParties({
+        orderId: job.orderId,
+        eventType: 'delivery.arrived_at_merchant',
+        customerTitle: 'Driver at Store',
+        customerBody: `${driverName} arrived at the store to collect your order.`,
+        merchantTitle: 'Driver Arrived for Pickup',
+        merchantBody: `${driverName} is at your store to pick up order #${job.orderId.slice(0, 8)}.`,
+        payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT },
+      });
+    } else if (job.bundleId) {
+      await this.realtime.notifyBundleParties({
+        bundleId: job.bundleId,
+        eventType: 'delivery.arrived_at_merchant',
+        customerTitle: 'Driver at Store',
+        customerBody: `${driverName} arrived at the store for your bundle.`,
+        merchantTitle: 'Driver Arrived for Bundle Pickup',
+        merchantBody: `${driverName} arrived at your store for bundled pickup.`,
+        payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT },
+      });
+    }
+
+    return updated;
   }
 
   @Post('deliveries/:jobId/pickup')
@@ -391,7 +580,105 @@ export class PartnersController {
       });
 
       return updated;
+    }).then(async (updated) => {
+      const driverName = identity.mobilityPartner?.fullName ?? 'Your AllGo partner';
+      if (job.orderId) {
+        await this.realtime.notifyOrderParties({
+          orderId: job.orderId,
+          eventType: 'delivery.picked_up',
+          customerTitle: 'Order Picked Up',
+          customerBody: `${driverName} picked up your order and is on the way!`,
+          merchantTitle: 'Order Picked Up',
+          merchantBody: `${driverName} picked up order #${job.orderId.slice(0, 8)}.`,
+          payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.PICKED_UP },
+        });
+      } else if (job.bundleId) {
+        await this.realtime.notifyBundleParties({
+          bundleId: job.bundleId,
+          eventType: 'delivery.picked_up',
+          customerTitle: 'Bundle Picked Up',
+          customerBody: `${driverName} picked up your bundled orders and is heading to you!`,
+          merchantTitle: 'Bundle Picked Up',
+          merchantBody: `${driverName} picked up bundled order.`,
+          payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.PICKED_UP },
+        });
+      }
+      return updated;
     });
+  }
+
+  @Post('deliveries/:jobId/arrived-at-customer')
+  async arrivedAtCustomer(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('jobId') jobId: string,
+  ) {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const db = getDb();
+    const [job] = await db.select().from(deliveryJobs).where(eq(deliveryJobs.id, jobId)).limit(1);
+    if (!job || !job.partnerId) {
+      throw new NotFoundException('Delivery job not found');
+    }
+    assertPartnerOwnership(identity, job.partnerId);
+
+    if (
+      !canTransitionDeliveryJob(
+        job.status as DeliveryJobStatus,
+        DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER,
+      )
+    ) {
+      throw new BadRequestException('Cannot mark arrived at customer from current state');
+    }
+
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(deliveryJobs)
+        .set({ status: DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER })
+        .where(eq(deliveryJobs.id, job.id))
+        .returning();
+
+      if (job.orderId) {
+        await tx
+          .update(orders)
+          .set({ status: ORDER_STATUSES.IN_TRANSIT })
+          .where(eq(orders.id, job.orderId));
+      } else if (job.bundleId) {
+        await tx
+          .update(orders)
+          .set({ status: ORDER_STATUSES.IN_TRANSIT })
+          .where(eq(orders.bundleId, job.bundleId));
+      }
+
+      await tx.insert(deliveryTrackingEvents).values({
+        deliveryJobId: job.id,
+        status: DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER,
+        note: 'Partner arrived at customer dropoff',
+      });
+
+      return row;
+    });
+
+    const driverName = identity.mobilityPartner.fullName;
+    if (job.orderId) {
+      await this.realtime.notifyOrderParties({
+        orderId: job.orderId,
+        eventType: 'delivery.arrived_at_customer',
+        customerTitle: 'Driver Has Arrived',
+        customerBody: `${driverName} has arrived at your drop-off location.`,
+        payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER },
+      });
+    } else if (job.bundleId) {
+      await this.realtime.notifyBundleParties({
+        bundleId: job.bundleId,
+        eventType: 'delivery.arrived_at_customer',
+        customerTitle: 'Driver Has Arrived',
+        customerBody: `${driverName} has arrived with your bundled delivery.`,
+        payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER },
+      });
+    }
+
+    return updated;
   }
 
   @Post('deliveries/:jobId/complete')
@@ -519,6 +806,41 @@ export class PartnersController {
       });
 
       return updated;
+    }).then(async (updated) => {
+      if (job.orderId) {
+        await this.realtime.notifyOrderParties({
+          orderId: job.orderId,
+          eventType: 'delivery.delivered',
+          customerTitle: 'Order Delivered!',
+          customerBody: rideHandoffEligible
+            ? 'Your order has been delivered. Need a ride with the same driver? Tap within 3 mins!'
+            : 'Your AllGo order has been delivered. Enjoy!',
+          merchantTitle: 'Order Delivered',
+          merchantBody: `Order #${job.orderId.slice(0, 8)} was delivered successfully.`,
+          payload: {
+            deliveryJobId: job.id,
+            status: DELIVERY_JOB_STATUSES.DELIVERED,
+            rideHandoffEligible,
+            rideHandoffExpiresAt: rideHandoffExpiresAt?.toISOString() ?? null,
+          },
+        });
+      } else if (job.bundleId) {
+        await this.realtime.notifyBundleParties({
+          bundleId: job.bundleId,
+          eventType: 'delivery.delivered',
+          customerTitle: 'Bundled Order Delivered!',
+          customerBody: 'All items in your bundled delivery have arrived.',
+          merchantTitle: 'Bundled Order Delivered',
+          merchantBody: 'Bundled order was delivered successfully.',
+          payload: {
+            deliveryJobId: job.id,
+            status: DELIVERY_JOB_STATUSES.DELIVERED,
+            rideHandoffEligible,
+            rideHandoffExpiresAt: rideHandoffExpiresAt?.toISOString() ?? null,
+          },
+        });
+      }
+      return updated;
     });
   }
 
@@ -613,6 +935,25 @@ export class PartnersController {
           .where(eq(deliveryJobs.id, job.id));
       }
 
+      return updatedStop;
+    }).then(async (updatedStop) => {
+      if (stop.orderId) {
+        await this.realtime.notifyOrderParties({
+          orderId: stop.orderId,
+          eventType: 'delivery.stop_completed',
+          customerTitle:
+            stop.stopType === DELIVERY_STOP_TYPES.PICKUP
+              ? 'Store Pickup Completed'
+              : 'Stop Completed',
+          customerBody:
+            stop.stopType === DELIVERY_STOP_TYPES.PICKUP
+              ? 'Your order has been picked up as part of your bundled delivery.'
+              : 'Your delivery stop is complete.',
+          merchantTitle: 'Pickup Completed',
+          merchantBody: `Driver completed pickup for order #${stop.orderId.slice(0, 8)}.`,
+          payload: { deliveryJobId: job.id, stopId: stop.id, stopType: stop.stopType },
+        });
+      }
       return updatedStop;
     });
   }
