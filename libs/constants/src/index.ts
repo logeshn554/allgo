@@ -112,6 +112,7 @@ export type PartnerCapability = (typeof PARTNER_CAPABILITIES)[keyof typeof PARTN
 
 export const RIDE_STATUSES = {
   REQUESTED: 'requested',
+  HANDOFF_OFFERED: 'handoff_offered',
   SEARCHING_PARTNER: 'searching_partner',
   PARTNER_ASSIGNED: 'partner_assigned',
   PARTNER_ARRIVING: 'partner_arriving',
@@ -170,3 +171,23 @@ export const DEFAULT_CURRENCY = 'INR';
 export const OTP_LENGTH = 6;
 export const OTP_EXPIRY_SECONDS = 300;
 export const OTP_MAX_ATTEMPTS = 5;
+
+export const DELIVERY_STOP_TYPES = {
+  PICKUP: 'pickup',
+  DROPOFF: 'dropoff',
+} as const;
+
+export type DeliveryStopType = (typeof DELIVERY_STOP_TYPES)[keyof typeof DELIVERY_STOP_TYPES];
+
+export const DELIVERY_STOP_STATUSES = {
+  PENDING: 'pending',
+  ARRIVED: 'arrived',
+  COMPLETED: 'completed',
+} as const;
+
+export type DeliveryStopStatus =
+  (typeof DELIVERY_STOP_STATUSES)[keyof typeof DELIVERY_STOP_STATUSES];
+
+export const RIDE_HANDOFF_WINDOW_SECONDS = 180;
+export const MAX_BUNDLE_STORES = 3;
+export const MAX_BUNDLE_DISTANCE_KM = 8;

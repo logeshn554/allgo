@@ -14,7 +14,11 @@ import {
 import {
   APP_IDS,
   DELIVERY_JOB_STATUSES,
+  DELIVERY_STOP_STATUSES,
+  DELIVERY_STOP_TYPES,
   ORDER_STATUSES,
+  PARTNER_CAPABILITIES,
+  RIDE_HANDOFF_WINDOW_SECONDS,
   type DeliveryJobStatus,
 } from '@org/constants';
 import {
@@ -22,11 +26,13 @@ import {
   deliveryAssignments,
   deliveryJobs,
   deliveryProofs,
+  deliveryStops,
   deliveryTrackingEvents,
   desc,
   eq,
   getDb,
   mobilityPartnerProfiles,
+  orderBundles,
   orders,
   orderStatusHistory,
   partnerAvailability,
@@ -39,7 +45,7 @@ import {
   partnerVehicles,
   userAppAccess,
 } from '@org/database';
-import { canTransitionDeliveryJob } from '@org/domain';
+import { canTransitionDeliveryJob, isRideHandoffWindowActive } from '@org/domain';
 import { assertPartnerOwnership } from '@org/permissions';
 import type {
   AuthenticatedIdentity,
@@ -277,17 +283,24 @@ export class PartnersController {
         respondedAt: new Date(),
       });
 
-      await tx
-        .update(orders)
-        .set({ status: ORDER_STATUSES.PARTNER_ASSIGNED })
-        .where(eq(orders.id, job.orderId));
+      if (job.orderId) {
+        await tx
+          .update(orders)
+          .set({ status: ORDER_STATUSES.PARTNER_ASSIGNED })
+          .where(eq(orders.id, job.orderId));
 
-      await tx.insert(orderStatusHistory).values({
-        orderId: job.orderId,
-        fromStatus: ORDER_STATUSES.READY_FOR_PICKUP,
-        toStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
-        changedByUserId: identity.userId,
-      });
+        await tx.insert(orderStatusHistory).values({
+          orderId: job.orderId,
+          fromStatus: ORDER_STATUSES.READY_FOR_PICKUP,
+          toStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
+          changedByUserId: identity.userId,
+        });
+      } else if (job.bundleId) {
+        await tx
+          .update(orders)
+          .set({ status: ORDER_STATUSES.PARTNER_ASSIGNED })
+          .where(eq(orders.bundleId, job.bundleId));
+      }
 
       await tx.insert(deliveryTrackingEvents).values({
         deliveryJobId: job.id,
@@ -331,17 +344,24 @@ export class PartnersController {
         .where(eq(deliveryJobs.id, job.id))
         .returning();
 
-      await tx
-        .update(orders)
-        .set({ status: ORDER_STATUSES.PICKED_UP })
-        .where(eq(orders.id, job.orderId));
+      if (job.orderId) {
+        await tx
+          .update(orders)
+          .set({ status: ORDER_STATUSES.PICKED_UP })
+          .where(eq(orders.id, job.orderId));
 
-      await tx.insert(orderStatusHistory).values({
-        orderId: job.orderId,
-        fromStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
-        toStatus: ORDER_STATUSES.PICKED_UP,
-        changedByUserId: identity.userId,
-      });
+        await tx.insert(orderStatusHistory).values({
+          orderId: job.orderId,
+          fromStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
+          toStatus: ORDER_STATUSES.PICKED_UP,
+          changedByUserId: identity.userId,
+        });
+      } else if (job.bundleId) {
+        await tx
+          .update(orders)
+          .set({ status: ORDER_STATUSES.PICKED_UP })
+          .where(eq(orders.bundleId, job.bundleId));
+      }
 
       await tx.insert(deliveryTrackingEvents).values({
         deliveryJobId: job.id,
@@ -377,12 +397,32 @@ export class PartnersController {
       throw new BadRequestException('Cannot mark job delivered from current state');
     }
 
+    const [rideCap] = await db
+      .select()
+      .from(partnerServiceCapabilities)
+      .where(
+        and(
+          eq(partnerServiceCapabilities.partnerId, job.partnerId),
+          eq(partnerServiceCapabilities.capability, PARTNER_CAPABILITIES.RIDE),
+          eq(partnerServiceCapabilities.isEnabled, true),
+        ),
+      )
+      .limit(1);
+
+    const now = new Date();
+    const rideHandoffEligible = Boolean(rideCap);
+    const rideHandoffExpiresAt = rideHandoffEligible
+      ? new Date(now.getTime() + RIDE_HANDOFF_WINDOW_SECONDS * 1000)
+      : null;
+
     return db.transaction(async (tx) => {
       const [updated] = await tx
         .update(deliveryJobs)
         .set({
           status: DELIVERY_JOB_STATUSES.DELIVERED,
-          deliveredAt: new Date(),
+          deliveredAt: now,
+          rideHandoffEligible,
+          rideHandoffExpiresAt,
         })
         .where(eq(deliveryJobs.id, job.id))
         .returning();
@@ -395,17 +435,51 @@ export class PartnersController {
         notes: body.notes ?? null,
       });
 
-      await tx
-        .update(orders)
-        .set({ status: ORDER_STATUSES.DELIVERED })
-        .where(eq(orders.id, job.orderId));
+      if (job.orderId) {
+        await tx
+          .update(orders)
+          .set({ status: ORDER_STATUSES.DELIVERED })
+          .where(eq(orders.id, job.orderId));
 
-      await tx.insert(orderStatusHistory).values({
-        orderId: job.orderId,
-        fromStatus: ORDER_STATUSES.PICKED_UP,
-        toStatus: ORDER_STATUSES.DELIVERED,
-        changedByUserId: identity.userId,
-      });
+        await tx.insert(orderStatusHistory).values({
+          orderId: job.orderId,
+          fromStatus: ORDER_STATUSES.PICKED_UP,
+          toStatus: ORDER_STATUSES.DELIVERED,
+          changedByUserId: identity.userId,
+        });
+      } else if (job.bundleId) {
+        const bundleOrders = await tx
+          .update(orders)
+          .set({ status: ORDER_STATUSES.DELIVERED })
+          .where(eq(orders.bundleId, job.bundleId))
+          .returning({ id: orders.id });
+
+        await tx
+          .update(orderBundles)
+          .set({ status: ORDER_STATUSES.DELIVERED })
+          .where(eq(orderBundles.id, job.bundleId));
+
+        if (bundleOrders.length > 0) {
+          await tx.insert(orderStatusHistory).values(
+            bundleOrders.map((bo) => ({
+              orderId: bo.id,
+              fromStatus: ORDER_STATUSES.PICKED_UP,
+              toStatus: ORDER_STATUSES.DELIVERED,
+              changedByUserId: identity.userId,
+            })),
+          );
+        }
+      }
+
+      await tx
+        .update(deliveryStops)
+        .set({ status: DELIVERY_STOP_STATUSES.COMPLETED, completedAt: now })
+        .where(
+          and(
+            eq(deliveryStops.deliveryJobId, job.id),
+            eq(deliveryStops.stopType, DELIVERY_STOP_TYPES.DROPOFF),
+          ),
+        );
 
       await tx.insert(deliveryTrackingEvents).values({
         deliveryJobId: job.id,
@@ -425,6 +499,131 @@ export class PartnersController {
 
       return updated;
     });
+  }
+
+  @Get('deliveries/:jobId/stops')
+  async listDeliveryStops(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('jobId') jobId: string,
+  ) {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const db = getDb();
+    const [job] = await db.select().from(deliveryJobs).where(eq(deliveryJobs.id, jobId)).limit(1);
+    if (!job || !job.partnerId) {
+      throw new NotFoundException('Delivery job not found');
+    }
+    assertPartnerOwnership(identity, job.partnerId);
+
+    return db
+      .select()
+      .from(deliveryStops)
+      .where(eq(deliveryStops.deliveryJobId, job.id));
+  }
+
+  @Post('deliveries/:jobId/stops/:stopId/complete')
+  async completeDeliveryStop(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('jobId') jobId: string,
+    @Param('stopId') stopId: string,
+  ) {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const db = getDb();
+    const [job] = await db.select().from(deliveryJobs).where(eq(deliveryJobs.id, jobId)).limit(1);
+    if (!job || !job.partnerId) {
+      throw new NotFoundException('Delivery job not found');
+    }
+    assertPartnerOwnership(identity, job.partnerId);
+
+    const [stop] = await db
+      .select()
+      .from(deliveryStops)
+      .where(and(eq(deliveryStops.id, stopId), eq(deliveryStops.deliveryJobId, job.id)))
+      .limit(1);
+    if (!stop) {
+      throw new NotFoundException('Delivery stop not found');
+    }
+
+    const now = new Date();
+    return db.transaction(async (tx) => {
+      const [updatedStop] = await tx
+        .update(deliveryStops)
+        .set({
+          status: DELIVERY_STOP_STATUSES.COMPLETED,
+          completedAt: now,
+        })
+        .where(eq(deliveryStops.id, stop.id))
+        .returning();
+
+      if (stop.stopType === DELIVERY_STOP_TYPES.PICKUP && stop.orderId) {
+        await tx
+          .update(orders)
+          .set({ status: ORDER_STATUSES.PICKED_UP })
+          .where(eq(orders.id, stop.orderId));
+
+        await tx.insert(orderStatusHistory).values({
+          orderId: stop.orderId,
+          fromStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
+          toStatus: ORDER_STATUSES.PICKED_UP,
+          changedByUserId: identity.userId,
+        });
+      }
+
+      const remainingPickups = await tx
+        .select()
+        .from(deliveryStops)
+        .where(
+          and(
+            eq(deliveryStops.deliveryJobId, job.id),
+            eq(deliveryStops.stopType, DELIVERY_STOP_TYPES.PICKUP),
+          ),
+        );
+
+      const allPickupsDone = remainingPickups.every(
+        (s) => s.id === stop.id || s.status === DELIVERY_STOP_STATUSES.COMPLETED,
+      );
+      if (allPickupsDone && job.status === DELIVERY_JOB_STATUSES.ACCEPTED) {
+        await tx
+          .update(deliveryJobs)
+          .set({ status: DELIVERY_JOB_STATUSES.PICKED_UP, pickedUpAt: now })
+          .where(eq(deliveryJobs.id, job.id));
+      }
+
+      return updatedStop;
+    });
+  }
+
+  @Get('deliveries/:jobId/ride-eligibility')
+  async getRideHandoffEligibility(@Param('jobId') jobId: string) {
+    const db = getDb();
+    const [job] = await db.select().from(deliveryJobs).where(eq(deliveryJobs.id, jobId)).limit(1);
+    if (!job) {
+      throw new NotFoundException('Delivery job not found');
+    }
+
+    const now = new Date();
+    const active =
+      job.status === DELIVERY_JOB_STATUSES.DELIVERED &&
+      job.rideHandoffEligible &&
+      isRideHandoffWindowActive(job.rideHandoffExpiresAt, now);
+
+    const remainingSeconds =
+      active && job.rideHandoffExpiresAt
+        ? Math.max(0, Math.floor((job.rideHandoffExpiresAt.getTime() - now.getTime()) / 1000))
+        : 0;
+
+    return {
+      deliveryJobId: job.id,
+      eligible: active,
+      partnerId: active ? job.partnerId : null,
+      expiresAt: job.rideHandoffExpiresAt ? job.rideHandoffExpiresAt.toISOString() : null,
+      remainingSeconds,
+      pickupLatitude: job.dropoffLatitude,
+      pickupLongitude: job.dropoffLongitude,
+    };
   }
 
   @Get('earnings')

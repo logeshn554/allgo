@@ -10,13 +10,19 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { RIDE_STATUSES, type RideStatus } from '@org/constants';
+import { DELIVERY_JOB_STATUSES, PARTNER_CAPABILITIES, RIDE_STATUSES, type RideStatus } from '@org/constants';
 import {
   and,
   asc,
+  deliveryJobs,
   desc,
   eq,
   getDb,
+  inAppNotifications,
+  mobilityPartnerProfiles,
+  orderBundles,
+  orders,
+  partnerAvailability,
   partnerEarnings,
   partnerLocationUpdates,
   rideAssignments,
@@ -34,6 +40,7 @@ import {
   calculateRideFare,
   calculateTrackedDistanceKm,
   canTransitionRideStatus,
+  isRideHandoffWindowActive,
 } from '@org/domain';
 import { calculateRoadAdjustedDistanceKm, estimateTravelMinutes } from '@org/location';
 import { assertCustomerOwnership, assertPartnerOwnership } from '@org/permissions';
@@ -46,6 +53,8 @@ import { toMoneyString } from '@org/utils';
 import {
   completeRideTripSchema,
   rideEstimateSchema,
+  rideHandoffRequestSchema,
+  rideHandoffRespondSchema,
   rideRequestSchema,
   startRideTripSchema,
 } from '@org/validation';
@@ -257,6 +266,238 @@ export class RidesController {
       .returning();
 
     return { request, fareEstimate: fare };
+  }
+
+  @Post('handoff')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async requestRideHandoff(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(rideHandoffRequestSchema))
+    body: z.infer<typeof rideHandoffRequestSchema>,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const customerId = identity.customerProfile.id;
+    const db = getDb();
+
+    const [existing] = await db
+      .select()
+      .from(rideRequests)
+      .where(eq(rideRequests.idempotencyKey, body.idempotencyKey))
+      .limit(1);
+
+    if (existing) {
+      assertCustomerOwnership(identity, existing.customerId);
+      return existing;
+    }
+
+    const [job] = await db
+      .select()
+      .from(deliveryJobs)
+      .where(eq(deliveryJobs.id, body.deliveryJobId))
+      .limit(1);
+
+    if (!job || job.status !== DELIVERY_JOB_STATUSES.DELIVERED) {
+      throw new BadRequestException('Delivery must be completed before requesting a ride handoff');
+    }
+
+    if (job.orderId) {
+      const [ord] = await db.select().from(orders).where(eq(orders.id, job.orderId)).limit(1);
+      if (!ord) throw new NotFoundException('Order not found');
+      assertCustomerOwnership(identity, ord.customerId);
+    } else if (job.bundleId) {
+      const [bnd] = await db
+        .select()
+        .from(orderBundles)
+        .where(eq(orderBundles.id, job.bundleId))
+        .limit(1);
+      if (!bnd) throw new NotFoundException('Order bundle not found');
+      assertCustomerOwnership(identity, bnd.customerId);
+    }
+
+    const now = new Date();
+    if (!job.rideHandoffEligible || !job.partnerId || !isRideHandoffWindowActive(job.rideHandoffExpiresAt, now)) {
+      throw new BadRequestException('The 3-minute post-delivery ride handoff window has expired');
+    }
+
+    const [category] = await db
+      .select()
+      .from(rideCategories)
+      .where(and(eq(rideCategories.id, body.categoryId), eq(rideCategories.isActive, true)))
+      .limit(1);
+
+    if (!category) {
+      throw new NotFoundException('Ride category not found');
+    }
+
+    const distanceKm = calculateRoadAdjustedDistanceKm(
+      { latitude: job.dropoffLatitude, longitude: job.dropoffLongitude },
+      { latitude: body.dropoffLatitude, longitude: body.dropoffLongitude },
+    );
+    const durationMin = estimateTravelMinutes(distanceKm, 28);
+    const fare = calculateRideFare(
+      {
+        categoryId: category.id,
+        categoryName: category.name,
+        vehicleType: category.vehicleType,
+        baseFare: Number.parseFloat(category.baseFare),
+        perKmRate: Number.parseFloat(category.perKmRate),
+        perMinuteRate: Number.parseFloat(category.perMinuteRate),
+        minimumFare: Number.parseFloat(category.minimumFare),
+        platformCommissionPercent: Number.parseFloat(category.platformCommissionPercent),
+      },
+      distanceKm,
+      durationMin,
+    );
+
+    const [partner] = await db
+      .select()
+      .from(mobilityPartnerProfiles)
+      .where(eq(mobilityPartnerProfiles.id, job.partnerId))
+      .limit(1);
+
+    const [request] = await db
+      .insert(rideRequests)
+      .values({
+        idempotencyKey: body.idempotencyKey,
+        customerId,
+        categoryId: category.id,
+        sourceDeliveryJobId: job.id,
+        preferredPartnerId: job.partnerId,
+        handoffExpiresAt: job.rideHandoffExpiresAt,
+        pickupAddress: 'Delivery dropoff location',
+        pickupLatitude: job.dropoffLatitude,
+        pickupLongitude: job.dropoffLongitude,
+        dropoffAddress: body.dropoffAddress,
+        dropoffLatitude: body.dropoffLatitude,
+        dropoffLongitude: body.dropoffLongitude,
+        estimatedDistanceKm: distanceKm,
+        estimatedDurationMin: durationMin,
+        estimatedFare: toMoneyString(fare.totalFare),
+        paymentMethod: body.paymentMethod,
+        status: RIDE_STATUSES.HANDOFF_OFFERED,
+      })
+      .returning();
+
+    if (partner) {
+      await db.insert(inAppNotifications).values({
+        userId: partner.userId,
+        appId: 'driver',
+        title: 'Ride continuation offer',
+        body: `Customer wants a ride to ${body.dropoffAddress}. Accept within 3 minutes.`,
+        eventType: 'ride.handoff.offered',
+      });
+    }
+
+    return { request, fareEstimate: fare };
+  }
+
+  @Post(':requestId/handoff-respond')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async respondToRideHandoff(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('requestId') requestId: string,
+    @Body(new ZodValidationPipe(rideHandoffRespondSchema))
+    body: z.infer<typeof rideHandoffRespondSchema>,
+  ) {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const partnerId = identity.mobilityPartner.id;
+    const db = getDb();
+
+    const [reqRow] = await db
+      .select()
+      .from(rideRequests)
+      .where(eq(rideRequests.id, requestId))
+      .limit(1);
+
+    if (!reqRow) {
+      throw new NotFoundException('Ride request not found');
+    }
+    if (reqRow.preferredPartnerId !== partnerId) {
+      throw new ForbiddenException('This ride handoff offer belongs to another partner');
+    }
+    if (reqRow.status !== RIDE_STATUSES.HANDOFF_OFFERED) {
+      throw new BadRequestException('Ride handoff offer is no longer pending');
+    }
+
+    const now = new Date();
+    const withinWindow = isRideHandoffWindowActive(reqRow.handoffExpiresAt, now);
+
+    if (!body.accept || !withinWindow) {
+      const [fallbackReq] = await db
+        .update(rideRequests)
+        .set({ status: RIDE_STATUSES.SEARCHING_PARTNER })
+        .where(eq(rideRequests.id, reqRow.id))
+        .returning();
+
+      await db.insert(rideAssignments).values({
+        rideRequestId: reqRow.id,
+        partnerId,
+        status: withinWindow ? 'declined' : 'expired',
+        respondedAt: now,
+      });
+
+      return { accepted: false, fallbackToPool: true, request: fallbackReq };
+    }
+
+    return db.transaction(async (tx) => {
+      const [updatedReq] = await tx
+        .update(rideRequests)
+        .set({ status: RIDE_STATUSES.PARTNER_ASSIGNED })
+        .where(
+          and(
+            eq(rideRequests.id, reqRow.id),
+            eq(rideRequests.status, RIDE_STATUSES.HANDOFF_OFFERED),
+          ),
+        )
+        .returning();
+
+      if (!updatedReq) {
+        throw new BadRequestException('Ride handoff offer is no longer available');
+      }
+
+      await tx.insert(rideAssignments).values({
+        rideRequestId: reqRow.id,
+        partnerId,
+        status: 'accepted',
+        respondedAt: now,
+      });
+
+      const startPin = String(Math.floor(1000 + Math.random() * 9000));
+      const [trip] = await tx
+        .insert(rideTrips)
+        .values({
+          rideRequestId: reqRow.id,
+          customerId: reqRow.customerId,
+          partnerId,
+          categoryId: reqRow.categoryId,
+          status: RIDE_STATUSES.PARTNER_ARRIVED,
+          startPin,
+          shareToken: randomBytes(16).toString('hex'),
+        })
+        .returning();
+
+      await tx
+        .update(partnerAvailability)
+        .set({ activeCapability: PARTNER_CAPABILITIES.RIDE })
+        .where(eq(partnerAvailability.partnerId, partnerId));
+
+      await tx.insert(rideStatusHistory).values({
+        rideTripId: trip.id,
+        fromStatus: RIDE_STATUSES.HANDOFF_OFFERED,
+        toStatus: RIDE_STATUSES.PARTNER_ARRIVED,
+        changedByUserId: identity.userId,
+      });
+
+      return { accepted: true, trip };
+    });
   }
 
   @Get('available')

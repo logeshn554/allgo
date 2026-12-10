@@ -98,8 +98,15 @@ export function canTransitionDeliveryJob(from: DeliveryJobStatus, to: DeliveryJo
 
 export const RIDE_TRANSITIONS: Record<RideStatus, readonly RideStatus[]> = {
   [RIDE_STATUSES.REQUESTED]: [
+    RIDE_STATUSES.HANDOFF_OFFERED,
     RIDE_STATUSES.SEARCHING_PARTNER,
     RIDE_STATUSES.PARTNER_ASSIGNED,
+    RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+    RIDE_STATUSES.CANCELLED_BY_SYSTEM,
+  ],
+  [RIDE_STATUSES.HANDOFF_OFFERED]: [
+    RIDE_STATUSES.PARTNER_ASSIGNED,
+    RIDE_STATUSES.SEARCHING_PARTNER,
     RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
     RIDE_STATUSES.CANCELLED_BY_SYSTEM,
   ],
@@ -259,4 +266,49 @@ export function rankPartnerCandidates(
       return { ...c, distanceKm, score };
     })
     .toSorted((a, b) => b.score - a.score);
+}
+
+export interface BundleStopInput {
+  orderId: string;
+  storeId: string;
+  storeName: string;
+  orderType: string;
+  location: GeoPoint;
+}
+
+/**
+ * Order non-hot-food pickups (groceries/retail) before food/home_food so hot food
+ * is picked up last on a single bundled delivery route.
+ */
+export function sequenceBundlePickupStops(
+  stops: readonly BundleStopInput[],
+): BundleStopInput[] {
+  const priority = (orderType: string): number => {
+    if (orderType === 'food' || orderType === 'home_food') return 2;
+    return 1;
+  };
+  return [...stops].sort((a, b) => priority(a.orderType) - priority(b.orderType));
+}
+
+/**
+ * Single bundled delivery fee: base distance fee across the multi-stop route plus
+ * a flat per-extra-stop surcharge (instead of charging separate full delivery fees).
+ */
+export function calculateBundledDeliveryFee(
+  orderedPickupLocations: readonly GeoPoint[],
+  dropoffLocation: GeoPoint,
+): { routeDistanceKm: number; deliveryFee: number } {
+  const points = [...orderedPickupLocations, dropoffLocation];
+  const routeDistanceKm = calculateTrackedDistanceKm(points);
+  const extraStops = Math.max(0, orderedPickupLocations.length - 1);
+  const deliveryFee = roundMoney(Math.max(25, routeDistanceKm * 8) + extraStops * 15);
+  return { routeDistanceKm, deliveryFee };
+}
+
+export function isRideHandoffWindowActive(
+  expiresAt: Date | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!expiresAt) return false;
+  return now.getTime() <= expiresAt.getTime();
 }

@@ -47,3 +47,24 @@ export const createReviewSchema = z.object({
   rating: z.number().int().min(1).max(5),
   comment: z.string().trim().max(1000).optional(),
 });
+
+export const createBundleOrderSchema = z.object({
+  stores: z
+    .array(
+      z.object({
+        storeId: z.string().uuid(),
+        orderType: z.enum([
+          ORDER_TYPES.FOOD,
+          ORDER_TYPES.GROCERY,
+          ORDER_TYPES.PRODUCT,
+          ORDER_TYPES.HOME_FOOD,
+        ]),
+      }),
+    )
+    .min(2)
+    .max(3),
+  addressId: z.string().uuid(),
+  paymentMethod: z.enum(['online', 'cod', 'wallet']).default('online'),
+  notes: z.string().trim().max(500).optional(),
+  idempotencyKey: z.string().trim().min(8).max(128),
+});

@@ -14,7 +14,14 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import { DELIVERY_JOB_STATUSES, ORDER_STATUSES, type OrderStatus } from '@org/constants';
+import {
+  DELIVERY_JOB_STATUSES,
+  DELIVERY_STOP_STATUSES,
+  DELIVERY_STOP_TYPES,
+  MAX_BUNDLE_DISTANCE_KM,
+  ORDER_STATUSES,
+  type OrderStatus,
+} from '@org/constants';
 import {
   and,
   cartItems,
@@ -22,6 +29,7 @@ import {
   customerAddresses,
   customerReviews,
   deliveryJobs,
+  deliveryStops,
   desc,
   eq,
   getDb,
@@ -31,6 +39,7 @@ import {
   inventoryMovements,
   lte,
   offers,
+  orderBundles,
   orderItems,
   orderPayments,
   orders,
@@ -41,7 +50,11 @@ import {
   storeLocations,
   stores,
 } from '@org/database';
-import { assertOrderTransition } from '@org/domain';
+import {
+  assertOrderTransition,
+  calculateBundledDeliveryFee,
+  sequenceBundlePickupStops,
+} from '@org/domain';
 import { getServerEnv } from '@org/env';
 import {
   calculateCommissionBreakdown,
@@ -53,6 +66,7 @@ import type { AuthenticatedIdentity } from '@org/types';
 import { generateOrderNumber, haversineDistanceKm, roundMoney, toMoneyString } from '@org/utils';
 import {
   addToCartSchema,
+  createBundleOrderSchema,
   createOrderSchema,
   createRefundSchema,
   createReviewSchema,
@@ -469,6 +483,363 @@ export class OrdersController {
     });
   }
 
+  @Post('orders/bundle')
+  async createBundledOrder(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(createBundleOrderSchema))
+    body: z.infer<typeof createBundleOrderSchema>,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const customerId = identity.customerProfile.id;
+    const db = getDb();
+    const env = getServerEnv();
+
+    const [existingBundle] = await db
+      .select()
+      .from(orderBundles)
+      .where(eq(orderBundles.idempotencyKey, body.idempotencyKey))
+      .limit(1);
+
+    if (existingBundle) {
+      assertCustomerOwnership(identity, existingBundle.customerId);
+      return existingBundle;
+    }
+
+    const uniqueStoreIds = new Set(body.stores.map((s) => s.storeId));
+    if (uniqueStoreIds.size !== body.stores.length) {
+      throw new BadRequestException('Duplicate store IDs are not allowed in a bundle');
+    }
+
+    const [address] = await db
+      .select()
+      .from(customerAddresses)
+      .where(
+        and(eq(customerAddresses.id, body.addressId), eq(customerAddresses.customerId, customerId)),
+      )
+      .limit(1);
+
+    if (!address) {
+      throw new NotFoundException('Delivery address not found');
+    }
+
+    const storeEntries = await Promise.all(
+      body.stores.map(async (entry) => {
+        const [store] = await db
+          .select()
+          .from(stores)
+          .where(eq(stores.id, entry.storeId))
+          .limit(1);
+        if (!store) {
+          throw new NotFoundException(`Store ${entry.storeId} not found`);
+        }
+        const [storeLoc] = await db
+          .select()
+          .from(storeLocations)
+          .where(eq(storeLocations.storeId, store.id))
+          .limit(1);
+        const [cart] = await db
+          .select()
+          .from(shoppingCarts)
+          .where(and(eq(shoppingCarts.customerId, customerId), eq(shoppingCarts.storeId, store.id)))
+          .limit(1);
+        if (!cart) {
+          throw new BadRequestException(`Shopping cart is empty for store ${store.name}`);
+        }
+        const itemsInCart = await db
+          .select({
+            id: cartItems.id,
+            catalogItemId: cartItems.catalogItemId,
+            variantId: cartItems.variantId,
+            quantity: cartItems.quantity,
+            itemName: catalogItems.name,
+            basePrice: catalogItems.basePrice,
+          })
+          .from(cartItems)
+          .innerJoin(catalogItems, eq(cartItems.catalogItemId, catalogItems.id))
+          .where(eq(cartItems.cartId, cart.id));
+        if (itemsInCart.length === 0) {
+          throw new BadRequestException(`Shopping cart is empty for store ${store.name}`);
+        }
+
+        let storeSubtotal = 0;
+        const lineItems = itemsInCart.map((ci) => {
+          const unitPrice = Number.parseFloat(ci.basePrice);
+          const lineTotal = roundMoney(unitPrice * ci.quantity);
+          storeSubtotal = roundMoney(storeSubtotal + lineTotal);
+          return { ...ci, unitPrice, lineTotal };
+        });
+
+        return {
+          store,
+          orderType: entry.orderType,
+          latitude: storeLoc?.latitude ?? address.latitude,
+          longitude: storeLoc?.longitude ?? address.longitude,
+          addressLabel: storeLoc ? `${store.name} (${storeLoc.addressLine1})` : store.name,
+          cartId: cart.id,
+          subtotal: storeSubtotal,
+          lineItems,
+        };
+      }),
+    );
+
+    // Ensure bundled stores are reasonably close to one another for a single rider route
+    for (let i = 1; i < storeEntries.length; i++) {
+      const dist = haversineDistanceKm(
+        { latitude: storeEntries[0].latitude, longitude: storeEntries[0].longitude },
+        { latitude: storeEntries[i].latitude, longitude: storeEntries[i].longitude },
+      );
+      if (dist > MAX_BUNDLE_DISTANCE_KM) {
+        throw new BadRequestException(
+          `Stores in a single delivery bundle must be within ${MAX_BUNDLE_DISTANCE_KM} km of each other`,
+        );
+      }
+    }
+
+    const orderedStops = sequenceBundlePickupStops(
+      storeEntries.map((se) => ({
+        orderId: se.store.id,
+        storeId: se.store.id,
+        storeName: se.store.name,
+        orderType: se.orderType,
+        location: { latitude: se.latitude, longitude: se.longitude },
+      })),
+    );
+
+    const { routeDistanceKm, deliveryFee } = calculateBundledDeliveryFee(
+      orderedStops.map((s) => s.location),
+      { latitude: address.latitude, longitude: address.longitude },
+    );
+
+    const bundleSubtotal = roundMoney(storeEntries.reduce((sum, se) => sum + se.subtotal, 0));
+    const bundleTax = roundMoney(bundleSubtotal * 0.05);
+    const bundleTotal = roundMoney(bundleSubtotal + deliveryFee + bundleTax);
+
+    const paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
+      amount: bundleTotal,
+      referenceId: `BND_${customerId.slice(0, 6)}`,
+      idempotencyKey: body.idempotencyKey,
+      customerUserId: identity.userId,
+    });
+
+    const initialStatus =
+      paymentResult.status === 'captured'
+        ? ORDER_STATUSES.CONFIRMED
+        : ORDER_STATUSES.PAYMENT_PENDING;
+
+    return db.transaction(async (tx) => {
+      const [bundle] = await tx
+        .insert(orderBundles)
+        .values({
+          bundleNumber: generateOrderNumber('BND'),
+          idempotencyKey: body.idempotencyKey,
+          customerId,
+          deliveryAddressId: address.id,
+          deliveryAddressSnapshot: {
+            label: address.label,
+            addressLine1: address.addressLine1,
+            city: address.city,
+            state: address.state,
+            postalCode: address.postalCode,
+          },
+          deliveryLatitude: address.latitude,
+          deliveryLongitude: address.longitude,
+          subtotal: toMoneyString(bundleSubtotal),
+          deliveryFee: toMoneyString(deliveryFee),
+          taxAmount: toMoneyString(bundleTax),
+          discountAmount: '0.00',
+          totalAmount: toMoneyString(bundleTotal),
+          paymentMethod: body.paymentMethod,
+          paymentStatus: paymentResult.status,
+          status: initialStatus,
+        })
+        .returning();
+
+      const createdOrdersByStore = new Map<string, typeof orders.$inferSelect>();
+
+      for (const se of storeEntries) {
+        const storeTax = roundMoney(se.subtotal * 0.05);
+        const storeCommission = calculateCommissionBreakdown(se.subtotal, 15);
+        const allocatedDelivery =
+          se === storeEntries[0] ? deliveryFee : 0;
+        const storeTotal = roundMoney(se.subtotal + storeTax + allocatedDelivery);
+
+        const [createdOrder] = await tx
+          .insert(orders)
+          .values({
+            orderNumber: generateOrderNumber('ORD'),
+            idempotencyKey: `${body.idempotencyKey}:${se.store.id}`,
+            customerId,
+            bundleId: bundle.id,
+            merchantAccountId: se.store.merchantAccountId,
+            storeId: se.store.id,
+            storeNameSnapshot: se.store.name,
+            deliveryAddressId: address.id,
+            deliveryAddressSnapshot: bundle.deliveryAddressSnapshot,
+            deliveryLatitude: address.latitude,
+            deliveryLongitude: address.longitude,
+            orderType: se.orderType,
+            status: initialStatus,
+            paymentStatus: paymentResult.status,
+            paymentMethod: body.paymentMethod,
+            subtotal: toMoneyString(se.subtotal),
+            deliveryFee: toMoneyString(allocatedDelivery),
+            taxAmount: toMoneyString(storeTax),
+            discountAmount: '0.00',
+            platformCommission: toMoneyString(storeCommission.platformCommission),
+            totalAmount: toMoneyString(storeTotal),
+            notes: body.notes ?? null,
+          })
+          .returning();
+
+        createdOrdersByStore.set(se.store.id, createdOrder);
+
+        await tx.insert(orderItems).values(
+          se.lineItems.map((li) => ({
+            orderId: createdOrder.id,
+            catalogItemId: li.catalogItemId,
+            variantId: li.variantId,
+            itemNameSnapshot: li.itemName,
+            quantity: li.quantity,
+            unitPrice: toMoneyString(li.unitPrice),
+            lineTotal: toMoneyString(li.lineTotal),
+          })),
+        );
+
+        await Promise.all(
+          se.lineItems.map(async (li) => {
+            const [inv] = await tx
+              .select()
+              .from(inventory)
+              .where(eq(inventory.catalogItemId, li.catalogItemId))
+              .limit(1);
+
+            if (!inv) return;
+            const available = inv.quantityOnHand - inv.reservedQuantity;
+            if (available < li.quantity) {
+              throw new BadRequestException(`Insufficient stock for ${li.itemName}`);
+            }
+
+            if (paymentResult.status === 'captured') {
+              await tx
+                .update(inventory)
+                .set({ quantityOnHand: inv.quantityOnHand - li.quantity })
+                .where(eq(inventory.id, inv.id));
+              await tx.insert(inventoryMovements).values({
+                inventoryId: inv.id,
+                delta: -li.quantity,
+                reason: 'order_deducted',
+                referenceId: createdOrder.id,
+              });
+            } else {
+              await tx
+                .update(inventory)
+                .set({ reservedQuantity: inv.reservedQuantity + li.quantity })
+                .where(eq(inventory.id, inv.id));
+              await tx.insert(inventoryMovements).values({
+                inventoryId: inv.id,
+                delta: -li.quantity,
+                reason: 'order_reserved',
+                referenceId: createdOrder.id,
+              });
+            }
+          }),
+        );
+
+        await tx.insert(orderStatusHistory).values({
+          orderId: createdOrder.id,
+          fromStatus: null,
+          toStatus: createdOrder.status,
+          changedByUserId: identity.userId,
+        });
+
+        await tx.delete(cartItems).where(eq(cartItems.cartId, se.cartId));
+      }
+
+      const firstStop = orderedStops[0];
+      const [deliveryJob] = await tx
+        .insert(deliveryJobs)
+        .values({
+          bundleId: bundle.id,
+          status: DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT,
+          pickupLatitude: firstStop.location.latitude,
+          pickupLongitude: firstStop.location.longitude,
+          dropoffLatitude: address.latitude,
+          dropoffLongitude: address.longitude,
+          estimatedDistanceKm: routeDistanceKm,
+          payoutAmount: toMoneyString(Math.max(25, routeDistanceKm * 7 + (orderedStops.length - 1) * 12)),
+        })
+        .returning();
+
+      const stopRows = orderedStops.map((stop, index) => {
+        const entry = storeEntries.find((se) => se.store.id === stop.storeId)!;
+        const childOrder = createdOrdersByStore.get(stop.storeId)!;
+        return {
+          deliveryJobId: deliveryJob.id,
+          orderId: childOrder.id,
+          storeId: stop.storeId,
+          stopType: DELIVERY_STOP_TYPES.PICKUP,
+          sequence: index + 1,
+          addressLabel: entry.addressLabel,
+          latitude: stop.location.latitude,
+          longitude: stop.location.longitude,
+          status: DELIVERY_STOP_STATUSES.PENDING,
+        };
+      });
+
+      stopRows.push({
+        deliveryJobId: deliveryJob.id,
+        orderId: createdOrdersByStore.get(firstStop.storeId)!.id,
+        storeId: firstStop.storeId,
+        stopType: DELIVERY_STOP_TYPES.DROPOFF,
+        sequence: orderedStops.length + 1,
+        addressLabel: `${address.label}: ${address.addressLine1}`,
+        latitude: address.latitude,
+        longitude: address.longitude,
+        status: DELIVERY_STOP_STATUSES.PENDING,
+      });
+
+      await tx.insert(deliveryStops).values(stopRows);
+
+      const firstOrder = Array.from(createdOrdersByStore.values())[0];
+      const [orderPayment] = await tx
+        .insert(orderPayments)
+        .values({
+          orderId: firstOrder.id,
+          provider: paymentResult.provider,
+          paymentMethod: body.paymentMethod,
+          amount: toMoneyString(bundleTotal),
+          status: paymentResult.status,
+          idempotencyKey: body.idempotencyKey,
+        })
+        .returning();
+
+      await tx.insert(paymentTransactions).values({
+        orderPaymentId: orderPayment.id,
+        provider: paymentResult.provider,
+        providerTransactionId: paymentResult.providerTransactionId,
+        transactionType: 'charge',
+        amount: toMoneyString(bundleTotal),
+        status: paymentResult.status,
+      });
+
+      await tx.insert(inAppNotifications).values({
+        userId: identity.userId,
+        appId: 'customer',
+        title: `Bundle ${bundle.bundleNumber} placed`,
+        body: `Your single-delivery order across ${storeEntries.length} stores is confirmed.`,
+        eventType: 'order.bundle.created',
+      });
+
+      return {
+        bundle,
+        orders: Array.from(createdOrdersByStore.values()),
+        deliveryJob,
+      };
+    });
+  }
+
   @Get('orders/mine')
   async listCustomerOrders(@CurrentIdentity() identity: AuthenticatedIdentity) {
     if (!identity.customerProfile) {
@@ -542,7 +913,7 @@ export class OrdersController {
         reason: body.reason ?? null,
       });
 
-      if (body.status === ORDER_STATUSES.READY_FOR_PICKUP) {
+      if (body.status === ORDER_STATUSES.READY_FOR_PICKUP && !order.bundleId) {
         const [storeLoc] = await tx
           .select()
           .from(storeLocations)

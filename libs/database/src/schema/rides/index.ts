@@ -10,6 +10,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { user } from '../auth/auth-schema.js';
+import { deliveryJobs } from '../deliveries/index.js';
 import { mobilityPartnerProfiles } from '../partners/index.js';
 import { customerProfiles } from '../users/index.js';
 
@@ -53,6 +54,13 @@ export const rideRequests = pgTable(
     categoryId: uuid('category_id')
       .notNull()
       .references(() => rideCategories.id, { onDelete: 'restrict' }),
+    sourceDeliveryJobId: uuid('source_delivery_job_id').references(() => deliveryJobs.id, {
+      onDelete: 'set null',
+    }),
+    preferredPartnerId: uuid('preferred_partner_id').references(() => mobilityPartnerProfiles.id, {
+      onDelete: 'set null',
+    }),
+    handoffExpiresAt: timestamp('handoff_expires_at'),
     pickupAddress: text('pickup_address').notNull(),
     pickupLatitude: doublePrecision('pickup_latitude').notNull(),
     pickupLongitude: doublePrecision('pickup_longitude').notNull(),

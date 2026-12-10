@@ -55,6 +55,46 @@ export const cartItems = pgTable(
   (t) => [index('cart_items_cart_idx').on(t.cartId)],
 );
 
+export const orderBundles = pgTable(
+  'order_bundles',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    bundleNumber: text('bundle_number').notNull().unique(),
+    idempotencyKey: text('idempotency_key').notNull().unique(),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customerProfiles.id, { onDelete: 'restrict' }),
+    bundleId: uuid('bundle_id').references(() => orderBundles.id, {
+      onDelete: 'set null',
+    }),
+    deliveryAddressId: uuid('delivery_address_id').references(() => customerAddresses.id, {
+      onDelete: 'set null',
+    }),
+    deliveryAddressSnapshot: jsonb('delivery_address_snapshot')
+      .$type<Record<string, unknown>>()
+      .notNull(),
+    deliveryLatitude: doublePrecision('delivery_latitude').notNull(),
+    deliveryLongitude: doublePrecision('delivery_longitude').notNull(),
+    subtotal: decimal('subtotal', { precision: 12, scale: 2 }).notNull(),
+    deliveryFee: decimal('delivery_fee', { precision: 12, scale: 2 }).notNull(),
+    taxAmount: decimal('tax_amount', { precision: 12, scale: 2 }).notNull(),
+    discountAmount: decimal('discount_amount', { precision: 12, scale: 2 })
+      .notNull()
+      .default('0.00'),
+    totalAmount: decimal('total_amount', { precision: 12, scale: 2 }).notNull(),
+    currency: text('currency').notNull().default('INR'),
+    paymentMethod: text('payment_method').notNull().default('online'),
+    paymentStatus: text('payment_status').notNull().default('pending'),
+    status: text('status').notNull().default('created'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [index('order_bundles_customer_idx').on(t.customerId)],
+);
+
 export const orders = pgTable(
   'orders',
   {
@@ -108,6 +148,7 @@ export const orders = pgTable(
     index('orders_customer_idx').on(t.customerId),
     index('orders_store_status_idx').on(t.storeId, t.status),
     index('orders_merchant_idx').on(t.merchantAccountId),
+    index('orders_bundle_idx').on(t.bundleId),
   ],
 );
 
