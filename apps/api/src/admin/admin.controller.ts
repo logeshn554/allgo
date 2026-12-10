@@ -648,12 +648,13 @@ export class AdminController {
         .insert(platformStaffProfiles)
         .values({
           userId: identity.userId,
+          role: inv.role,
           department: inv.department,
           status: 'active',
         })
         .onConflictDoUpdate({
           target: platformStaffProfiles.userId,
-          set: { department: inv.department, status: 'active' },
+          set: { role: inv.role, department: inv.department, status: 'active' },
         });
 
       await tx

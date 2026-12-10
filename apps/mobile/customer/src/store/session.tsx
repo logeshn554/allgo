@@ -35,11 +35,15 @@ interface SessionContextValue {
 }
 
 const ACTIVE_ORDER_STATUSES = new Set([
-  'pending',
+  'created',
+  'payment_pending',
   'confirmed',
+  'merchant_accepted',
   'preparing',
   'ready_for_pickup',
-  'out_for_delivery',
+  'partner_assigned',
+  'picked_up',
+  'in_transit',
 ]);
 
 const SessionContext = createContext<SessionContextValue | null>(null);

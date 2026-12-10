@@ -1,26 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import type { DeliveryJobSummary } from '@org/types';
 import { AppEmptyState, DeliveryJobCard, useToast } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../lib/auth';
 
-interface DeliveryJobItem {
-  id: string;
-  status: string;
-  pickupAddress?: string;
-  dropoffAddress?: string;
-  payoutPaise?: number;
-}
-
 export default function DriverDeliveriesScreen() {
   const { showToast } = useToast();
-  const [jobs, setJobs] = useState<DeliveryJobItem[]>([]);
+  const [jobs, setJobs] = useState<DeliveryJobSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadDeliveries = useCallback(async () => {
     try {
-      const list = await mobileDriverApi.request<DeliveryJobItem[]>(
+      const list = await mobileDriverApi.request<DeliveryJobSummary[]>(
         '/partners/deliveries/available',
       );
       setJobs(list);
@@ -71,14 +64,21 @@ export default function DriverDeliveriesScreen() {
         jobs.map((job) => (
           <DeliveryJobCard
             key={job.id}
-            job={{
-              id: job.id,
-              status: job.status as never,
-              pickupAddress: job.pickupAddress ?? 'Pickup',
-              dropoffAddress: job.dropoffAddress ?? 'Dropoff',
-              payoutPaise: job.payoutPaise ?? 0,
-            } as never}
-            onPress={() => router.push(`/delivery/${job.id}`)}
+            job={job}
+            onAccept={async (jobId) => {
+              try {
+                await mobileDriverApi.request(`/partners/deliveries/${jobId}/accept`, {
+                  method: 'POST',
+                });
+                router.push(`/delivery/${jobId}`);
+              } catch (err) {
+                showToast({
+                  title: 'Accept failed',
+                  description: err instanceof Error ? err.message : 'Unable to accept job',
+                  tone: 'danger',
+                });
+              }
+            }}
           />
         ))
       )}

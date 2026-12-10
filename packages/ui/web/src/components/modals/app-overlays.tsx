@@ -32,15 +32,26 @@ export function AppModal({ trigger, title, children, footer }: AppModalProps) {
 }
 
 export interface AppDrawerProps {
-  trigger: ReactNode;
+  trigger?: ReactNode;
+  isOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
   title: string;
+  description?: string;
   children: ReactNode;
   footer?: ReactNode;
 }
 
-export function AppDrawer({ trigger, title, children, footer }: AppDrawerProps) {
+export function AppDrawer({
+  trigger,
+  isOpen,
+  onOpenChange,
+  title,
+  description,
+  children,
+  footer,
+}: AppDrawerProps) {
   return (
-    <Drawer>
+    <Drawer isOpen={isOpen} onOpenChange={onOpenChange}>
       {trigger}
       <Drawer.Backdrop>
         <Drawer.Content>
@@ -48,6 +59,9 @@ export function AppDrawer({ trigger, title, children, footer }: AppDrawerProps) 
             <Drawer.CloseTrigger />
             <Drawer.Header>
               <Drawer.Heading>{title}</Drawer.Heading>
+              {description ? (
+                <p className="mt-1 text-xs text-muted">{description}</p>
+              ) : null}
             </Drawer.Header>
             <Drawer.Body>{children}</Drawer.Body>
             {footer ? <Drawer.Footer>{footer}</Drawer.Footer> : null}

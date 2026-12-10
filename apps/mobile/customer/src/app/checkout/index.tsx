@@ -2,33 +2,34 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button } from 'heroui-native';
-import { AddressPicker, AppEmptyState, PriceSummary, useToast } from '@org/ui-mobile';
-import { mobileCustomerApi } from '../../lib/auth';
-import { useSession } from '../../store/session';
-
-interface CustomerAddress {
+interface CustomerAddressSummary {
   id: string;
   label: string;
   addressLine1: string;
   city: string;
-  state: string;
-  postalCode: string;
+  latitude: number;
+  longitude: number;
+  isDefault: boolean;
 }
+import { AddressPicker, AppEmptyState, PriceSummary, useToast } from '@org/ui-mobile';
+import { mobileCustomerApi } from '../../lib/auth';
+import { useSession } from '../../store/session';
 
 export default function CustomerCheckoutScreen() {
   const { showToast } = useToast();
   const { cartItems, cartMerchantId, clearCart } = useSession();
-  const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
+  const [addresses, setAddresses] = useState<CustomerAddressSummary[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     void mobileCustomerApi
-      .request<CustomerAddress[]>('/customers/addresses')
+      .request<CustomerAddressSummary[]>('/customers/addresses')
       .then((list) => {
         setAddresses(list);
-        if (list[0]) setSelectedAddressId(list[0].id);
+        const preferred = list.find((a) => a.isDefault) ?? list[0];
+        if (preferred) setSelectedAddressId(preferred.id);
       })
       .catch(() => {
         // ignore transient address fetch errors
@@ -36,11 +37,11 @@ export default function CustomerCheckoutScreen() {
       .finally(() => setLoading(false));
   }, []);
 
-  const subtotalPaise = cartItems.reduce(
+  const subtotal = cartItems.reduce(
     (sum, item) => sum + item.price * item.quantity,
     0,
   );
-  const deliveryFeePaise = cartItems.length > 0 ? 2500 : 0;
+  const deliveryFee = cartItems.length > 0 ? 25 : 0;
 
   if (loading) {
     return (
@@ -56,8 +57,11 @@ export default function CustomerCheckoutScreen() {
         <AppEmptyState
           title="Nothing to checkout"
           description="Add items to your cart before placing an order."
-          actionLabel="Back to Home"
-          onAction={() => router.replace('/(tabs)/home')}
+          action={
+            <Button onPress={() => router.replace('/(tabs)/home')}>
+              <Button.Label>Back to Home</Button.Label>
+            </Button>
+          }
         />
       </View>
     );
@@ -67,19 +71,19 @@ export default function CustomerCheckoutScreen() {
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4 pb-8">
       <Text className="text-lg font-semibold text-foreground">Delivery Address</Text>
       <AddressPicker
-        addresses={addresses.map((a) => ({
-          id: a.id,
-          label: a.label,
-          line1: `${a.addressLine1}, ${a.city}`,
-        }))}
+        addresses={addresses}
         selectedId={selectedAddressId ?? undefined}
         onSelect={setSelectedAddressId}
       />
 
       <PriceSummary
-        subtotalPaise={subtotalPaise}
-        deliveryFeePaise={deliveryFeePaise}
-        totalPaise={subtotalPaise + deliveryFeePaise}
+        summary={{
+          subtotal,
+          deliveryFee,
+          taxAmount: 0,
+          discountAmount: 0,
+          totalAmount: subtotal + deliveryFee,
+        }}
       />
 
       <Button
@@ -88,21 +92,32 @@ export default function CustomerCheckoutScreen() {
           if (!selectedAddressId || !cartMerchantId) return;
           setSubmitting(true);
           try {
-            const created = await mobileCustomerApi.request<{ id: string }>('/orders', {
+            // Sync local cart items to the server shopping cart before creating the order
+            for (const item of cartItems) {
+              await mobileCustomerApi.request('/cart/items', {
+                method: 'POST',
+                body: JSON.stringify({
+                  storeId: cartMerchantId,
+                  catalogItemId: item.id,
+                  quantity: item.quantity,
+                }),
+              });
+            }
+
+            const created = await mobileCustomerApi.request<{ order: { id: string } } | { id: string }>('/orders', {
               method: 'POST',
               body: JSON.stringify({
-                merchantId: cartMerchantId,
+                storeId: cartMerchantId,
                 addressId: selectedAddressId,
+                orderType: 'delivery',
+                paymentMethod: 'upi',
                 idempotencyKey: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-                items: cartItems.map((i) => ({
-                  itemId: i.id,
-                  quantity: i.quantity,
-                })),
               }),
             });
+            const orderId = 'order' in created ? created.order.id : created.id;
             clearCart();
             showToast({ title: 'Order placed', tone: 'success' });
-            router.replace(`/orders/${created.id}`);
+            router.replace(`/orders/${orderId}`);
           } catch (err) {
             showToast({
               title: 'Order failed',

@@ -40,7 +40,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         getCrashRecoveryRoute: async () => {
           try {
             const jobs = await mobileDriverApi.request<Array<{ id: string; status: string }>>(
-              '/partners/deliveries/available',
+              '/partners/deliveries/active',
             );
             const active = jobs.find((j) => ACTIVE_DELIVERY_STATUSES.has(j.status));
             return active ? `/delivery/${active.id}` : null;

@@ -1,16 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import type { OrderSummary } from '@org/types';
 import { AppEmptyState, OrderActionBar, OrderCard, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
-
-interface MerchantOrder {
-  id: string;
-  orderNumber?: string;
-  status: string;
-  totalPaise: number;
-  createdAt: string;
-}
 
 export default function MerchantOrdersScreen() {
   const { showToast } = useToast();
@@ -18,7 +11,7 @@ export default function MerchantOrdersScreen() {
   const [storeId, setStoreId] = useState<string | null>(
     (identity?.merchantMemberships[0] as { storeId?: string } | undefined)?.storeId ?? null,
   );
-  const [orders, setOrders] = useState<MerchantOrder[]>([]);
+  const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -50,7 +43,7 @@ export default function MerchantOrdersScreen() {
         setOrders([]);
         return;
       }
-      const list = await mobileMerchantApi.request<MerchantOrder[]>(`/orders/store/${sid}`);
+      const list = await mobileMerchantApi.request<OrderSummary[]>(`/orders/store/${sid}`);
       setOrders(list);
       if (list[0] && !selectedOrderId) {
         setSelectedOrderId(list[0].id);
@@ -97,7 +90,7 @@ export default function MerchantOrdersScreen() {
       <Text className="text-lg font-semibold text-foreground">Live Store Orders</Text>
       {selectedOrder ? (
         <OrderActionBar
-          status={selectedOrder.status as never}
+          status={selectedOrder.status}
           onTransition={async (nextStatus) => {
             try {
               await mobileMerchantApi.request(`/orders/${selectedOrder.id}/status`, {
@@ -126,14 +119,8 @@ export default function MerchantOrdersScreen() {
         orders.map((order) => (
           <OrderCard
             key={order.id}
-            order={{
-              id: order.id,
-              orderNumber: order.orderNumber ?? order.id,
-              status: order.status as never,
-              totalPaise: order.totalPaise,
-              createdAt: order.createdAt,
-            }}
-            onPress={() => setSelectedOrderId(order.id)}
+            order={order}
+            onSelect={(id) => setSelectedOrderId(id)}
           />
         ))
       )}

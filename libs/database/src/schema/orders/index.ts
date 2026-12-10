@@ -64,9 +64,6 @@ export const orderBundles = pgTable(
     customerId: uuid('customer_id')
       .notNull()
       .references(() => customerProfiles.id, { onDelete: 'restrict' }),
-    bundleId: uuid('bundle_id').references(() => orderBundles.id, {
-      onDelete: 'set null',
-    }),
     deliveryAddressId: uuid('delivery_address_id').references(() => customerAddresses.id, {
       onDelete: 'set null',
     }),
@@ -104,6 +101,9 @@ export const orders = pgTable(
     customerId: uuid('customer_id')
       .notNull()
       .references(() => customerProfiles.id, { onDelete: 'restrict' }),
+    bundleId: uuid('bundle_id').references(() => orderBundles.id, {
+      onDelete: 'set null',
+    }),
     merchantAccountId: uuid('merchant_account_id')
       .notNull()
       .references(() => merchantAccounts.id, { onDelete: 'restrict' }),

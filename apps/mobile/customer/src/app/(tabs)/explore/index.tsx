@@ -1,26 +1,18 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import type { OrderSummary } from '@org/types';
 import { AppEmptyState, OrderCard, OrderReviewPrompt, useToast } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 
-interface CustomerOrderSummary {
-  id: string;
-  orderNumber?: string;
-  status: string;
-  totalPaise: number;
-  createdAt: string;
-  storeName?: string;
-}
-
 export default function CustomerExploreOrdersScreen() {
   const { showToast } = useToast();
-  const [orders, setOrders] = useState<CustomerOrderSummary[]>([]);
+  const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     void mobileCustomerApi
-      .request<CustomerOrderSummary[]>('/orders/mine')
+      .request<OrderSummary[]>('/orders/mine')
       .then(setOrders)
       .catch((err) => {
         showToast({
@@ -52,15 +44,8 @@ export default function CustomerExploreOrdersScreen() {
         orders.map((order) => (
           <View key={order.id} className="gap-2">
             <OrderCard
-              order={{
-                id: order.id,
-                orderNumber: order.orderNumber ?? order.id,
-                status: order.status as never,
-                totalPaise: order.totalPaise,
-                createdAt: order.createdAt,
-                storeName: order.storeName,
-              }}
-              onPress={() => router.push(`/orders/${order.id}`)}
+              order={order}
+              onSelect={(id) => router.push(`/orders/${id}`)}
             />
             {order.status === 'delivered' ? (
               <OrderReviewPrompt

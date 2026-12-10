@@ -772,7 +772,7 @@ export class OrdersController {
         })
         .returning();
 
-      const stopRows = orderedStops.map((stop, index) => {
+      const stopRows: Array<typeof deliveryStops.$inferInsert> = orderedStops.map((stop, index) => {
         const entry = storeEntries.find((se) => se.store.id === stop.storeId)!;
         const childOrder = createdOrdersByStore.get(stop.storeId)!;
         return {
@@ -1113,7 +1113,12 @@ export class PaymentsWebhookController {
     body: z.infer<typeof paymentWebhookSchema>,
   ) {
     const env = getServerEnv();
-    const secret = env.PAYMENT_WEBHOOK_SECRET ?? 'allgo-dev-webhook-secret';
+    const secret =
+      env.PAYMENT_WEBHOOK_SECRET ||
+      (env.NODE_ENV === 'production' ? '' : 'allgo-dev-webhook-secret');
+    if (!secret) {
+      throw new UnauthorizedException('Payment webhook secret is not configured');
+    }
     const rawPayload = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(body);
 
     if (!signature || !verifyWebhookSignature(rawPayload, signature, secret)) {

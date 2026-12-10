@@ -56,7 +56,7 @@ export default function MerchantRegisterScreen() {
       if (membership) {
         const accountId =
           (membership as { merchantAccountId?: string; merchantId?: string }).merchantAccountId ??
-          membership.merchantId;
+          (membership as { merchantAccountId?: string; merchantId?: string }).merchantId;
         if (accountId) setMerchantId(accountId);
         setVerificationStatus(membership.verificationStatus ?? 'pending');
         setStep(2);
@@ -227,12 +227,11 @@ export default function MerchantRegisterScreen() {
             />
             <DocumentUploadCard
               label="Business / GST Document"
-              hint="Upload your GST, FSSAI, PAN, or trade license document"
-              fileName={uploadedDocName}
+              value={uploadedDocName ?? null}
               status={verificationStatus}
               isUploading={isSubmitting}
-              onPress={() => {
-                void handleDocumentUpload();
+              onUpload={async () => {
+                await handleDocumentUpload();
               }}
             />
           </View>

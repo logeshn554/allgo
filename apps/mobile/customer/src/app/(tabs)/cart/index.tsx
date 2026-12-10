@@ -7,11 +7,11 @@ import { useSession } from '../../../store/session';
 export default function CustomerCartScreen() {
   const { cartItems, updateCartQuantity } = useSession();
 
-  const subtotalPaise = cartItems.reduce(
+  const subtotal = cartItems.reduce(
     (sum, item) => sum + item.price * item.quantity,
     0,
   );
-  const deliveryFeePaise = cartItems.length > 0 ? 2500 : 0;
+  const deliveryFee = cartItems.length > 0 ? 25 : 0;
 
   if (cartItems.length === 0) {
     return (
@@ -19,8 +19,11 @@ export default function CustomerCartScreen() {
         <AppEmptyState
           title="Your cart is empty"
           description="Browse nearby stores to add items to your cart."
-          actionLabel="Explore Stores"
-          onAction={() => router.push('/(tabs)/home')}
+          action={
+            <Button onPress={() => router.push('/(tabs)/home')}>
+              <Button.Label>Explore Stores</Button.Label>
+            </Button>
+          }
         />
       </View>
     );
@@ -34,18 +37,24 @@ export default function CustomerCartScreen() {
           key={item.id}
           item={{
             id: item.id,
+            catalogItemId: item.id,
             name: item.name,
-            unitPricePaise: item.price,
+            unitPrice: item.price,
             quantity: item.quantity,
           }}
-          onChangeQuantity={(qty) => updateCartQuantity(item.id, qty)}
+          onUpdateQuantity={(qty) => updateCartQuantity(item.id, qty)}
+          onRemove={() => updateCartQuantity(item.id, 0)}
         />
       ))}
 
       <PriceSummary
-        subtotalPaise={subtotalPaise}
-        deliveryFeePaise={deliveryFeePaise}
-        totalPaise={subtotalPaise + deliveryFeePaise}
+        summary={{
+          subtotal,
+          deliveryFee,
+          taxAmount: 0,
+          discountAmount: 0,
+          totalAmount: subtotal + deliveryFee,
+        }}
       />
 
       <Button onPress={() => router.push('/checkout')}>

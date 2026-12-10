@@ -7,7 +7,9 @@ import { useSession } from '../../../store/session';
 interface MerchantCatalogItem {
   id: string;
   name: string;
-  pricePaise: number;
+  basePrice?: string | number;
+  pricePaise?: number;
+  stockQuantity?: number;
   isAvailable?: boolean;
 }
 
@@ -100,20 +102,23 @@ export default function MerchantProductsScreen() {
         items.map((item) => (
           <MerchantItemRow
             key={item.id}
-            item={{
-              id: item.id,
-              name: item.name,
-              pricePaise: item.pricePaise,
-              isAvailable: item.isAvailable ?? true,
-            } as never}
-            onToggleAvailability={async (next) => {
+            id={item.id}
+            name={item.name}
+            price={
+              item.basePrice != null
+                ? item.basePrice
+                : ((item.pricePaise ?? 0) / 100).toFixed(2)
+            }
+            stock={item.stockQuantity ?? 0}
+            isAvailable={item.isAvailable ?? true}
+            onToggleAvailability={async (id, next) => {
               try {
-                await mobileMerchantApi.request(`/catalog/items/${item.id}`, {
+                await mobileMerchantApi.request(`/catalog/items/${id}`, {
                   method: 'PATCH',
                   body: JSON.stringify({ isAvailable: next }),
                 });
                 setItems((prev) =>
-                  prev.map((i) => (i.id === item.id ? { ...i, isAvailable: next } : i)),
+                  prev.map((i) => (i.id === id ? { ...i, isAvailable: next } : i)),
                 );
               } catch (err) {
                 showToast({

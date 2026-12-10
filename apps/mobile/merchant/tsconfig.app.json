@@ -36,6 +36,9 @@
       "path": "../../../libs/constants/tsconfig.lib.json"
     },
     {
+      "path": "../../../libs/types/tsconfig.lib.json"
+    },
+    {
       "path": "../../../packages/ui/mobile/tsconfig.lib.json"
     }
   ]

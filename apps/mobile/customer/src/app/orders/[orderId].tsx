@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
+import type { OrderSummary } from '@org/types';
 import {
   AppEmptyState,
   OrderDetailHeader,
@@ -10,14 +11,8 @@ import {
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../lib/auth';
 
-interface OrderDetail {
-  id: string;
-  orderNumber?: string;
-  status: string;
-  totalPaise: number;
-  createdAt: string;
-  storeName?: string;
-  items?: Array<{ id: string; name: string; quantity: number; unitPricePaise: number }>;
+interface OrderDetail extends OrderSummary {
+  items?: Array<{ id: string; name: string; quantity: number; unitPrice: number | string }>;
 }
 
 export default function OrderDetailScreen() {
@@ -80,13 +75,8 @@ export default function OrderDetailScreen() {
         />
       }
     >
-      <OrderDetailHeader
-        orderNumber={order.orderNumber ?? order.id}
-        status={order.status as never}
-        createdAt={order.createdAt}
-        storeName={order.storeName}
-      />
-      <OrderStatusTimeline status={order.status as never} />
+      <OrderDetailHeader order={order} />
+      <OrderStatusTimeline status={order.status} />
       {order.items && order.items.length > 0 ? (
         <OrderItemsList items={order.items as never} />
       ) : null}

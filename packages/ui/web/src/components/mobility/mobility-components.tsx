@@ -180,7 +180,7 @@ export function TripStatusCard({ trip, onCancel, onSafetyReport }: TripStatusCar
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs font-semibold text-foreground">
-              #{trip.tripNumber}
+              #{trip.id.slice(0, 8)}
             </span>
             <Chip
               size="sm"
@@ -241,8 +241,8 @@ export function DeliveryJobCard({
               {getDeliveryStatusLabel(job.status)}
             </Chip>
           </div>
-          {job.distanceKm ? (
-            <p className="text-xs text-muted">{Number(job.distanceKm).toFixed(1)} km</p>
+          {job.estimatedDistanceKm ? (
+            <p className="text-xs text-muted">{Number(job.estimatedDistanceKm).toFixed(1)} km</p>
           ) : null}
         </div>
         <p className="text-sm font-semibold text-foreground">

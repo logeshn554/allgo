@@ -1,26 +1,24 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import type { NearbyStoreResult } from '@org/types';
 import { AppEmptyState, SearchBar, StoreCard, useToast } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
-
-interface NearbyStore {
-  storeId: string;
-  storeName: string;
-  city?: string;
-  rating?: number;
-  etaMinutes?: number;
-}
+import { useSession } from '../../../store/session';
 
 export default function CustomerHomeScreen() {
   const { showToast } = useToast();
+  const { identity } = useSession();
   const [search, setSearch] = useState('');
-  const [stores, setStores] = useState<NearbyStore[]>([]);
+  const [stores, setStores] = useState<NearbyStoreResult[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const lat = identity?.customerProfile?.defaultLatitude ?? 12.9716;
+  const lon = identity?.customerProfile?.defaultLongitude ?? 77.5946;
 
   useEffect(() => {
     void mobileCustomerApi
-      .request<NearbyStore[]>('/discovery/nearby')
+      .request<NearbyStoreResult[]>(`/discovery/nearby?latitude=${lat}&longitude=${lon}`)
       .then(setStores)
       .catch((err) => {
         showToast({
@@ -30,7 +28,7 @@ export default function CustomerHomeScreen() {
         });
       })
       .finally(() => setLoading(false));
-  }, [showToast]);
+  }, [lat, lon, showToast]);
 
   const filtered = stores.filter((s) =>
     s.storeName.toLowerCase().includes(search.trim().toLowerCase()),
@@ -59,14 +57,8 @@ export default function CustomerHomeScreen() {
         filtered.map((store) => (
           <StoreCard
             key={store.storeId}
-            store={{
-              id: store.storeId,
-              name: store.storeName,
-              subtitle: store.city ?? 'Nearby',
-              rating: store.rating,
-              etaMinutes: store.etaMinutes,
-            }}
-            onPress={() => router.push(`/stores/${store.storeId}`)}
+            store={store}
+            onSelect={(id) => router.push(`/stores/${id}`)}
           />
         ))
       )}

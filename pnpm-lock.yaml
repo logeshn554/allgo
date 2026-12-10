@@ -467,6 +467,9 @@ importers:
       '@org/constants':
         specifier: workspace:*
         version: link:../../../libs/constants
+      '@org/types':
+        specifier: workspace:*
+        version: link:../../../libs/types
       '@org/ui-mobile':
         specifier: workspace:*
         version: link:../../../packages/ui/mobile
@@ -573,6 +576,9 @@ importers:
       '@org/constants':
         specifier: workspace:*
         version: link:../../../libs/constants
+      '@org/types':
+        specifier: workspace:*
+        version: link:../../../libs/types
       '@org/ui-mobile':
         specifier: workspace:*
         version: link:../../../packages/ui/mobile

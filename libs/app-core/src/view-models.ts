@@ -51,6 +51,7 @@ const DELIVERY_STATUS_LABELS: Record<DeliveryJobStatus, string> = {
 
 const RIDE_STATUS_LABELS: Record<RideStatus, string> = {
   requested: 'Requested',
+  handoff_offered: 'Ride Offer Pending',
   searching_partner: 'Searching Partner',
   partner_assigned: 'Partner Assigned',
   partner_arriving: 'Arriving',

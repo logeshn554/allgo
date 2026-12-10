@@ -229,6 +229,27 @@ export class PartnersController {
     return loc;
   }
 
+  @Get('deliveries/active')
+  async listActiveDeliveries(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    if (!identity.mobilityPartner) {
+      return [];
+    }
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(deliveryJobs)
+      .where(eq(deliveryJobs.partnerId, identity.mobilityPartner.id))
+      .orderBy(desc(deliveryJobs.createdAt))
+      .limit(20);
+    return rows.filter(
+      (j) =>
+        j.status === DELIVERY_JOB_STATUSES.ACCEPTED ||
+        j.status === DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT ||
+        j.status === DELIVERY_JOB_STATUSES.PICKED_UP ||
+        j.status === DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER,
+    );
+  }
+
   @Get('deliveries/available')
   async listAvailableDeliveries(@CurrentIdentity() identity: AuthenticatedIdentity) {
     if (!identity.mobilityPartner) {
@@ -597,10 +618,34 @@ export class PartnersController {
   }
 
   @Get('deliveries/:jobId/ride-eligibility')
-  async getRideHandoffEligibility(@Param('jobId') jobId: string) {
+  async getRideHandoffEligibility(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('jobId') jobId: string,
+  ) {
     const db = getDb();
     const [job] = await db.select().from(deliveryJobs).where(eq(deliveryJobs.id, jobId)).limit(1);
     if (!job) {
+      throw new NotFoundException('Delivery job not found');
+    }
+
+    const isAssignedPartner = Boolean(
+      job.partnerId && identity.mobilityPartner?.id === job.partnerId,
+    );
+    let isOwningCustomer = false;
+    if (identity.customerProfile) {
+      if (job.orderId) {
+        const [ord] = await db.select().from(orders).where(eq(orders.id, job.orderId)).limit(1);
+        isOwningCustomer = Boolean(ord && ord.customerId === identity.customerProfile.id);
+      } else if (job.bundleId) {
+        const [bnd] = await db
+          .select()
+          .from(orderBundles)
+          .where(eq(orderBundles.id, job.bundleId))
+          .limit(1);
+        isOwningCustomer = Boolean(bnd && bnd.customerId === identity.customerProfile.id);
+      }
+    }
+    if (!isAssignedPartner && !isOwningCustomer) {
       throw new NotFoundException('Delivery job not found');
     }
 

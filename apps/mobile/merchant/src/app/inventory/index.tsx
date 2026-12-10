@@ -72,7 +72,7 @@ export default function MerchantInventoryScreen() {
           <StockAdjuster
             key={item.id}
             itemName={item.name}
-            quantity={item.stockQuantity ?? 0}
+            currentStock={item.stockQuantity ?? 0}
             onAdjust={async (delta) => {
               const nextQty = Math.max(0, (item.stockQuantity ?? 0) + delta);
               try {

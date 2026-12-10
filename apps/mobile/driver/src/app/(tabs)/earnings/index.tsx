@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+interface PartnerEarningSummary {
+  id: string;
+  sourceType: string;
+  sourceId: string;
+  grossAmount: string;
+  platformCommission: string;
+  netAmount: string;
+  createdAt: string;
+}
 import { EarningsList, PayoutCard, useToast } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../lib/auth';
 
 interface EarningsSummary {
+  availableBalance?: number | string;
   availableBalancePaise?: number;
-  items?: Array<{ id: string; title: string; amountPaise: number; date: string }>;
+  totalEarnings?: number | string;
+  items?: PartnerEarningSummary[];
 }
 
 export default function DriverEarningsScreen() {
@@ -43,6 +54,16 @@ export default function DriverEarningsScreen() {
     );
   }
 
+  const items = earnings.items ?? [];
+  const availableBalance =
+    earnings.availableBalance != null
+      ? Number(earnings.availableBalance)
+      : (earnings.availableBalancePaise ?? 0) / 100;
+  const totalEarnings =
+    earnings.totalEarnings != null
+      ? Number(earnings.totalEarnings)
+      : items.reduce((sum, item) => sum + Number.parseFloat(item.netAmount || '0'), 0);
+
   return (
     <ScrollView
       className="flex-1 bg-background"
@@ -60,7 +81,7 @@ export default function DriverEarningsScreen() {
     >
       <Text className="text-lg font-semibold text-foreground">Earnings & Payouts</Text>
       <PayoutCard
-        availablePaise={earnings.availableBalancePaise ?? 0}
+        availableBalance={availableBalance}
         onRequestPayout={async () => {
           try {
             await mobileDriverApi.request('/partners/payouts/request', {
@@ -77,7 +98,7 @@ export default function DriverEarningsScreen() {
           }
         }}
       />
-      <EarningsList items={(earnings.items ?? []) as never} />
+      <EarningsList items={items} totalEarnings={totalEarnings} />
     </ScrollView>
   );
 }

@@ -69,6 +69,16 @@ export class UploadsController {
 
   private enforceUploadRateLimit(userId: string): void {
     const now = Date.now();
+    if (this.uploadRateBuckets.size > 1000) {
+      for (const [key, timestamps] of this.uploadRateBuckets.entries()) {
+        const active = timestamps.filter((ts) => now - ts < UPLOAD_WINDOW_MS);
+        if (active.length === 0) {
+          this.uploadRateBuckets.delete(key);
+        } else {
+          this.uploadRateBuckets.set(key, active);
+        }
+      }
+    }
     const recent = (this.uploadRateBuckets.get(userId) ?? []).filter(
       (ts) => now - ts < UPLOAD_WINDOW_MS,
     );

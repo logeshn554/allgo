@@ -1,22 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import type { OrderSummary } from '@org/types';
 import { AppEmptyState, KpiGrid, OrderCard, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
 
-interface DashboardOrder {
-  id: string;
-  orderNumber?: string;
-  status: string;
-  totalPaise: number;
-  createdAt: string;
-}
-
 export default function MerchantDashboardScreen() {
   const { showToast } = useToast();
   const { identity, refreshIdentity } = useSession();
-  const [orders, setOrders] = useState<DashboardOrder[]>([]);
+  const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -40,7 +33,7 @@ export default function MerchantDashboardScreen() {
         setOrders([]);
         return;
       }
-      const list = await mobileMerchantApi.request<DashboardOrder[]>(`/orders/store/${sid}`);
+      const list = await mobileMerchantApi.request<OrderSummary[]>(`/orders/store/${sid}`);
       setOrders(list);
     } catch (err) {
       showToast({
@@ -64,9 +57,14 @@ export default function MerchantDashboardScreen() {
     );
   }
 
-  const pendingCount = orders.filter((o) => o.status === 'pending').length;
+  const pendingCount = orders.filter(
+    (o) => o.status === 'confirmed' || o.status === 'merchant_accepted',
+  ).length;
   const preparingCount = orders.filter((o) => o.status === 'preparing').length;
-  const totalRevenuePaise = orders.reduce((sum, o) => sum + (o.totalPaise ?? 0), 0);
+  const totalRevenue = orders.reduce(
+    (sum, o) => sum + (Number.parseFloat(o.totalAmount) || 0),
+    0,
+  );
 
   return (
     <ScrollView
@@ -85,10 +83,10 @@ export default function MerchantDashboardScreen() {
     >
       <KpiGrid
         items={[
-          { label: 'Total Orders', value: String(orders.length) },
-          { label: 'Pending', value: String(pendingCount) },
-          { label: 'Preparing', value: String(preparingCount) },
-          { label: 'Revenue', value: `₹${(totalRevenuePaise / 100).toFixed(0)}` },
+          { id: 'total-orders', label: 'Total Orders', value: String(orders.length) },
+          { id: 'pending-orders', label: 'Pending', value: String(pendingCount) },
+          { id: 'preparing-orders', label: 'Preparing', value: String(preparingCount) },
+          { id: 'revenue', label: 'Revenue', value: `₹${totalRevenue.toFixed(0)}` },
         ]}
       />
 
@@ -102,14 +100,8 @@ export default function MerchantDashboardScreen() {
         orders.slice(0, 5).map((order) => (
           <OrderCard
             key={order.id}
-            order={{
-              id: order.id,
-              orderNumber: order.orderNumber ?? order.id,
-              status: order.status as never,
-              totalPaise: order.totalPaise,
-              createdAt: order.createdAt,
-            }}
-            onPress={() => router.push('/(tabs)/orders')}
+            order={order}
+            onSelect={() => router.push('/(tabs)/orders')}
           />
         ))
       )}

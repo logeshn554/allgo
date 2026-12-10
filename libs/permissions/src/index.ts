@@ -43,6 +43,7 @@ export type MerchantPermission =
   | 'inventory:manage'
   | 'orders:read'
   | 'orders:fulfill'
+  | 'orders:refund'
   | 'subscriptions:manage'
   | 'analytics:read'
   | 'settlements:read';
@@ -148,6 +149,7 @@ const MERCHANT_ROLE_PERMISSIONS: Record<MerchantRole, readonly MerchantPermissio
     'inventory:manage',
     'orders:read',
     'orders:fulfill',
+    'orders:refund',
     'subscriptions:manage',
     'analytics:read',
     'settlements:read',

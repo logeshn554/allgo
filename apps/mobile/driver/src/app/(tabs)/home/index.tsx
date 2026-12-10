@@ -1,17 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import type { DeliveryJobSummary } from '@org/types';
 import { AppEmptyState, DutyToggle, JobOfferCard, useToast } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
-
-interface AvailableDeliveryJob {
-  id: string;
-  pickupAddress?: string;
-  dropoffAddress?: string;
-  payoutPaise?: number;
-  distanceKm?: number;
-}
 
 export default function DriverHomeScreen() {
   const { showToast } = useToast();
@@ -19,7 +12,7 @@ export default function DriverHomeScreen() {
   const [isOnline, setIsOnline] = useState(
     Boolean((identity?.mobilityPartner as { isOnline?: boolean } | null)?.isOnline),
   );
-  const [jobs, setJobs] = useState<AvailableDeliveryJob[]>([]);
+  const [jobs, setJobs] = useState<DeliveryJobSummary[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadJobs = useCallback(async () => {
@@ -28,7 +21,7 @@ export default function DriverHomeScreen() {
       return;
     }
     try {
-      const list = await mobileDriverApi.request<AvailableDeliveryJob[]>(
+      const list = await mobileDriverApi.request<DeliveryJobSummary[]>(
         '/partners/deliveries/available',
       );
       setJobs(list);
@@ -104,19 +97,13 @@ export default function DriverHomeScreen() {
           {jobs.map((job) => (
             <JobOfferCard
               key={job.id}
-              offer={{
-                id: job.id,
-                pickupAddress: job.pickupAddress ?? 'Pickup',
-                dropoffAddress: job.dropoffAddress ?? 'Dropoff',
-                payoutPaise: job.payoutPaise ?? 0,
-                distanceKm: job.distanceKm ?? 0,
-              } as never}
-              onAccept={async () => {
+              job={job}
+              onAccept={async (jobId) => {
                 try {
-                  await mobileDriverApi.request(`/partners/deliveries/${job.id}/accept`, {
+                  await mobileDriverApi.request(`/partners/deliveries/${jobId}/accept`, {
                     method: 'POST',
                   });
-                  router.push(`/delivery/${job.id}`);
+                  router.push(`/delivery/${jobId}`);
                 } catch (err) {
                   showToast({
                     title: 'Accept failed',
@@ -125,8 +112,8 @@ export default function DriverHomeScreen() {
                   });
                 }
               }}
-              onDecline={() => {
-                setJobs((prev) => prev.filter((j) => j.id !== job.id));
+              onDecline={(jobId) => {
+                setJobs((prev) => prev.filter((j) => j.id !== jobId));
               }}
             />
           ))}

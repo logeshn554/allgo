@@ -119,7 +119,7 @@ const VERIFICATION_COPY = {
     description: 'Your documents are queued for review.',
     color: 'warning' as const,
   },
-  in_review: {
+  under_review: {
     title: 'Under Review',
     description: 'Our team is currently reviewing your submission.',
     color: 'accent' as const,

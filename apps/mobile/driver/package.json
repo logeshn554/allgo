@@ -21,6 +21,7 @@
     "@org/api-client": "workspace:*",
     "@org/auth": "workspace:*",
     "@org/constants": "workspace:*",
+    "@org/types": "workspace:*",
     "@org/ui-mobile": "workspace:*",
     "@testing-library/react-native": "*",
     "expo": "^58.1.2",

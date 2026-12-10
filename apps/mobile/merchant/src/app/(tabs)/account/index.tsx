@@ -31,7 +31,7 @@ export default function MerchantAccountScreen() {
 
   const primaryMerchant = identity?.merchantMemberships[0];
   const displayName =
-    primaryMerchant?.businessName || identity?.name || 'Merchant';
+    (primaryMerchant as { businessName?: string; merchantName?: string } | undefined)?.businessName || identity?.name || 'Merchant';
   const phone = identity?.phoneNumber || '';
   const verificationStatus = primaryMerchant?.verificationStatus ?? 'pending';
 

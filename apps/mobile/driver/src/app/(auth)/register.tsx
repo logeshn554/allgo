@@ -192,7 +192,6 @@ export default function DriverRegisterScreen() {
                 void handleSubmitAll();
               }
         }
-        }}
         nextLabel={currentStep === ONBOARDING_STEPS.length - 1 ? 'Submit Application' : 'Continue'}
       >
         {currentStep === 0 && (
@@ -274,7 +273,8 @@ export default function DriverRegisterScreen() {
               value={documents.driving_license.url}
               onUpload={async (asset) => {
                 if (asset && typeof asset === 'object' && 'uri' in asset && typeof asset.uri === 'string') {
-                  setDocuments((prev) => ({ ...prev, driving_license: { ...prev.driving_license, url: asset.uri } }));
+                  const uri = asset.uri;
+                  setDocuments((prev) => ({ ...prev, driving_license: { ...prev.driving_license, url: uri } }));
                 }
               }}
             />
@@ -284,7 +284,8 @@ export default function DriverRegisterScreen() {
               value={documents.national_id.url}
               onUpload={async (asset) => {
                 if (asset && typeof asset === 'object' && 'uri' in asset && typeof asset.uri === 'string') {
-                  setDocuments((prev) => ({ ...prev, national_id: { ...prev.national_id, url: asset.uri } }));
+                  const uri = asset.uri;
+                  setDocuments((prev) => ({ ...prev, national_id: { ...prev.national_id, url: uri } }));
                 }
               }}
             />
@@ -294,7 +295,8 @@ export default function DriverRegisterScreen() {
               value={documents.police_clearance.url}
               onUpload={async (asset) => {
                 if (asset && typeof asset === 'object' && 'uri' in asset && typeof asset.uri === 'string') {
-                  setDocuments((prev) => ({ ...prev, police_clearance: { ...prev.police_clearance, url: asset.uri } }));
+                  const uri = asset.uri;
+                  setDocuments((prev) => ({ ...prev, police_clearance: { ...prev.police_clearance, url: uri } }));
                 }
               }}
             />

@@ -44,18 +44,18 @@ export function StoreCard({ store, onSelect, onFollow, isFollowing = false }: St
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="truncate text-base font-semibold text-foreground">{store.name}</h3>
+            <h3 className="truncate text-base font-semibold text-foreground">{store.storeName}</h3>
             <Chip size="sm" color={store.isOpen ? 'success' : 'default'} variant="soft">
               {store.isOpen ? 'Open' : 'Closed'}
             </Chip>
           </div>
-          <p className="text-xs text-muted capitalize">{store.category}</p>
+          <p className="text-xs text-muted capitalize">{store.businessType.replace(/_/g, ' ')}</p>
         </div>
         {onFollow ? (
           <AppButton
             size="sm"
             variant={isFollowing ? 'secondary' : 'ghost'}
-            onPress={() => onFollow(store.id)}
+            onPress={() => onFollow(store.storeId)}
           >
             {isFollowing ? 'Following' : 'Follow'}
           </AppButton>
@@ -67,16 +67,11 @@ export function StoreCard({ store, onSelect, onFollow, isFollowing = false }: St
           <span>{store.distanceKm.toFixed(1)} km away</span>
           <span>•</span>
           <span>
-            {store.ratingAvg ? `${Number(store.ratingAvg).toFixed(1)} ★` : 'New'}
+            {store.ratingAverage ? `${Number(store.ratingAverage).toFixed(1)} ★` : 'New'}
           </span>
-          {store.minOrderAmount ? (
-            <>
-              <span>•</span>
-              <span>Min {formatCurrency(Number(store.minOrderAmount))}</span>
-            </>
-          ) : null}
+
         </div>
-        <AppButton size="sm" variant="primary" onPress={() => onSelect(store.id)}>
+        <AppButton size="sm" variant="primary" onPress={() => onSelect(store.storeId)}>
           View Store
         </AppButton>
       </div>
@@ -252,7 +247,7 @@ export function CartDrawer({
   return (
     <AppDrawer
       isOpen={isOpen}
-      onOpenChange={(open) => {
+      onOpenChange={(open: boolean) => {
         if (!open) onClose();
       }}
       title="Your Cart"
@@ -282,11 +277,8 @@ export function CartDrawer({
         <AppEmptyState
           title="Your cart is empty"
           description="Add items from a store catalog to get started."
-          action={
-            <AppButton variant="secondary" onPress={onClose}>
-              Browse Stores
-            </AppButton>
-          }
+          actionLabel="Browse Stores"
+          onAction={onClose}
         />
       ) : (
         <div className="divide-y divide-border">
@@ -408,13 +400,8 @@ export function AddressPicker({
       <AppEmptyState
         title="No saved addresses"
         description="Add a delivery address to continue."
-        action={
-          onAddNew ? (
-            <AppButton variant="primary" onPress={onAddNew}>
-              Add Address
-            </AppButton>
-          ) : undefined
-        }
+        actionLabel={onAddNew ? 'Add Address' : undefined}
+        onAction={onAddNew}
       />
     );
   }
