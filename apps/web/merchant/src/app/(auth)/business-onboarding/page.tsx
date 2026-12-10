@@ -11,7 +11,10 @@ import {
   AuthCard,
   AuthErrorMessage,
   AuthHeader,
+  MapPreview,
   appToast,
+  detectCurrentLocation,
+  resolveCoordinatesFromAddress,
 } from '@org/ui-web';
 import { merchantApi } from '../../../lib/auth';
 
@@ -32,9 +35,13 @@ export default function BusinessOnboardingPage() {
   const [storeName, setStoreName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [addressLine1, setAddressLine1] = useState('');
-  const [city, setCity] = useState('Bengaluru');
-  const [state, setState] = useState('Karnataka');
-  const [postalCode, setPostalCode] = useState('560001');
+  const [city, setCity] = useState('');
+  const [state, setState] = useState('');
+  const [postalCode, setPostalCode] = useState('');
+  const [coordinates, setCoordinates] = useState<{ latitude: number; longitude: number } | null>(
+    null,
+  );
+  const [locating, setLocating] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,6 +58,26 @@ export default function BusinessOnboardingPage() {
     }
   }, []);
 
+  async function handleDetectLocation() {
+    setLocating(true);
+    setError(null);
+    try {
+      const detected = await detectCurrentLocation();
+      if (!detected) {
+        setError('Unable to detect GPS location. Enter your store address manually.');
+        return;
+      }
+      setCoordinates({ latitude: detected.latitude, longitude: detected.longitude });
+      if (detected.addressLine1) setAddressLine1(detected.addressLine1);
+      if (detected.city) setCity(detected.city);
+      if (detected.state) setState(detected.state);
+      if (detected.postalCode) setPostalCode(detected.postalCode);
+      appToast.success('Store location detected', detected.city || detected.displayName);
+    } finally {
+      setLocating(false);
+    }
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (ownerName.trim().length < 2) {
@@ -61,9 +88,28 @@ export default function BusinessOnboardingPage() {
       setError('Business name and store name are required.');
       return;
     }
+    if (!addressLine1.trim() || !city.trim()) {
+      setError('Store address and city are required.');
+      return;
+    }
     setError(null);
     setLoading(true);
     try {
+      let resolved = coordinates;
+      if (!resolved) {
+        const geocoded = await resolveCoordinatesFromAddress({
+          addressLine1,
+          city,
+          state,
+          postalCode,
+        });
+        if (!geocoded) {
+          setError('Could not resolve store coordinates. Use Current GPS or verify your address.');
+          return;
+        }
+        resolved = { latitude: geocoded.latitude, longitude: geocoded.longitude };
+        setCoordinates(resolved);
+      }
       await merchantApi.post('/merchants/onboard', {
         ownerName: ownerName.trim(),
         businessType,
@@ -74,8 +120,8 @@ export default function BusinessOnboardingPage() {
         city: city.trim(),
         state: state.trim(),
         postalCode: postalCode.trim(),
-        latitude: 12.9716,
-        longitude: 77.5946,
+        latitude: resolved.latitude,
+        longitude: resolved.longitude,
         serviceRadiusKm: 8,
       });
       appToast.success('Business submitted', 'Your business is now pending verification.');
@@ -100,7 +146,7 @@ export default function BusinessOnboardingPage() {
           <AppInput
             name="ownerName"
             label="Owner Full Name"
-            placeholder="Priya Sharma"
+            placeholder="Enter owner name"
             isRequired
             isDisabled={loading}
             value={ownerName}
@@ -116,7 +162,7 @@ export default function BusinessOnboardingPage() {
           <AppInput
             name="businessName"
             label="Brand / Business Name"
-            placeholder="AllGo Kitchens"
+            placeholder="Enter brand or business name"
             isRequired
             isDisabled={loading}
             value={businessName}
@@ -125,7 +171,7 @@ export default function BusinessOnboardingPage() {
           <AppInput
             name="storeName"
             label="Primary Store / Branch Name"
-            placeholder="Indiranagar Flagship"
+            placeholder="Enter branch or store name"
             isRequired
             isDisabled={loading}
             value={storeName}
@@ -140,41 +186,73 @@ export default function BusinessOnboardingPage() {
             value={contactEmail}
             onChange={setContactEmail}
           />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-muted">Store Location</span>
+            <AppButton
+              size="sm"
+              variant="secondary"
+              isLoading={locating}
+              loadingText="Locating..."
+              isDisabled={loading}
+              onPress={() => void handleDetectLocation()}
+            >
+              Use Current GPS
+            </AppButton>
+          </div>
           <AppInput
             name="addressLine1"
             label="Business Address"
-            placeholder="100 Feet Road, Indiranagar"
+            placeholder="Enter street address or landmark"
             isRequired
             isDisabled={loading}
             value={addressLine1}
-            onChange={setAddressLine1}
+            onChange={(val) => {
+              setAddressLine1(val);
+              setCoordinates(null);
+            }}
           />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <AppInput
               name="city"
               label="City"
+              placeholder="Enter city"
               isRequired
               isDisabled={loading}
               value={city}
-              onChange={setCity}
+              onChange={(val) => {
+                setCity(val);
+                setCoordinates(null);
+              }}
             />
             <AppInput
               name="state"
               label="State"
+              placeholder="Enter state"
               isRequired
               isDisabled={loading}
               value={state}
-              onChange={setState}
+              onChange={(val) => {
+                setState(val);
+                setCoordinates(null);
+              }}
             />
             <AppInput
               name="postalCode"
               label="Postal Code"
+              placeholder="Postal code"
               isRequired
               isDisabled={loading}
               value={postalCode}
               onChange={setPostalCode}
             />
           </div>
+          {coordinates ? (
+            <MapPreview
+              point={coordinates}
+              label={[storeName || addressLine1, city].filter(Boolean).join(', ') || 'Store Location'}
+              compact
+            />
+          ) : null}
           <AppButton
             type="submit"
             variant="primary"

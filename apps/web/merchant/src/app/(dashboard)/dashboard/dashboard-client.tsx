@@ -13,9 +13,12 @@ import {
   AuthHeader,
   AuthLayout,
   DeviceSessionsPanel,
+  MapPreview,
   PhoneNumberForm,
   appToast,
+  detectCurrentLocation,
   renderNextLink,
+  resolveCoordinatesFromAddress,
   type SessionRow,
 } from '@org/ui-web';
 import type { AuthenticatedIdentity, SubscriptionPlanSummary } from '@org/types';
@@ -71,7 +74,11 @@ export default function MerchantStudioPage() {
   const [businessType, setBusinessType] = useState('restaurant');
   const [storeName, setStoreName] = useState('');
   const [addressLine1, setAddressLine1] = useState('');
-  const [city, setCity] = useState('Bengaluru');
+  const [city, setCity] = useState('');
+  const [stateName, setStateName] = useState('');
+  const [postalCode, setPostalCode] = useState('');
+  const [storeCoordinates, setStoreCoordinates] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [locating, setLocating] = useState(false);
   const [fssai, setFssai] = useState('');
 
   // Studio data
@@ -139,20 +146,54 @@ export default function MerchantStudioPage() {
     }
   }, [selectedStoreId, loadStoreData]);
 
+  async function handleDetectStoreLocation() {
+    setLocating(true);
+    try {
+      const detected = await detectCurrentLocation();
+      if (!detected) {
+        appToast.danger('Location unavailable', 'Enter your store address manually.');
+        return;
+      }
+      setStoreCoordinates({ latitude: detected.latitude, longitude: detected.longitude });
+      if (detected.addressLine1) setAddressLine1(detected.addressLine1);
+      if (detected.city) setCity(detected.city);
+      if (detected.state) setStateName(detected.state);
+      if (detected.postalCode) setPostalCode(detected.postalCode);
+      appToast.success('Store location detected', detected.city || detected.displayName);
+    } finally {
+      setLocating(false);
+    }
+  }
+
   async function handleOnboard(e: FormEvent) {
     e.preventDefault();
     try {
+      let resolved = storeCoordinates;
+      if (!resolved) {
+        const geocoded = await resolveCoordinatesFromAddress({
+          addressLine1,
+          city,
+          state: stateName,
+          postalCode,
+        });
+        if (!geocoded) {
+          appToast.danger('Location required', 'Could not resolve store coordinates. Use Current GPS or verify your address.');
+          return;
+        }
+        resolved = { latitude: geocoded.latitude, longitude: geocoded.longitude };
+        setStoreCoordinates(resolved);
+      }
       await merchantApi.post('/merchants/onboard', {
         ownerName,
         businessName,
         businessType,
         storeName: storeName || businessName,
-        addressLine1,
-        city,
-        state: 'KA',
-        postalCode: '560001',
-        latitude: 12.9716,
-        longitude: 77.5946,
+        addressLine1: addressLine1.trim(),
+        city: city.trim(),
+        state: stateName.trim() || city.trim(),
+        postalCode: postalCode.trim(),
+        latitude: resolved.latitude,
+        longitude: resolved.longitude,
         fssaiLicenseNumber: fssai || undefined,
       });
       setStatusMessage('Business submitted for verification!');
@@ -291,22 +332,66 @@ export default function MerchantStudioPage() {
                 value={storeName}
                 onChange={setStoreName}
               />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-muted">Store Location</span>
+                <AppButton
+                  size="sm"
+                  variant="secondary"
+                  isLoading={locating}
+                  loadingText="Locating..."
+                  onPress={() => void handleDetectStoreLocation()}
+                >
+                  Use Current GPS
+                </AppButton>
+              </div>
               <AppInput
                 name="addressLine1"
                 label="Street Address"
                 placeholder="Street Address"
                 isRequired
                 value={addressLine1}
-                onChange={setAddressLine1}
+                onChange={(val) => {
+                  setAddressLine1(val);
+                  setStoreCoordinates(null);
+                }}
               />
-              <AppInput
-                name="city"
-                label="City"
-                placeholder="City"
-                isRequired
-                value={city}
-                onChange={setCity}
-              />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <AppInput
+                  name="city"
+                  label="City"
+                  placeholder="City"
+                  isRequired
+                  value={city}
+                  onChange={(val) => {
+                    setCity(val);
+                    setStoreCoordinates(null);
+                  }}
+                />
+                <AppInput
+                  name="state"
+                  label="State"
+                  placeholder="State"
+                  value={stateName}
+                  onChange={(val) => {
+                    setStateName(val);
+                    setStoreCoordinates(null);
+                  }}
+                />
+                <AppInput
+                  name="postalCode"
+                  label="Postal Code"
+                  placeholder="Postal Code"
+                  value={postalCode}
+                  onChange={setPostalCode}
+                />
+              </div>
+              {storeCoordinates ? (
+                <MapPreview
+                  point={storeCoordinates}
+                  label={[storeName || addressLine1, city].filter(Boolean).join(', ') || 'Store Location'}
+                  compact
+                />
+              ) : null}
               {businessType === 'home_kitchen' || businessType === 'restaurant' ? (
                 <AppInput
                   name="fssai"

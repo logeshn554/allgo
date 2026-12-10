@@ -17,7 +17,9 @@ import {
   MapPreview,
   PhoneNumberForm,
   appToast,
+  detectCurrentLocation,
   renderNextLink,
+  resolveCoordinatesFromAddress,
   type SessionRow,
 } from '@org/ui-web';
 import type { AuthenticatedIdentity } from '@org/types';
@@ -82,7 +84,9 @@ export default function MobilityPartnerPage() {
 
   // Onboarding
   const [fullName, setFullName] = useState('');
-  const [city, setCity] = useState('Bengaluru');
+  const [city, setCity] = useState('');
+  const [serviceLocation, setServiceLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [locating, setLocating] = useState(false);
   const [enableDelivery, setEnableDelivery] = useState(true);
   const [enableRide, setEnableRide] = useState(true);
   const [vehicleType, setVehicleType] = useState('motorcycle');
@@ -131,6 +135,22 @@ export default function MobilityPartnerPage() {
     void loadData();
   }, [loadData]);
 
+  async function handleDetectServiceLocation() {
+    setLocating(true);
+    try {
+      const detected = await detectCurrentLocation();
+      if (!detected) {
+        appToast.danger('Location unavailable', 'Enter your operating city manually.');
+        return;
+      }
+      setServiceLocation({ latitude: detected.latitude, longitude: detected.longitude });
+      if (detected.city) setCity(detected.city);
+      appToast.success('Location detected', detected.city || detected.displayName);
+    } finally {
+      setLocating(false);
+    }
+  }
+
   async function handleOnboard(e: FormEvent) {
     e.preventDefault();
     const capabilities: string[] = [];
@@ -139,11 +159,21 @@ export default function MobilityPartnerPage() {
     if (capabilities.length === 0) capabilities.push('delivery');
 
     try {
+      let resolved = serviceLocation;
+      if (!resolved) {
+        const geocoded = await resolveCoordinatesFromAddress({ city });
+        if (!geocoded) {
+          appToast.danger('Location required', 'Could not resolve your operating city. Use Current GPS or verify the city name.');
+          return;
+        }
+        resolved = { latitude: geocoded.latitude, longitude: geocoded.longitude };
+        setServiceLocation(resolved);
+      }
       await driverApi.post('/partners/onboard', {
         fullName,
-        city,
-        serviceLatitude: 12.9716,
-        serviceLongitude: 77.5946,
+        city: city.trim(),
+        serviceLatitude: resolved.latitude,
+        serviceLongitude: resolved.longitude,
         capabilities,
         vehicle: {
           vehicleType,
@@ -242,14 +272,34 @@ export default function MobilityPartnerPage() {
                 value={fullName}
                 onChange={setFullName}
               />
-              <AppInput
-                name="city"
-                label="Operating City"
-                placeholder="Operating City"
-                isRequired
-                value={city}
-                onChange={setCity}
-              />
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted">Operating Area</span>
+                  <AppButton
+                    size="sm"
+                    variant="secondary"
+                    isLoading={locating}
+                    loadingText="Locating..."
+                    onPress={() => void handleDetectServiceLocation()}
+                  >
+                    Use Current GPS
+                  </AppButton>
+                </div>
+                <AppInput
+                  name="city"
+                  label="Operating City"
+                  placeholder="Enter your operating city"
+                  isRequired
+                  value={city}
+                  onChange={(val) => {
+                    setCity(val);
+                    setServiceLocation(null);
+                  }}
+                />
+                {serviceLocation ? (
+                  <MapPreview point={serviceLocation} label={city.trim() || 'Service Area'} compact />
+                ) : null}
+              </div>
               <div className="flex flex-wrap gap-4 py-1">
                 <AppCheckbox
                   label="Delivery Partner"

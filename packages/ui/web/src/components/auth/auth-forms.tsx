@@ -2,6 +2,11 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button, Checkbox, Form, Link, Tabs } from '@heroui/react';
+import {
+  detectCurrentLocation,
+  resolveCoordinatesFromAddress,
+} from '@org/app-core';
+import { MapPreview } from '../mobility/map-preview';
 import { AppButton } from '../buttons/app-button';
 import { appToast } from '../feedback/app-feedback';
 import { AppInput, OtpInput, PasswordInput } from '../inputs/app-inputs';
@@ -652,6 +657,8 @@ export interface ProfileCompletionFormProps {
     city?: string;
     state?: string;
     postalCode?: string;
+    latitude?: number;
+    longitude?: number;
   }) => Promise<void>;
 }
 
@@ -666,11 +673,35 @@ export function ProfileCompletionForm({
   const [displayName, setDisplayName] = useState(initialName);
   const [contactEmail, setContactEmail] = useState(initialEmail);
   const [addressLine1, setAddressLine1] = useState('');
-  const [city, setCity] = useState('Bengaluru');
-  const [state, setState] = useState('Karnataka');
-  const [postalCode, setPostalCode] = useState('560001');
+  const [city, setCity] = useState('');
+  const [state, setState] = useState('');
+  const [postalCode, setPostalCode] = useState('');
+  const [coordinates, setCoordinates] = useState<{ latitude: number; longitude: number } | null>(
+    null,
+  );
+  const [locating, setLocating] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function handleDetectLocation() {
+    setLocating(true);
+    setError(null);
+    try {
+      const detected = await detectCurrentLocation();
+      if (!detected) {
+        setError('Unable to detect GPS location. Enter your address manually.');
+        return;
+      }
+      setCoordinates({ latitude: detected.latitude, longitude: detected.longitude });
+      if (detected.addressLine1) setAddressLine1(detected.addressLine1);
+      if (detected.city) setCity(detected.city);
+      if (detected.state) setState(detected.state);
+      if (detected.postalCode) setPostalCode(detected.postalCode);
+      appToast.success('Location detected', detected.city || detected.displayName);
+    } finally {
+      setLocating(false);
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -682,9 +713,30 @@ export function ProfileCompletionForm({
       setError('Please enter your street address.');
       return;
     }
+    if (requireAddress && !city.trim()) {
+      setError('Please enter your city.');
+      return;
+    }
     setError(null);
     setLoading(true);
     try {
+      let resolvedCoords = coordinates;
+      if (requireAddress && !resolvedCoords) {
+        const geocoded = await resolveCoordinatesFromAddress({
+          addressLine1,
+          city,
+          state,
+          postalCode,
+        });
+        if (geocoded) {
+          resolvedCoords = { latitude: geocoded.latitude, longitude: geocoded.longitude };
+          setCoordinates(resolvedCoords);
+        }
+      }
+      if (requireAddress && !resolvedCoords) {
+        setError('Could not resolve coordinates for this address. Use Current GPS or refine your address.');
+        return;
+      }
       await onSubmit({
         displayName: displayName.trim(),
         contactEmail: contactEmail.trim() || undefined,
@@ -694,6 +746,8 @@ export function ProfileCompletionForm({
               city: city.trim(),
               state: state.trim(),
               postalCode: postalCode.trim(),
+              latitude: resolvedCoords?.latitude,
+              longitude: resolvedCoords?.longitude,
             }
           : {}),
       });
@@ -736,41 +790,73 @@ export function ProfileCompletionForm({
       />
       {requireAddress ? (
         <>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-muted">Delivery Address</span>
+            <AppButton
+              size="sm"
+              variant="secondary"
+              isLoading={locating}
+              loadingText="Locating..."
+              isDisabled={loading}
+              onPress={() => void handleDetectLocation()}
+            >
+              Use Current GPS
+            </AppButton>
+          </div>
           <AppInput
             name="addressLine1"
             label="Default Address"
-            placeholder="100 Feet Road, Indiranagar"
+            placeholder="Enter street address or landmark"
             isRequired
             isDisabled={loading}
             value={addressLine1}
-            onChange={setAddressLine1}
+            onChange={(val) => {
+              setAddressLine1(val);
+              setCoordinates(null);
+            }}
           />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <AppInput
               name="city"
               label="City"
+              placeholder="Enter city"
               isRequired
               isDisabled={loading}
               value={city}
-              onChange={setCity}
+              onChange={(val) => {
+                setCity(val);
+                setCoordinates(null);
+              }}
             />
             <AppInput
               name="state"
               label="State"
+              placeholder="Enter state"
               isRequired
               isDisabled={loading}
               value={state}
-              onChange={setState}
+              onChange={(val) => {
+                setState(val);
+                setCoordinates(null);
+              }}
             />
             <AppInput
               name="postalCode"
               label="Postal Code"
+              placeholder="Postal code"
               isRequired
               isDisabled={loading}
               value={postalCode}
               onChange={setPostalCode}
             />
           </div>
+          {coordinates ? (
+            <MapPreview
+              point={coordinates}
+              label={[addressLine1, city].filter(Boolean).join(', ') || 'Pinned Address'}
+              compact
+            />
+          ) : null}
         </>
       ) : null}
       <AppButton
