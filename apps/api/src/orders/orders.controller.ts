@@ -1524,8 +1524,13 @@ export class OrdersController {
     }
     assertCustomerOwnership(identity, order.customerId);
 
-    if (order.status !== ORDER_STATUSES.PAYMENT_PENDING && order.status !== ORDER_STATUSES.CREATED) {
-      throw new BadRequestException(`Payment cannot be initiated in order status "${order.status}"`);
+    if (
+      order.status !== ORDER_STATUSES.PAYMENT_PENDING &&
+      order.status !== ORDER_STATUSES.CREATED
+    ) {
+      throw new BadRequestException(
+        `Payment cannot be initiated in order status "${order.status}"`,
+      );
     }
 
     const total = Number.parseFloat(order.totalAmount);

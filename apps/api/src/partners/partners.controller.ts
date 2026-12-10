@@ -382,83 +382,85 @@ export class PartnersController {
     const partnerId = identity.mobilityPartner.id;
     const db = getDb();
 
-    return db.transaction(async (tx) => {
-      const [job] = await tx
-        .update(deliveryJobs)
-        .set({
+    return db
+      .transaction(async (tx) => {
+        const [job] = await tx
+          .update(deliveryJobs)
+          .set({
+            partnerId,
+            status: DELIVERY_JOB_STATUSES.ACCEPTED,
+          })
+          .where(
+            and(
+              eq(deliveryJobs.id, jobId),
+              eq(deliveryJobs.status, DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT),
+            ),
+          )
+          .returning();
+
+        if (!job) {
+          throw new BadRequestException('Delivery job is no longer available');
+        }
+
+        await tx.insert(deliveryAssignments).values({
+          deliveryJobId: job.id,
           partnerId,
+          status: 'accepted',
+          respondedAt: new Date(),
+        });
+
+        if (job.orderId) {
+          await tx
+            .update(orders)
+            .set({ status: ORDER_STATUSES.PARTNER_ASSIGNED })
+            .where(eq(orders.id, job.orderId));
+
+          await tx.insert(orderStatusHistory).values({
+            orderId: job.orderId,
+            fromStatus: ORDER_STATUSES.READY_FOR_PICKUP,
+            toStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
+            changedByUserId: identity.userId,
+          });
+        } else if (job.bundleId) {
+          await tx
+            .update(orders)
+            .set({ status: ORDER_STATUSES.PARTNER_ASSIGNED })
+            .where(eq(orders.bundleId, job.bundleId));
+        }
+
+        await tx.insert(deliveryTrackingEvents).values({
+          deliveryJobId: job.id,
           status: DELIVERY_JOB_STATUSES.ACCEPTED,
-        })
-        .where(
-          and(
-            eq(deliveryJobs.id, jobId),
-            eq(deliveryJobs.status, DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT),
-          ),
-        )
-        .returning();
+          note: 'Partner accepted delivery job',
+        });
 
-      if (!job) {
-        throw new BadRequestException('Delivery job is no longer available');
-      }
-
-      await tx.insert(deliveryAssignments).values({
-        deliveryJobId: job.id,
-        partnerId,
-        status: 'accepted',
-        respondedAt: new Date(),
+        return job;
+      })
+      .then(async (job) => {
+        const driverName = identity.mobilityPartner?.fullName ?? 'Your AllGo partner';
+        if (job.orderId) {
+          await this.realtime.notifyOrderParties({
+            orderId: job.orderId,
+            eventType: 'delivery.accepted',
+            customerTitle: 'Driver Assigned',
+            customerBody: `${driverName} is heading to the store to pick up your order.`,
+            merchantTitle: 'Driver Assigned',
+            merchantBody: `${driverName} accepted pickup for order #${job.orderId.slice(0, 8)}.`,
+            payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.ACCEPTED },
+          });
+        } else if (job.bundleId) {
+          await this.realtime.notifyBundleParties({
+            bundleId: job.bundleId,
+            eventType: 'delivery.accepted',
+            customerTitle: 'Driver Assigned',
+            customerBody: `${driverName} is heading to pick up your bundled order.`,
+            merchantTitle: 'Driver Assigned',
+            merchantBody: `${driverName} accepted bundled pickup.`,
+            payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.ACCEPTED },
+          });
+        }
+        return job;
       });
-
-      if (job.orderId) {
-        await tx
-          .update(orders)
-          .set({ status: ORDER_STATUSES.PARTNER_ASSIGNED })
-          .where(eq(orders.id, job.orderId));
-
-        await tx.insert(orderStatusHistory).values({
-          orderId: job.orderId,
-          fromStatus: ORDER_STATUSES.READY_FOR_PICKUP,
-          toStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
-          changedByUserId: identity.userId,
-        });
-      } else if (job.bundleId) {
-        await tx
-          .update(orders)
-          .set({ status: ORDER_STATUSES.PARTNER_ASSIGNED })
-          .where(eq(orders.bundleId, job.bundleId));
-      }
-
-      await tx.insert(deliveryTrackingEvents).values({
-        deliveryJobId: job.id,
-        status: DELIVERY_JOB_STATUSES.ACCEPTED,
-        note: 'Partner accepted delivery job',
-      });
-
-      return job;
-    }).then(async (job) => {
-      const driverName = identity.mobilityPartner?.fullName ?? 'Your AllGo partner';
-      if (job.orderId) {
-        await this.realtime.notifyOrderParties({
-          orderId: job.orderId,
-          eventType: 'delivery.accepted',
-          customerTitle: 'Driver Assigned',
-          customerBody: `${driverName} is heading to the store to pick up your order.`,
-          merchantTitle: 'Driver Assigned',
-          merchantBody: `${driverName} accepted pickup for order #${job.orderId.slice(0, 8)}.`,
-          payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.ACCEPTED },
-        });
-      } else if (job.bundleId) {
-        await this.realtime.notifyBundleParties({
-          bundleId: job.bundleId,
-          eventType: 'delivery.accepted',
-          customerTitle: 'Driver Assigned',
-          customerBody: `${driverName} is heading to pick up your bundled order.`,
-          merchantTitle: 'Driver Assigned',
-          merchantBody: `${driverName} accepted bundled pickup.`,
-          payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.ACCEPTED },
-        });
-      }
-      return job;
-    });
   }
 
   @Post('deliveries/:jobId/arrived-at-merchant')
@@ -545,67 +547,69 @@ export class PartnersController {
       throw new BadRequestException('Cannot mark job picked up from current state');
     }
 
-    return db.transaction(async (tx) => {
-      const [updated] = await tx
-        .update(deliveryJobs)
-        .set({
+    return db
+      .transaction(async (tx) => {
+        const [updated] = await tx
+          .update(deliveryJobs)
+          .set({
+            status: DELIVERY_JOB_STATUSES.PICKED_UP,
+            pickedUpAt: new Date(),
+          })
+          .where(eq(deliveryJobs.id, job.id))
+          .returning();
+
+        if (job.orderId) {
+          await tx
+            .update(orders)
+            .set({ status: ORDER_STATUSES.PICKED_UP })
+            .where(eq(orders.id, job.orderId));
+
+          await tx.insert(orderStatusHistory).values({
+            orderId: job.orderId,
+            fromStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
+            toStatus: ORDER_STATUSES.PICKED_UP,
+            changedByUserId: identity.userId,
+          });
+        } else if (job.bundleId) {
+          await tx
+            .update(orders)
+            .set({ status: ORDER_STATUSES.PICKED_UP })
+            .where(eq(orders.bundleId, job.bundleId));
+        }
+
+        await tx.insert(deliveryTrackingEvents).values({
+          deliveryJobId: job.id,
           status: DELIVERY_JOB_STATUSES.PICKED_UP,
-          pickedUpAt: new Date(),
-        })
-        .where(eq(deliveryJobs.id, job.id))
-        .returning();
-
-      if (job.orderId) {
-        await tx
-          .update(orders)
-          .set({ status: ORDER_STATUSES.PICKED_UP })
-          .where(eq(orders.id, job.orderId));
-
-        await tx.insert(orderStatusHistory).values({
-          orderId: job.orderId,
-          fromStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
-          toStatus: ORDER_STATUSES.PICKED_UP,
-          changedByUserId: identity.userId,
+          note: 'Partner picked up delivery job',
         });
-      } else if (job.bundleId) {
-        await tx
-          .update(orders)
-          .set({ status: ORDER_STATUSES.PICKED_UP })
-          .where(eq(orders.bundleId, job.bundleId));
-      }
 
-      await tx.insert(deliveryTrackingEvents).values({
-        deliveryJobId: job.id,
-        status: DELIVERY_JOB_STATUSES.PICKED_UP,
-        note: 'Partner picked up delivery job',
+        return updated;
+      })
+      .then(async (updated) => {
+        const driverName = identity.mobilityPartner?.fullName ?? 'Your AllGo partner';
+        if (job.orderId) {
+          await this.realtime.notifyOrderParties({
+            orderId: job.orderId,
+            eventType: 'delivery.picked_up',
+            customerTitle: 'Order Picked Up',
+            customerBody: `${driverName} picked up your order and is on the way!`,
+            merchantTitle: 'Order Picked Up',
+            merchantBody: `${driverName} picked up order #${job.orderId.slice(0, 8)}.`,
+            payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.PICKED_UP },
+          });
+        } else if (job.bundleId) {
+          await this.realtime.notifyBundleParties({
+            bundleId: job.bundleId,
+            eventType: 'delivery.picked_up',
+            customerTitle: 'Bundle Picked Up',
+            customerBody: `${driverName} picked up your bundled orders and is heading to you!`,
+            merchantTitle: 'Bundle Picked Up',
+            merchantBody: `${driverName} picked up bundled order.`,
+            payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.PICKED_UP },
+          });
+        }
+        return updated;
       });
-
-      return updated;
-    }).then(async (updated) => {
-      const driverName = identity.mobilityPartner?.fullName ?? 'Your AllGo partner';
-      if (job.orderId) {
-        await this.realtime.notifyOrderParties({
-          orderId: job.orderId,
-          eventType: 'delivery.picked_up',
-          customerTitle: 'Order Picked Up',
-          customerBody: `${driverName} picked up your order and is on the way!`,
-          merchantTitle: 'Order Picked Up',
-          merchantBody: `${driverName} picked up order #${job.orderId.slice(0, 8)}.`,
-          payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.PICKED_UP },
-        });
-      } else if (job.bundleId) {
-        await this.realtime.notifyBundleParties({
-          bundleId: job.bundleId,
-          eventType: 'delivery.picked_up',
-          customerTitle: 'Bundle Picked Up',
-          customerBody: `${driverName} picked up your bundled orders and is heading to you!`,
-          merchantTitle: 'Bundle Picked Up',
-          merchantBody: `${driverName} picked up bundled order.`,
-          payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.PICKED_UP },
-        });
-      }
-      return updated;
-    });
   }
 
   @Post('deliveries/:jobId/arrived-at-customer')
@@ -724,125 +728,127 @@ export class PartnersController {
       ? new Date(now.getTime() + RIDE_HANDOFF_WINDOW_SECONDS * 1000)
       : null;
 
-    return db.transaction(async (tx) => {
-      const [updated] = await tx
-        .update(deliveryJobs)
-        .set({
-          status: DELIVERY_JOB_STATUSES.DELIVERED,
-          deliveredAt: now,
-          rideHandoffEligible,
-          rideHandoffExpiresAt,
-        })
-        .where(eq(deliveryJobs.id, job.id))
-        .returning();
+    return db
+      .transaction(async (tx) => {
+        const [updated] = await tx
+          .update(deliveryJobs)
+          .set({
+            status: DELIVERY_JOB_STATUSES.DELIVERED,
+            deliveredAt: now,
+            rideHandoffEligible,
+            rideHandoffExpiresAt,
+          })
+          .where(eq(deliveryJobs.id, job.id))
+          .returning();
 
-      await tx.insert(deliveryProofs).values({
-        deliveryJobId: job.id,
-        recipientName: body.recipientName ?? null,
-        photoUrl: body.photoUrl ?? null,
-        otpVerified: body.otpVerified ?? null,
-        notes: body.notes ?? null,
-      });
-
-      if (job.orderId) {
-        await tx
-          .update(orders)
-          .set({ status: ORDER_STATUSES.DELIVERED })
-          .where(eq(orders.id, job.orderId));
-
-        await tx.insert(orderStatusHistory).values({
-          orderId: job.orderId,
-          fromStatus: ORDER_STATUSES.PICKED_UP,
-          toStatus: ORDER_STATUSES.DELIVERED,
-          changedByUserId: identity.userId,
+        await tx.insert(deliveryProofs).values({
+          deliveryJobId: job.id,
+          recipientName: body.recipientName ?? null,
+          photoUrl: body.photoUrl ?? null,
+          otpVerified: body.otpVerified ?? null,
+          notes: body.notes ?? null,
         });
-      } else if (job.bundleId) {
-        const bundleOrders = await tx
-          .update(orders)
-          .set({ status: ORDER_STATUSES.DELIVERED })
-          .where(eq(orders.bundleId, job.bundleId))
-          .returning({ id: orders.id });
 
-        await tx
-          .update(orderBundles)
-          .set({ status: ORDER_STATUSES.DELIVERED })
-          .where(eq(orderBundles.id, job.bundleId));
+        if (job.orderId) {
+          await tx
+            .update(orders)
+            .set({ status: ORDER_STATUSES.DELIVERED })
+            .where(eq(orders.id, job.orderId));
 
-        if (bundleOrders.length > 0) {
-          await tx.insert(orderStatusHistory).values(
-            bundleOrders.map((bo) => ({
-              orderId: bo.id,
-              fromStatus: ORDER_STATUSES.PICKED_UP,
-              toStatus: ORDER_STATUSES.DELIVERED,
-              changedByUserId: identity.userId,
-            })),
-          );
+          await tx.insert(orderStatusHistory).values({
+            orderId: job.orderId,
+            fromStatus: ORDER_STATUSES.PICKED_UP,
+            toStatus: ORDER_STATUSES.DELIVERED,
+            changedByUserId: identity.userId,
+          });
+        } else if (job.bundleId) {
+          const bundleOrders = await tx
+            .update(orders)
+            .set({ status: ORDER_STATUSES.DELIVERED })
+            .where(eq(orders.bundleId, job.bundleId))
+            .returning({ id: orders.id });
+
+          await tx
+            .update(orderBundles)
+            .set({ status: ORDER_STATUSES.DELIVERED })
+            .where(eq(orderBundles.id, job.bundleId));
+
+          if (bundleOrders.length > 0) {
+            await tx.insert(orderStatusHistory).values(
+              bundleOrders.map((bo) => ({
+                orderId: bo.id,
+                fromStatus: ORDER_STATUSES.PICKED_UP,
+                toStatus: ORDER_STATUSES.DELIVERED,
+                changedByUserId: identity.userId,
+              })),
+            );
+          }
         }
-      }
 
-      await tx
-        .update(deliveryStops)
-        .set({ status: DELIVERY_STOP_STATUSES.COMPLETED, completedAt: now })
-        .where(
-          and(
-            eq(deliveryStops.deliveryJobId, job.id),
-            eq(deliveryStops.stopType, DELIVERY_STOP_TYPES.DROPOFF),
-          ),
-        );
+        await tx
+          .update(deliveryStops)
+          .set({ status: DELIVERY_STOP_STATUSES.COMPLETED, completedAt: now })
+          .where(
+            and(
+              eq(deliveryStops.deliveryJobId, job.id),
+              eq(deliveryStops.stopType, DELIVERY_STOP_TYPES.DROPOFF),
+            ),
+          );
 
-      await tx.insert(deliveryTrackingEvents).values({
-        deliveryJobId: job.id,
-        status: DELIVERY_JOB_STATUSES.DELIVERED,
-        note: body.notes ?? 'Delivery completed',
-      });
-
-      await tx.insert(partnerEarnings).values({
-        partnerId: job.partnerId!,
-        sourceType: 'delivery',
-        sourceId: job.id,
-        grossAmount: job.payoutAmount,
-        platformCommission: '0.00',
-        netAmount: job.payoutAmount,
-        currency: job.currency,
-      });
-
-      return updated;
-    }).then(async (updated) => {
-      if (job.orderId) {
-        await this.realtime.notifyOrderParties({
-          orderId: job.orderId,
-          eventType: 'delivery.delivered',
-          customerTitle: 'Order Delivered!',
-          customerBody: rideHandoffEligible
-            ? 'Your order has been delivered. Need a ride with the same driver? Tap within 3 mins!'
-            : 'Your AllGo order has been delivered. Enjoy!',
-          merchantTitle: 'Order Delivered',
-          merchantBody: `Order #${job.orderId.slice(0, 8)} was delivered successfully.`,
-          payload: {
-            deliveryJobId: job.id,
-            status: DELIVERY_JOB_STATUSES.DELIVERED,
-            rideHandoffEligible,
-            rideHandoffExpiresAt: rideHandoffExpiresAt?.toISOString() ?? null,
-          },
+        await tx.insert(deliveryTrackingEvents).values({
+          deliveryJobId: job.id,
+          status: DELIVERY_JOB_STATUSES.DELIVERED,
+          note: body.notes ?? 'Delivery completed',
         });
-      } else if (job.bundleId) {
-        await this.realtime.notifyBundleParties({
-          bundleId: job.bundleId,
-          eventType: 'delivery.delivered',
-          customerTitle: 'Bundled Order Delivered!',
-          customerBody: 'All items in your bundled delivery have arrived.',
-          merchantTitle: 'Bundled Order Delivered',
-          merchantBody: 'Bundled order was delivered successfully.',
-          payload: {
-            deliveryJobId: job.id,
-            status: DELIVERY_JOB_STATUSES.DELIVERED,
-            rideHandoffEligible,
-            rideHandoffExpiresAt: rideHandoffExpiresAt?.toISOString() ?? null,
-          },
+
+        await tx.insert(partnerEarnings).values({
+          partnerId: job.partnerId!,
+          sourceType: 'delivery',
+          sourceId: job.id,
+          grossAmount: job.payoutAmount,
+          platformCommission: '0.00',
+          netAmount: job.payoutAmount,
+          currency: job.currency,
         });
-      }
-      return updated;
-    });
+
+        return updated;
+      })
+      .then(async (updated) => {
+        if (job.orderId) {
+          await this.realtime.notifyOrderParties({
+            orderId: job.orderId,
+            eventType: 'delivery.delivered',
+            customerTitle: 'Order Delivered!',
+            customerBody: rideHandoffEligible
+              ? 'Your order has been delivered. Need a ride with the same driver? Tap within 3 mins!'
+              : 'Your AllGo order has been delivered. Enjoy!',
+            merchantTitle: 'Order Delivered',
+            merchantBody: `Order #${job.orderId.slice(0, 8)} was delivered successfully.`,
+            payload: {
+              deliveryJobId: job.id,
+              status: DELIVERY_JOB_STATUSES.DELIVERED,
+              rideHandoffEligible,
+              rideHandoffExpiresAt: rideHandoffExpiresAt?.toISOString() ?? null,
+            },
+          });
+        } else if (job.bundleId) {
+          await this.realtime.notifyBundleParties({
+            bundleId: job.bundleId,
+            eventType: 'delivery.delivered',
+            customerTitle: 'Bundled Order Delivered!',
+            customerBody: 'All items in your bundled delivery have arrived.',
+            merchantTitle: 'Bundled Order Delivered',
+            merchantBody: 'Bundled order was delivered successfully.',
+            payload: {
+              deliveryJobId: job.id,
+              status: DELIVERY_JOB_STATUSES.DELIVERED,
+              rideHandoffEligible,
+              rideHandoffExpiresAt: rideHandoffExpiresAt?.toISOString() ?? null,
+            },
+          });
+        }
+        return updated;
+      });
   }
 
   @Get('deliveries/:jobId/stops')
@@ -860,10 +866,7 @@ export class PartnersController {
     }
     assertPartnerOwnership(identity, job.partnerId);
 
-    return db
-      .select()
-      .from(deliveryStops)
-      .where(eq(deliveryStops.deliveryJobId, job.id));
+    return db.select().from(deliveryStops).where(eq(deliveryStops.deliveryJobId, job.id));
   }
 
   @Post('deliveries/:jobId/stops/:stopId/complete')
@@ -892,71 +895,73 @@ export class PartnersController {
     }
 
     const now = new Date();
-    return db.transaction(async (tx) => {
-      const [updatedStop] = await tx
-        .update(deliveryStops)
-        .set({
-          status: DELIVERY_STOP_STATUSES.COMPLETED,
-          completedAt: now,
-        })
-        .where(eq(deliveryStops.id, stop.id))
-        .returning();
+    return db
+      .transaction(async (tx) => {
+        const [updatedStop] = await tx
+          .update(deliveryStops)
+          .set({
+            status: DELIVERY_STOP_STATUSES.COMPLETED,
+            completedAt: now,
+          })
+          .where(eq(deliveryStops.id, stop.id))
+          .returning();
 
-      if (stop.stopType === DELIVERY_STOP_TYPES.PICKUP && stop.orderId) {
-        await tx
-          .update(orders)
-          .set({ status: ORDER_STATUSES.PICKED_UP })
-          .where(eq(orders.id, stop.orderId));
+        if (stop.stopType === DELIVERY_STOP_TYPES.PICKUP && stop.orderId) {
+          await tx
+            .update(orders)
+            .set({ status: ORDER_STATUSES.PICKED_UP })
+            .where(eq(orders.id, stop.orderId));
 
-        await tx.insert(orderStatusHistory).values({
-          orderId: stop.orderId,
-          fromStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
-          toStatus: ORDER_STATUSES.PICKED_UP,
-          changedByUserId: identity.userId,
-        });
-      }
+          await tx.insert(orderStatusHistory).values({
+            orderId: stop.orderId,
+            fromStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
+            toStatus: ORDER_STATUSES.PICKED_UP,
+            changedByUserId: identity.userId,
+          });
+        }
 
-      const remainingPickups = await tx
-        .select()
-        .from(deliveryStops)
-        .where(
-          and(
-            eq(deliveryStops.deliveryJobId, job.id),
-            eq(deliveryStops.stopType, DELIVERY_STOP_TYPES.PICKUP),
-          ),
+        const remainingPickups = await tx
+          .select()
+          .from(deliveryStops)
+          .where(
+            and(
+              eq(deliveryStops.deliveryJobId, job.id),
+              eq(deliveryStops.stopType, DELIVERY_STOP_TYPES.PICKUP),
+            ),
+          );
+
+        const allPickupsDone = remainingPickups.every(
+          (s) => s.id === stop.id || s.status === DELIVERY_STOP_STATUSES.COMPLETED,
         );
+        if (allPickupsDone && job.status === DELIVERY_JOB_STATUSES.ACCEPTED) {
+          await tx
+            .update(deliveryJobs)
+            .set({ status: DELIVERY_JOB_STATUSES.PICKED_UP, pickedUpAt: now })
+            .where(eq(deliveryJobs.id, job.id));
+        }
 
-      const allPickupsDone = remainingPickups.every(
-        (s) => s.id === stop.id || s.status === DELIVERY_STOP_STATUSES.COMPLETED,
-      );
-      if (allPickupsDone && job.status === DELIVERY_JOB_STATUSES.ACCEPTED) {
-        await tx
-          .update(deliveryJobs)
-          .set({ status: DELIVERY_JOB_STATUSES.PICKED_UP, pickedUpAt: now })
-          .where(eq(deliveryJobs.id, job.id));
-      }
-
-      return updatedStop;
-    }).then(async (updatedStop) => {
-      if (stop.orderId) {
-        await this.realtime.notifyOrderParties({
-          orderId: stop.orderId,
-          eventType: 'delivery.stop_completed',
-          customerTitle:
-            stop.stopType === DELIVERY_STOP_TYPES.PICKUP
-              ? 'Store Pickup Completed'
-              : 'Stop Completed',
-          customerBody:
-            stop.stopType === DELIVERY_STOP_TYPES.PICKUP
-              ? 'Your order has been picked up as part of your bundled delivery.'
-              : 'Your delivery stop is complete.',
-          merchantTitle: 'Pickup Completed',
-          merchantBody: `Driver completed pickup for order #${stop.orderId.slice(0, 8)}.`,
-          payload: { deliveryJobId: job.id, stopId: stop.id, stopType: stop.stopType },
-        });
-      }
-      return updatedStop;
-    });
+        return updatedStop;
+      })
+      .then(async (updatedStop) => {
+        if (stop.orderId) {
+          await this.realtime.notifyOrderParties({
+            orderId: stop.orderId,
+            eventType: 'delivery.stop_completed',
+            customerTitle:
+              stop.stopType === DELIVERY_STOP_TYPES.PICKUP
+                ? 'Store Pickup Completed'
+                : 'Stop Completed',
+            customerBody:
+              stop.stopType === DELIVERY_STOP_TYPES.PICKUP
+                ? 'Your order has been picked up as part of your bundled delivery.'
+                : 'Your delivery stop is complete.',
+            merchantTitle: 'Pickup Completed',
+            merchantBody: `Driver completed pickup for order #${stop.orderId.slice(0, 8)}.`,
+            payload: { deliveryJobId: job.id, stopId: stop.id, stopType: stop.stopType },
+          });
+        }
+        return updatedStop;
+      });
   }
 
   @Get('deliveries/:jobId/ride-eligibility')

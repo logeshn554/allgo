@@ -627,12 +627,7 @@ export class AdminController {
     const [inv] = await db
       .select()
       .from(adminInvitations)
-      .where(
-        and(
-          eq(adminInvitations.tokenHash, tokenHash),
-          eq(adminInvitations.status, 'pending'),
-        ),
-      )
+      .where(and(eq(adminInvitations.tokenHash, tokenHash), eq(adminInvitations.status, 'pending')))
       .limit(1);
 
     if (!inv) {

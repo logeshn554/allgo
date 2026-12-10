@@ -293,12 +293,7 @@ export class MerchantsController {
     const [inv] = await db
       .select()
       .from(merchantInvitations)
-      .where(
-        and(
-          eq(merchantInvitations.id, body.token),
-          eq(merchantInvitations.status, 'pending'),
-        ),
-      )
+      .where(and(eq(merchantInvitations.id, body.token), eq(merchantInvitations.status, 'pending')))
       .limit(1);
 
     if (!inv) {

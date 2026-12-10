@@ -326,10 +326,7 @@ export class UsersController {
         .update(userAppAccess)
         .set({ status: 'revoked' })
         .where(
-          and(
-            eq(userAppAccess.userId, identity.userId),
-            eq(userAppAccess.appId, APP_IDS.CUSTOMER),
-          ),
+          and(eq(userAppAccess.userId, identity.userId), eq(userAppAccess.appId, APP_IDS.CUSTOMER)),
         );
 
       await tx.delete(session).where(eq(session.userId, identity.userId));
