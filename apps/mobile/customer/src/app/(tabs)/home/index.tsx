@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import type { NearbyStoreResult } from '@org/types';
@@ -9,6 +9,8 @@ import {
   SearchBar,
   ServiceCategoryGrid,
   StoreCard,
+  detectCurrentLocation,
+  isValidGeoPoint,
   useToast,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
@@ -26,12 +28,51 @@ export default function CustomerHomeScreen() {
 
   const rawLat = identity?.customerProfile?.defaultLatitude;
   const rawLon = identity?.customerProfile?.defaultLongitude;
-  const lat = rawLat !== null && rawLat !== undefined && rawLat !== 0 ? rawLat : 12.9716;
-  const lon = rawLon !== null && rawLon !== undefined && rawLon !== 0 ? rawLon : 77.5946;
+  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(() =>
+    isValidGeoPoint(rawLat, rawLon) ? { latitude: rawLat as number, longitude: rawLon as number } : null,
+  );
+  const [locationLabel, setLocationLabel] = useState<string>('Detecting location...');
+
+  const resolveCustomerLocation = useCallback(async () => {
+    if (isValidGeoPoint(rawLat, rawLon)) {
+      setCoords({ latitude: rawLat as number, longitude: rawLon as number });
+      setLocationLabel('Saved Delivery Area');
+      return;
+    }
+    const detected = await detectCurrentLocation();
+    if (detected) {
+      setCoords({ latitude: detected.latitude, longitude: detected.longitude });
+      setLocationLabel(detected.city || detected.displayName);
+      return;
+    }
+    try {
+      const addresses = await mobileCustomerApi.request<
+        Array<{ latitude?: number; longitude?: number; city?: string; isDefault?: boolean }>
+      >('/customers/addresses');
+      const preferred = addresses.find((a) => a.isDefault) ?? addresses[0];
+      if (preferred && isValidGeoPoint(preferred.latitude, preferred.longitude)) {
+        setCoords({ latitude: preferred.latitude as number, longitude: preferred.longitude as number });
+        setLocationLabel(preferred.city || 'Saved Delivery Area');
+        return;
+      }
+    } catch {
+      // Ignore address lookup failure
+    }
+    setLocationLabel('Set a delivery address in Profile to discover nearby stores');
+    setLoading(false);
+  }, [rawLat, rawLon]);
 
   useEffect(() => {
+    void resolveCustomerLocation();
+  }, [resolveCustomerLocation]);
+
+  useEffect(() => {
+    if (!coords) return;
+    setLoading(true);
     void mobileCustomerApi
-      .request<NearbyStoreResult[]>(`/discovery/nearby?latitude=${lat}&longitude=${lon}`)
+      .request<NearbyStoreResult[]>(
+        `/discovery/nearby?latitude=${coords.latitude}&longitude=${coords.longitude}`,
+      )
       .then(setStores)
       .catch((err) => {
         showToast({
@@ -41,7 +82,7 @@ export default function CustomerHomeScreen() {
         });
       })
       .finally(() => setLoading(false));
-  }, [lat, lon, showToast]);
+  }, [coords, showToast]);
 
   const filtered = stores.filter((s) => {
     const matchesSearch = s.storeName.toLowerCase().includes(search.trim().toLowerCase());
@@ -57,7 +98,7 @@ export default function CustomerHomeScreen() {
 
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4 pb-8">
-      <BrandHeader subtitle="YOUR EVERYDAY, DELIVERED" />
+      <BrandHeader subtitle={locationLabel} />
 
       <SearchBar
         value={search}

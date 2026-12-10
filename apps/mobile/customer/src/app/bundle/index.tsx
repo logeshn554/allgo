@@ -9,6 +9,8 @@ import {
   BrandHeader,
   BundleDeliveryCard,
   SegmentedControl,
+  detectCurrentLocation,
+  isValidGeoPoint,
   useToast,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../lib/auth';
@@ -48,18 +50,12 @@ export default function CustomerBundleCheckoutScreen() {
 
   const rawLat = identity?.customerProfile?.defaultLatitude;
   const rawLon = identity?.customerProfile?.defaultLongitude;
-  const lat = rawLat !== null && rawLat !== undefined && rawLat !== 0 ? rawLat : 12.9716;
-  const lon = rawLon !== null && rawLon !== undefined && rawLon !== 0 ? rawLon : 77.5946;
 
   const loadBundleData = useCallback(async () => {
-    const [storeList, addressList, cartList] = await Promise.all([
-      mobileCustomerApi
-        .request<NearbyStoreResult[]>(`/discovery/nearby?latitude=${lat}&longitude=${lon}`)
-        .catch(() => []),
+    const [addressList, cartList] = await Promise.all([
       mobileCustomerApi.request<CustomerAddressSummary[]>('/customers/addresses').catch(() => []),
       mobileCustomerApi.request<ActiveStoreCartSummary[]>('/cart/mine').catch(() => []),
     ]);
-    setStores(storeList);
     setAddresses(addressList);
     setActiveCarts(cartList);
     setSelectedIds((prev) =>
@@ -67,7 +63,29 @@ export default function CustomerBundleCheckoutScreen() {
     );
     const preferred = addressList.find((a) => a.isDefault) ?? addressList[0];
     if (preferred) setSelectedAddressId((prev) => prev ?? preferred.id);
-  }, [lat, lon]);
+
+    let lat: number | null = isValidGeoPoint(rawLat, rawLon) ? (rawLat as number) : null;
+    let lon: number | null = isValidGeoPoint(rawLat, rawLon) ? (rawLon as number) : null;
+
+    if ((lat === null || lon === null) && preferred && isValidGeoPoint(preferred.latitude, preferred.longitude)) {
+      lat = preferred.latitude;
+      lon = preferred.longitude;
+    }
+    if (lat === null || lon === null) {
+      const detected = await detectCurrentLocation();
+      if (detected) {
+        lat = detected.latitude;
+        lon = detected.longitude;
+      }
+    }
+
+    if (lat !== null && lon !== null) {
+      const storeList = await mobileCustomerApi
+        .request<NearbyStoreResult[]>(`/discovery/nearby?latitude=${lat}&longitude=${lon}`)
+        .catch(() => []);
+      setStores(storeList);
+    }
+  }, [rawLat, rawLon]);
 
   useEffect(() => {
     setLoading(true);

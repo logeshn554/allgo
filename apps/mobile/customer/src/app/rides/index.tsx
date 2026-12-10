@@ -9,6 +9,9 @@ import {
   DriverInfoCard,
   SosButton,
   TripStatusCard,
+  detectCurrentLocation,
+  geocodeAddress,
+  isValidGeoPoint,
   useLivePolling,
   useToast,
 } from '@org/ui-mobile';
@@ -20,22 +23,6 @@ interface RideCategory {
   name: string;
   vehicleType: string;
   baseFare?: string | number;
-}
-
-async function geocodePlace(query: string): Promise<{ lat: number; lng: number } | null> {
-  try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
-      { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
-    );
-    if (!res.ok) return null;
-    const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
-    const lat = Number(rows[0]?.lat);
-    const lng = Number(rows[0]?.lon);
-    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
-  } catch {
-    return null;
-  }
 }
 
 export default function CustomerRidesScreen() {
@@ -59,8 +46,24 @@ export default function CustomerRidesScreen() {
 
   const rawLat = identity?.customerProfile?.defaultLatitude;
   const rawLng = identity?.customerProfile?.defaultLongitude;
-  const pickupLat = rawLat !== null && rawLat !== undefined && rawLat !== 0 ? rawLat : 12.9716;
-  const pickupLng = rawLng !== null && rawLng !== undefined && rawLng !== 0 ? rawLng : 77.5946;
+  const [gpsPickup, setGpsPickup] = useState<{ lat: number; lng: number } | null>(() =>
+    isValidGeoPoint(rawLat, rawLng) ? { lat: rawLat as number, lng: rawLng as number } : null,
+  );
+
+  useEffect(() => {
+    if (isValidGeoPoint(rawLat, rawLng)) {
+      setGpsPickup({ lat: rawLat as number, lng: rawLng as number });
+      return;
+    }
+    void detectCurrentLocation().then((detected) => {
+      if (detected) {
+        setGpsPickup({ lat: detected.latitude, lng: detected.longitude });
+        setPickupAddress((prev) =>
+          prev === 'Current Location' ? detected.displayName : prev,
+        );
+      }
+    });
+  }, [rawLat, rawLng]);
 
   const loadData = useCallback(async () => {
     try {
@@ -102,10 +105,19 @@ export default function CustomerRidesScreen() {
     setSubmitting(true);
     try {
       const trimmedPickup = pickupAddress.trim();
-      const resolvedPickup =
-        !deliveryJobId && trimmedPickup && trimmedPickup.toLowerCase() !== 'current location'
-          ? await geocodePlace(trimmedPickup)
-          : { lat: pickupLat, lng: pickupLng };
+      let resolvedPickup: { lat: number; lng: number } | null = null;
+      if (!deliveryJobId && trimmedPickup && trimmedPickup.toLowerCase() !== 'current location') {
+        const g = await geocodeAddress(trimmedPickup);
+        if (g) resolvedPickup = { lat: g.latitude, lng: g.longitude };
+      } else if (gpsPickup) {
+        resolvedPickup = gpsPickup;
+      } else {
+        const detected = await detectCurrentLocation();
+        if (detected) {
+          resolvedPickup = { lat: detected.latitude, lng: detected.longitude };
+          setGpsPickup(resolvedPickup);
+        }
+      }
       if (!resolvedPickup) {
         showToast({
           title: 'Pickup not found',
@@ -115,7 +127,8 @@ export default function CustomerRidesScreen() {
         return;
       }
 
-      const dropoffCoords = await geocodePlace(dropoffAddress.trim());
+      const dropoffGeo = await geocodeAddress(dropoffAddress.trim());
+      const dropoffCoords = dropoffGeo ? { lat: dropoffGeo.latitude, lng: dropoffGeo.longitude } : null;
       if (!dropoffCoords) {
         showToast({
           title: 'Destination not found',

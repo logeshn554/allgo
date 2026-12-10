@@ -5,7 +5,11 @@ import { resolveIdentityRoute } from '@org/auth/client';
 import { PARTNER_CAPABILITIES, type PartnerCapability, type VerificationStatus } from '@org/constants';
 import {
   DocumentUploadCard,
+  MapPreview,
   SignOutButton,
+  detectCurrentLocation,
+  isValidGeoPoint,
+  resolveCoordinatesFromAddress,
   VehicleForm,
   VerificationStatusBanner,
   WizardShell,
@@ -33,8 +37,9 @@ export default function DriverRegisterScreen() {
   const [currentStep, setCurrentStep] = useState(0);
   const [fullName, setFullName] = useState('');
   const [city, setCity] = useState('');
-  const [serviceLatitude, setServiceLatitude] = useState('12.9716');
-  const [serviceLongitude, setServiceLongitude] = useState('77.5946');
+  const [serviceLatitude, setServiceLatitude] = useState('');
+  const [serviceLongitude, setServiceLongitude] = useState('');
+  const [isLocating, setIsLocating] = useState(false);
   const [capabilities, setCapabilities] = useState<PartnerCapability[]>([PARTNER_CAPABILITIES.DELIVERY]);
   const [vehicle, setVehicle] = useState<Partial<VehicleFormValues>>({});
 
@@ -104,11 +109,30 @@ export default function DriverRegisterScreen() {
 
     setIsSubmitting(true);
     try {
+      let lat = Number(serviceLatitude);
+      let lng = Number(serviceLongitude);
+      if (!isValidGeoPoint(lat, lng)) {
+        const resolved = await resolveCoordinatesFromAddress({ city });
+        if (!resolved) {
+          showToast({
+            title: 'Service location required',
+            description: 'Tap Use Current GPS or enter a recognizable city name.',
+            tone: 'warning',
+          });
+          setCurrentStep(0);
+          return;
+        }
+        lat = resolved.latitude;
+        lng = resolved.longitude;
+        setServiceLatitude(lat.toFixed(6));
+        setServiceLongitude(lng.toFixed(6));
+      }
+
       await mobileDriverApi.post('/partners/onboard', {
         fullName: fullName.trim(),
         city: city.trim(),
-        serviceLatitude: Number(serviceLatitude) || 0,
-        serviceLongitude: Number(serviceLongitude) || 0,
+        serviceLatitude: lat,
+        serviceLongitude: lng,
         capabilities,
         vehicle: {
           vehicleType: vehicle.vehicleType ?? 'motorcycle',
@@ -212,8 +236,42 @@ export default function DriverRegisterScreen() {
                 onChangeText={setFullName}
               />
             </View>
-            <View className="gap-1">
-              <Text className="text-sm font-medium text-foreground">City</Text>
+            <View className="gap-2">
+              <View className="flex-row items-center justify-between gap-2">
+                <Text className="text-sm font-medium text-foreground">Service City & GPS</Text>
+                <Pressable
+                  disabled={isLocating}
+                  onPress={async () => {
+                    setIsLocating(true);
+                    try {
+                      const detected = await detectCurrentLocation();
+                      if (!detected) {
+                        showToast({
+                          title: 'GPS unavailable',
+                          description: 'Enter your service city manually and we will locate it.',
+                          tone: 'warning',
+                        });
+                        return;
+                      }
+                      if (detected.city) setCity(detected.city);
+                      setServiceLatitude(detected.latitude.toFixed(6));
+                      setServiceLongitude(detected.longitude.toFixed(6));
+                      showToast({
+                        title: 'Location detected',
+                        description: detected.city || detected.displayName,
+                        tone: 'success',
+                      });
+                    } finally {
+                      setIsLocating(false);
+                    }
+                  }}
+                  className="rounded-lg border border-accent bg-accent/10 px-3 py-1.5"
+                >
+                  <Text className="text-xs font-semibold text-accent">
+                    {isLocating ? 'Locating...' : 'Use Current GPS'}
+                  </Text>
+                </Pressable>
+              </View>
               <TextInput
                 className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
                 placeholder="Enter your city"
@@ -226,6 +284,7 @@ export default function DriverRegisterScreen() {
                 <Text className="text-sm font-medium text-foreground">Service Latitude</Text>
                 <TextInput
                   className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
+                  placeholder="Auto-resolved"
                   keyboardType="numeric"
                   value={serviceLatitude}
                   onChangeText={setServiceLatitude}
@@ -235,12 +294,20 @@ export default function DriverRegisterScreen() {
                 <Text className="text-sm font-medium text-foreground">Service Longitude</Text>
                 <TextInput
                   className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
+                  placeholder="Auto-resolved"
                   keyboardType="numeric"
                   value={serviceLongitude}
                   onChangeText={setServiceLongitude}
                 />
               </View>
             </View>
+            {isValidGeoPoint(Number(serviceLatitude), Number(serviceLongitude)) ? (
+              <MapPreview
+                point={{ latitude: Number(serviceLatitude), longitude: Number(serviceLongitude) }}
+                label={city.trim() || 'Service Area'}
+                compact
+              />
+            ) : null}
             <View className="gap-2">
               <Text className="text-sm font-medium text-foreground">Capabilities</Text>
               <View className="flex-row gap-3">

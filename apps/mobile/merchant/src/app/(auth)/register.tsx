@@ -9,6 +9,8 @@ import {
   StoreForm,
   VerificationStatusBanner,
   WizardShell,
+  isValidGeoPoint,
+  resolveCoordinatesFromAddress,
   useToast,
   type BusinessFormValues,
   type StoreFormValues,
@@ -86,6 +88,27 @@ export default function MerchantRegisterScreen() {
     setStore(storeValues);
     setIsSubmitting(true);
     try {
+      let latitude = storeValues.latitude;
+      let longitude = storeValues.longitude;
+      if (!isValidGeoPoint(latitude, longitude)) {
+        const resolved = await resolveCoordinatesFromAddress({
+          addressLine1: storeValues.addressLine1,
+          city: storeValues.city,
+          state: storeValues.state,
+          postalCode: storeValues.postalCode,
+        });
+        if (!resolved) {
+          showToast({
+            title: 'Location Required',
+            description: 'Could not locate your store address. Tap Use Current GPS or refine your city.',
+            tone: 'warning',
+          });
+          return;
+        }
+        latitude = resolved.latitude;
+        longitude = resolved.longitude;
+      }
+
       const res = await mobileMerchantApi.post<OnboardResponse>('/merchants/onboard', {
         ownerName: business.ownerName,
         businessName: business.businessName,
@@ -93,10 +116,10 @@ export default function MerchantRegisterScreen() {
         storeName: storeValues.storeName,
         addressLine1: storeValues.addressLine1,
         city: storeValues.city,
-        state: (storeValues as { state?: string }).state || storeValues.city,
-        postalCode: storeValues.postalCode || '560001',
-        latitude: (storeValues as { latitude?: number }).latitude || 12.9716,
-        longitude: (storeValues as { longitude?: number }).longitude || 77.5946,
+        state: storeValues.state || storeValues.city,
+        postalCode: storeValues.postalCode || '',
+        latitude,
+        longitude,
         serviceRadiusKm: 5,
       });
 
