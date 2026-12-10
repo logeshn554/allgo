@@ -26,6 +26,7 @@ import type { AuthenticatedIdentity } from '@org/types';
 import { formatCurrency, formatDistanceKm } from '@org/utils';
 import { driverApi, driverAuthClient } from '../../../lib/auth';
 import { DriverPayoutsPanel } from './driver-payouts-panel';
+import { DriverStopsChecklist } from './driver-stops-panel';
 
 interface DeliveryJobRow {
   id: string;
@@ -547,6 +548,7 @@ export default function MobilityPartnerPage() {
                       compact
                     />
                   ) : null}
+                  <DriverStopsChecklist jobId={job.id} onCompleted={loadData} />
                   </div>
                   );
                 })}
