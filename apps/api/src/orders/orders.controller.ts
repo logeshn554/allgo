@@ -2433,12 +2433,21 @@ export class OrdersController {
     }
 
     const quote = computeParcelFee(distKm, body.packageSize);
-    const paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
-      amount: quote.fee,
-      referenceId: `PCL_${customerId.slice(0, 6)}`,
-      idempotencyKey: scopedKey ?? `pcl_${customerId}_${Date.now()}`,
-      customerUserId: identity.userId,
-    });
+    const paymentResult =
+      body.paymentMethod === 'cod'
+        ? {
+            provider: 'cod',
+            providerTransactionId: `cod_pcl_${customerId.slice(0, 6)}_${Date.now()}`,
+            status: 'pending' as const,
+            amount: quote.fee,
+            currency: 'INR',
+          }
+        : await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
+            amount: quote.fee,
+            referenceId: `PCL_${customerId.slice(0, 6)}`,
+            idempotencyKey: scopedKey ?? `pcl_${customerId}_${Date.now()}`,
+            customerUserId: identity.userId,
+          });
     if (paymentResult.status === 'failed') {
       throw new BadRequestException('Parcel payment failed');
     }
@@ -2683,7 +2692,10 @@ export class OrdersController {
     const [cancelled] = await db.transaction(async (tx) => {
       const [updated] = await tx
         .update(deliveryJobs)
-        .set({ status: DELIVERY_JOB_STATUSES.CANCELLED })
+        .set({
+          status: DELIVERY_JOB_STATUSES.CANCELLED,
+          ...(job.paymentStatus === 'captured' ? { paymentStatus: 'refunded' } : {}),
+        })
         .where(and(eq(deliveryJobs.id, job.id), eq(deliveryJobs.status, job.status)))
         .returning();
 
@@ -2696,11 +2708,36 @@ export class OrdersController {
         status: DELIVERY_JOB_STATUSES.CANCELLED,
         latitude: job.pickupLatitude,
         longitude: job.pickupLongitude,
-        note: 'Cancelled by customer',
+        note:
+          job.paymentStatus === 'captured'
+            ? 'Cancelled by customer (payment marked refunded)'
+            : 'Cancelled by customer',
       });
 
       return [updated];
     });
+
+    if (job.partnerId) {
+      try {
+        const [partner] = await db
+          .select({ userId: mobilityPartnerProfiles.userId })
+          .from(mobilityPartnerProfiles)
+          .where(eq(mobilityPartnerProfiles.id, job.partnerId))
+          .limit(1);
+        if (partner) {
+          await this.realtime.notifyUser({
+            userId: partner.userId,
+            appId: APP_IDS.DRIVER,
+            eventType: 'parcel.cancelled',
+            title: 'Parcel Delivery Cancelled',
+            body: 'The customer cancelled this parcel delivery.',
+            payload: { deliveryJobId: job.id },
+          });
+        }
+      } catch {
+        // Post-commit notification failure must not fail parcel cancellation.
+      }
+    }
 
     return cancelled;
   }
