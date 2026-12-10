@@ -536,3 +536,95 @@ describe('Customer order cancellation (POST orders/:orderId/cancel)', () => {
     }
   });
 });
+
+describe('Refund cap inside transaction (POST orders/:orderId/refund)', () => {
+  it('caps cumulative refunds at order total and rejects double refund', async () => {
+    const merchantIdentity = {
+      userId: 'merch-user-1',
+      merchantMemberships: [
+        {
+          merchantAccountId: 'merch-1',
+          storeId: 'store-1',
+          role: 'business_owner',
+          status: 'active',
+          permissions: ['orders:refund'],
+          verificationStatus: 'approved',
+        },
+      ],
+    } as never;
+
+    const priorRefunds: Array<{ amount: string; status: string }> = [
+      { amount: '150.00', status: 'processed' },
+    ];
+
+    const fakeTx = {
+      select: () => ({
+        from: () => ({
+          where: () =>
+            Object.assign(Promise.resolve(priorRefunds), {
+              limit: async () => [{ id: 'pay-1', provider: 'mock' }],
+            }),
+        }),
+      }),
+      insert: () => ({
+        values: (vals: Record<string, unknown>) => {
+          priorRefunds.push({ amount: String(vals.amount), status: 'processed' });
+          return {
+            returning: async () => [{ id: 'ref-2', ...vals }],
+          };
+        },
+      }),
+      update: () => ({
+        set: () => ({
+          where: async () => undefined,
+        }),
+      }),
+    };
+
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [
+              {
+                id: 'ord-1',
+                merchantAccountId: 'merch-1',
+                storeId: 'store-1',
+                totalAmount: '200.00',
+              },
+            ],
+          }),
+        }),
+      }),
+      transaction: async (cb: (tx: typeof fakeTx) => Promise<unknown>) => cb(fakeTx),
+    } as never);
+
+    try {
+      const controller = new OrdersController({ notifyOrderParties: vi.fn() } as never);
+      // Trying to refund 100 when 150 of 200 is already refunded must fail
+      await expect(
+        controller.refundOrder(merchantIdentity, 'ord-1', {
+          amount: 100,
+          reason: 'Over-refund attempt',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Refunding the remaining 50 succeeds
+      const ok = await controller.refundOrder(merchantIdentity, 'ord-1', {
+        amount: 50,
+        reason: 'Remaining balance',
+      });
+      expect(ok.amount).toBe('50.00');
+
+      // Any further refund fails
+      await expect(
+        controller.refundOrder(merchantIdentity, 'ord-1', {
+          amount: 1,
+          reason: 'Double refund',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+});

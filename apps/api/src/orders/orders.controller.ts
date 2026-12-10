@@ -1734,11 +1734,29 @@ export class OrdersController {
     });
 
     const total = Number.parseFloat(order.totalAmount);
-    if (body.amount > total) {
-      throw new BadRequestException('Refund amount exceeds order total');
+    if (body.amount <= 0) {
+      throw new BadRequestException('Refund amount must be positive');
     }
 
     return db.transaction(async (tx) => {
+      const existingRefunds = await tx
+        .select({ amount: refunds.amount, status: refunds.status })
+        .from(refunds)
+        .where(eq(refunds.orderId, order.id));
+
+      const alreadyRefunded = roundMoney(
+        existingRefunds
+          .filter((r) => r.status === 'processed')
+          .reduce((sum, r) => sum + Number.parseFloat(r.amount), 0),
+      );
+      const remaining = roundMoney(Math.max(0, total - alreadyRefunded));
+
+      if (body.amount > remaining) {
+        throw new BadRequestException(
+          `Refund amount exceeds remaining refundable balance (${toMoneyString(remaining)})`,
+        );
+      }
+
       const [payment] = await tx
         .select()
         .from(orderPayments)
@@ -1757,7 +1775,7 @@ export class OrdersController {
         })
         .returning();
 
-      if (body.amount >= total) {
+      if (roundMoney(alreadyRefunded + body.amount) >= total) {
         await tx.update(orders).set({ paymentStatus: 'refunded' }).where(eq(orders.id, order.id));
       }
 
