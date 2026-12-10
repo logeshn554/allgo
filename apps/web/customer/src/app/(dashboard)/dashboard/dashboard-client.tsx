@@ -61,6 +61,18 @@ interface CustomerOrder {
   currency: string;
 }
 
+interface WebOrderDetail {
+  order: CustomerOrder & { storeId?: string; orderType?: string };
+  driver?: {
+    name: string;
+    phone?: string | null;
+    vehicleNumber?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+  } | null;
+  timeline?: Array<{ toStatus: string; createdAt: string; reason?: string | null }>;
+}
+
 interface SubscriptionRow {
   id: string;
   targetType: string;
@@ -106,19 +118,27 @@ export default function CustomerPage() {
   const [selectedStore, setSelectedStore] = useState<NearbyStore | null>(null);
   const [storeItems, setStoreItems] = useState<CatalogItemRow[]>([]);
   const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string>('');
+  const [webCart, setWebCart] = useState<Array<{ item: CatalogItemRow; quantity: number }>>([]);
+  const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<'online' | 'cod' | 'wallet'>(
+    'online',
+  );
+  const [offerCode, setOfferCode] = useState('');
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [hasMoreOrders, setHasMoreOrders] = useState(false);
+  const [trackedOrder, setTrackedOrder] = useState<WebOrderDetail | null>(null);
   const [subscriptions, setSubscriptions] = useState<SubscriptionRow[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
 
   // Ride booking state
   const [pickupAddress, setPickupAddress] = useState('');
   const [dropoffAddress, setDropoffAddress] = useState('');
-  const [dropoffCoords, setDropoffCoords] = useState<{ latitude: number; longitude: number } | null>(
-    null,
-  );
+  const [dropoffCoords, setDropoffCoords] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
   const [fareEstimates, setFareEstimates] = useState<FareEstimateResult[]>([]);
   const orderKeyRef = useRef<{ itemId: string; key: string } | null>(null);
-  const cartSyncedItemRef = useRef<string | null>(null);
   const rideKeyRef = useRef<{ categoryId: string; key: string } | null>(null);
 
   const loadData = useCallback(async () => {
@@ -129,7 +149,7 @@ export default function CustomerPage() {
       if (me.customerProfile) {
         const [addrRes, orderRes, subRes, sessRes] = await Promise.allSettled([
           customerApi.get<CustomerAddress[]>('/customers/addresses'),
-          customerApi.get<CustomerOrder[]>('/orders/mine'),
+          customerApi.get<CustomerOrder[]>('/orders/mine?limit=20&offset=0'),
           customerApi.get<SubscriptionRow[]>('/subscriptions/customer/mine'),
           customerApi.get<SessionRow[]>('/devices/sessions'),
         ]);
@@ -139,17 +159,33 @@ export default function CustomerPage() {
           subscriptions?: string;
           sessions?: string;
         } = {};
-        if (addrRes.status === 'fulfilled') setAddresses(addrRes.value);
-        else nextErrors.addresses = addrRes.reason instanceof Error ? addrRes.reason.message : 'Failed to load addresses';
+        if (addrRes.status === 'fulfilled') {
+          setAddresses(addrRes.value);
+          if (addrRes.value[0]) {
+            setSelectedAddressId((prev) => prev || addrRes.value[0].id);
+          }
+        } else {
+          nextErrors.addresses =
+            addrRes.reason instanceof Error ? addrRes.reason.message : 'Failed to load addresses';
+        }
 
-        if (orderRes.status === 'fulfilled') setOrders(orderRes.value);
-        else nextErrors.orders = orderRes.reason instanceof Error ? orderRes.reason.message : 'Failed to load orders';
+        if (orderRes.status === 'fulfilled') {
+          setOrders(orderRes.value);
+          setHasMoreOrders(orderRes.value.length === 20);
+        } else {
+          nextErrors.orders =
+            orderRes.reason instanceof Error ? orderRes.reason.message : 'Failed to load orders';
+        }
 
         if (subRes.status === 'fulfilled') setSubscriptions(subRes.value);
-        else nextErrors.subscriptions = subRes.reason instanceof Error ? subRes.reason.message : 'Failed to load subscriptions';
+        else
+          nextErrors.subscriptions =
+            subRes.reason instanceof Error ? subRes.reason.message : 'Failed to load subscriptions';
 
         if (sessRes.status === 'fulfilled') setSessions(sessRes.value);
-        else nextErrors.sessions = sessRes.reason instanceof Error ? sessRes.reason.message : 'Failed to load sessions';
+        else
+          nextErrors.sessions =
+            sessRes.reason instanceof Error ? sessRes.reason.message : 'Failed to load sessions';
 
         setSectionErrors((prev) => ({ ...prev, ...nextErrors }));
       }
@@ -205,7 +241,9 @@ export default function CustomerPage() {
     void loadNearby();
   }, [loadData, loadNearby]);
 
-  async function geocodeAddress(query: string): Promise<{ latitude: number; longitude: number } | null> {
+  async function geocodeAddress(
+    query: string,
+  ): Promise<{ latitude: number; longitude: number } | null> {
     try {
       const res = await fetch(
         `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
@@ -269,47 +307,13 @@ export default function CustomerPage() {
     setErrorMessage(null);
     setSelectedStore(store);
     try {
-      const items = await customerApi.get<CatalogItemRow[]>(`/catalog/stores/${store.storeId}/items`);
+      const items = await customerApi.get<CatalogItemRow[]>(
+        `/catalog/stores/${store.storeId}/items`,
+      );
       setStoreItems(items);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to load store catalog');
       setStoreItems([]);
-    }
-  }
-
-  async function handleAddAndCheckout(item: CatalogItemRow) {
-    setStatusMessage(null);
-    setErrorMessage(null);
-    const addr = addresses[0];
-    if (!addr) {
-      setErrorMessage('Please add a delivery address first');
-      return;
-    }
-    try {
-      if (cartSyncedItemRef.current !== item.id) {
-        await customerApi.post('/cart/items', {
-          storeId: item.storeId,
-          catalogItemId: item.id,
-          quantity: 1,
-        });
-        cartSyncedItemRef.current = item.id;
-      }
-      if (!orderKeyRef.current || orderKeyRef.current.itemId !== item.id) {
-        orderKeyRef.current = { itemId: item.id, key: `web_${crypto.randomUUID()}` };
-      }
-      const order = await customerApi.post<CustomerOrder>('/orders', {
-        storeId: item.storeId,
-        addressId: addr.id,
-        orderType: item.itemType === 'home_food' ? 'home_food' : item.itemType,
-        paymentMethod: 'online',
-        idempotencyKey: orderKeyRef.current.key,
-      });
-      orderKeyRef.current = null;
-      cartSyncedItemRef.current = null;
-      setStatusMessage(`Order ${order.orderNumber} placed!`);
-      await loadData();
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Failed to place order');
     }
   }
 
@@ -339,7 +343,9 @@ export default function CustomerPage() {
           : await geocodeAddress(pickupAddress);
       const dropoff = await geocodeAddress(dropoffAddress);
       if (!pickup || !dropoff) {
-        setErrorMessage('Could not resolve pickup or dropoff coordinates; please enter specific addresses.');
+        setErrorMessage(
+          'Could not resolve pickup or dropoff coordinates; please enter specific addresses.',
+        );
         return;
       }
       setLat(pickup.latitude);
@@ -546,11 +552,7 @@ export default function CustomerPage() {
       {errorMessage ? (
         <div className="mb-4 flex items-center justify-between rounded-xl border border-danger/30 bg-danger/10 px-4 py-2.5 text-sm text-danger">
           <span>{errorMessage}</span>
-          <button
-            type="button"
-            className="text-xs underline"
-            onClick={() => setErrorMessage(null)}
-          >
+          <button type="button" className="text-xs underline" onClick={() => setErrorMessage(null)}>
             Dismiss
           </button>
         </div>
@@ -651,12 +653,179 @@ export default function CustomerPage() {
                         {formatCurrency(item.basePrice, item.currency)}
                       </p>
                     </div>
-                    <Button size="sm" variant="primary" onPress={() => handleAddAndCheckout(item)}>
-                      Order Now
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onPress={() => {
+                        setWebCart((prev) => {
+                          if (prev.length > 0 && prev[0].item.storeId !== item.storeId) {
+                            return [{ item, quantity: 1 }];
+                          }
+                          const existing = prev.find((line) => line.item.id === item.id);
+                          if (existing) {
+                            return prev.map((line) =>
+                              line.item.id === item.id
+                                ? { ...line, quantity: line.quantity + 1 }
+                                : line,
+                            );
+                          }
+                          return [...prev, { item, quantity: 1 }];
+                        });
+                        setStatusMessage(`Added ${item.name} to cart`);
+                      }}
+                    >
+                      Add to Cart
                     </Button>
                   </div>
                 ))}
               </div>
+
+              {webCart.length > 0 ? (
+                <div className="mt-6 rounded-xl border border-border bg-background p-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-semibold text-foreground">
+                      Cart & Checkout ({webCart.reduce((s, l) => s + l.quantity, 0)} items)
+                    </h3>
+                    <Button size="sm" variant="outline" onPress={() => setWebCart([])}>
+                      Clear
+                    </Button>
+                  </div>
+                  <div className="mt-3 flex flex-col gap-2">
+                    {webCart.map((line) => (
+                      <div key={line.item.id} className="flex items-center justify-between text-sm">
+                        <span>
+                          {line.item.name} × {line.quantity}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onPress={() =>
+                              setWebCart((prev) =>
+                                prev
+                                  .map((l) =>
+                                    l.item.id === line.item.id
+                                      ? { ...l, quantity: l.quantity - 1 }
+                                      : l,
+                                  )
+                                  .filter((l) => l.quantity > 0),
+                              )
+                            }
+                          >
+                            -
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onPress={() =>
+                              setWebCart((prev) =>
+                                prev.map((l) =>
+                                  l.item.id === line.item.id
+                                    ? { ...l, quantity: l.quantity + 1 }
+                                    : l,
+                                ),
+                              )
+                            }
+                          >
+                            +
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                    <select
+                      aria-label="Delivery Address"
+                      className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+                      value={selectedAddressId}
+                      onChange={(e) => setSelectedAddressId(e.target.value)}
+                    >
+                      {addresses.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.label}: {a.addressLine1}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Payment Method"
+                      className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+                      value={checkoutPaymentMethod}
+                      onChange={(e) =>
+                        setCheckoutPaymentMethod(e.target.value as 'online' | 'cod' | 'wallet')
+                      }
+                    >
+                      <option value="online">Online</option>
+                      <option value="cod">Cash (COD)</option>
+                      <option value="wallet">Wallet</option>
+                    </select>
+                    <AppInput
+                      name="offerCode"
+                      label="Offer Code"
+                      placeholder="Promo code (optional)"
+                      value={offerCode}
+                      onChange={setOfferCode}
+                    />
+                  </div>
+                  <div className="mt-4">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onPress={async () => {
+                        setStatusMessage(null);
+                        setErrorMessage(null);
+                        const firstLine = webCart[0];
+                        if (!firstLine) return;
+                        const addrId = selectedAddressId || addresses[0]?.id;
+                        if (!addrId) {
+                          setErrorMessage('Please add a delivery address first');
+                          return;
+                        }
+                        try {
+                          for (const line of webCart) {
+                            await customerApi.post('/cart/items', {
+                              storeId: line.item.storeId,
+                              catalogItemId: line.item.id,
+                              quantity: line.quantity,
+                            });
+                          }
+                          if (
+                            !orderKeyRef.current ||
+                            orderKeyRef.current.itemId !== firstLine.item.id
+                          ) {
+                            orderKeyRef.current = {
+                              itemId: firstLine.item.id,
+                              key: `web_${crypto.randomUUID()}`,
+                            };
+                          }
+                          const created = await customerApi.post<CustomerOrder>('/orders', {
+                            storeId: firstLine.item.storeId,
+                            addressId: addrId,
+                            orderType:
+                              firstLine.item.itemType === 'home_food'
+                                ? 'home_food'
+                                : firstLine.item.itemType,
+                            paymentMethod: checkoutPaymentMethod,
+                            ...(offerCode.trim() ? { offerCode: offerCode.trim() } : {}),
+                            idempotencyKey: orderKeyRef.current.key,
+                          });
+                          orderKeyRef.current = null;
+                          setWebCart([]);
+                          setOfferCode('');
+                          setStatusMessage(`Order ${created.orderNumber} placed!`);
+                          setActiveNav('orders');
+                          await loadData();
+                        } catch (err) {
+                          setErrorMessage(
+                            err instanceof Error ? err.message : 'Failed to place order',
+                          );
+                        }
+                      }}
+                    >
+                      Place Order
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -680,8 +849,17 @@ export default function CustomerPage() {
                     size="sm"
                     variant="outline"
                     onPress={async () => {
-                      await customerApi.delete(`/subscriptions/customer/follow/${sub.id}`);
-                      await loadData();
+                      setStatusMessage(null);
+                      setErrorMessage(null);
+                      try {
+                        await customerApi.delete(`/subscriptions/customer/follow/${sub.id}`);
+                        setStatusMessage('Unsubscribed');
+                        await loadData();
+                      } catch (err) {
+                        setErrorMessage(
+                          err instanceof Error ? err.message : 'Failed to unsubscribe',
+                        );
+                      }
                     }}
                   >
                     Unsubscribe
@@ -694,27 +872,151 @@ export default function CustomerPage() {
       ) : null}
 
       {activeNav === 'orders' ? (
-        <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
-          <h2 className="text-lg font-semibold text-foreground">Your Orders</h2>
-          <div className="mt-4 divide-y divide-separator">
-            {orders.length === 0 ? (
-              <p className="py-4 text-sm text-muted">No orders yet.</p>
-            ) : (
-              orders.map((ord) => (
-                <div key={ord.id} className="flex items-center justify-between py-3">
-                  <div>
-                    <p className="text-sm font-medium text-foreground">
-                      {ord.orderNumber} · {ord.storeNameSnapshot}
-                    </p>
-                    <p className="text-xs text-muted">Status: {ord.status}</p>
+        <div className="flex flex-col gap-4">
+          <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
+            <h2 className="text-lg font-semibold text-foreground">Your Orders</h2>
+            <div className="mt-4 divide-y divide-separator">
+              {orders.length === 0 ? (
+                <p className="py-4 text-sm text-muted">No orders yet.</p>
+              ) : (
+                orders.map((ord) => (
+                  <div key={ord.id} className="flex items-center justify-between gap-3 py-3">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">
+                        {ord.orderNumber} · {ord.storeNameSnapshot}
+                      </p>
+                      <p className="text-xs text-muted">Status: {ord.status}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold tabular-nums">
+                        {formatCurrency(ord.totalAmount, ord.currency)}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onPress={async () => {
+                          setErrorMessage(null);
+                          try {
+                            const detail = await customerApi.get<WebOrderDetail>(
+                              `/orders/${ord.id}`,
+                            );
+                            setTrackedOrder(detail);
+                          } catch (err) {
+                            setErrorMessage(
+                              err instanceof Error ? err.message : 'Failed to load order details',
+                            );
+                          }
+                        }}
+                      >
+                        Track
+                      </Button>
+                      {[
+                        'created',
+                        'payment_pending',
+                        'confirmed',
+                        'merchant_accepted',
+                        'preparing',
+                      ].includes(ord.status) ? (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onPress={async () => {
+                            setStatusMessage(null);
+                            setErrorMessage(null);
+                            try {
+                              await customerApi.post(`/orders/${ord.id}/cancel`, {
+                                reason: 'Cancelled by customer',
+                              });
+                              setStatusMessage(`Order ${ord.orderNumber} cancelled`);
+                              await loadData();
+                            } catch (err) {
+                              setErrorMessage(
+                                err instanceof Error ? err.message : 'Failed to cancel order',
+                              );
+                            }
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
-                  <span className="text-sm font-semibold tabular-nums">
-                    {formatCurrency(ord.totalAmount, ord.currency)}
-                  </span>
-                </div>
-              ))
-            )}
+                ))
+              )}
+            </div>
+            {hasMoreOrders ? (
+              <div className="mt-4">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onPress={async () => {
+                    try {
+                      const more = await customerApi.get<CustomerOrder[]>(
+                        `/orders/mine?limit=20&offset=${orders.length}`,
+                      );
+                      setOrders((prev) => [...prev, ...more]);
+                      setHasMoreOrders(more.length === 20);
+                    } catch (err) {
+                      setErrorMessage(
+                        err instanceof Error ? err.message : 'Failed to load more orders',
+                      );
+                    }
+                  }}
+                >
+                  Load More
+                </Button>
+              </div>
+            ) : null}
           </div>
+
+          {trackedOrder ? (
+            <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-semibold text-foreground">
+                  Tracking {trackedOrder.order.orderNumber} ({trackedOrder.order.status})
+                </h3>
+                <Button size="sm" variant="outline" onPress={() => setTrackedOrder(null)}>
+                  Close
+                </Button>
+              </div>
+              {trackedOrder.driver ? (
+                <p className="mt-2 text-xs text-muted">
+                  Driver: {trackedOrder.driver.name}{' '}
+                  {trackedOrder.driver.latitude !== null &&
+                  trackedOrder.driver.latitude !== undefined &&
+                  trackedOrder.driver.longitude !== null &&
+                  trackedOrder.driver.longitude !== undefined
+                    ? `(${trackedOrder.driver.latitude.toFixed(4)}, ${trackedOrder.driver.longitude.toFixed(4)})`
+                    : ''}
+                </p>
+              ) : null}
+              {trackedOrder.order.status === 'payment_pending' ? (
+                <div className="mt-3">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onPress={async () => {
+                      try {
+                        await customerApi.post(`/orders/${trackedOrder.order.id}/payment/initiate`);
+                        setStatusMessage('Payment completed');
+                        const refreshed = await customerApi.get<WebOrderDetail>(
+                          `/orders/${trackedOrder.order.id}`,
+                        );
+                        setTrackedOrder(refreshed);
+                        await loadData();
+                      } catch (err) {
+                        setErrorMessage(
+                          err instanceof Error ? err.message : 'Payment initiation failed',
+                        );
+                      }
+                    }}
+                  >
+                    Complete Payment
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -805,7 +1107,9 @@ export default function CustomerPage() {
               setStatusMessage('Other sessions revoked');
               await loadData();
             } catch (err) {
-              setErrorMessage(err instanceof Error ? err.message : 'Failed to revoke other sessions');
+              setErrorMessage(
+                err instanceof Error ? err.message : 'Failed to revoke other sessions',
+              );
             }
           }}
         />
