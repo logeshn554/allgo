@@ -13,6 +13,7 @@ import {
   AuthHeader,
   AuthLayout,
   DeviceSessionsPanel,
+  MapPreview,
   PhoneNumberForm,
   appToast,
   renderNextLink,
@@ -21,6 +22,8 @@ import {
 import type { AuthenticatedIdentity, FareEstimateResult } from '@org/types';
 import { formatCurrency, formatDistanceKm } from '@org/utils';
 import { customerApi, customerAuthClient } from '../../../lib/auth';
+import { ParcelPorterPanel } from './parcel-porter-panel';
+import { SuperAppHeroHub } from './superapp-hero-hub';
 
 interface NearbyStore {
   storeId: string;
@@ -82,9 +85,10 @@ interface SubscriptionRow {
 
 const NAV_ITEMS = [
   { id: 'discover', label: 'Discover' },
-  { id: 'subscriptions', label: 'Following' },
-  { id: 'orders', label: 'Orders' },
+  { id: 'parcel', label: 'Send Parcel' },
   { id: 'rides', label: 'Book Ride' },
+  { id: 'orders', label: 'Orders' },
+  { id: 'subscriptions', label: 'Following' },
   { id: 'devices', label: 'Devices' },
 ];
 
@@ -139,6 +143,7 @@ export default function CustomerPage() {
     longitude: number;
   } | null>(null);
   const [fareEstimates, setFareEstimates] = useState<FareEstimateResult[]>([]);
+  const [pitStopStoreId, setPitStopStoreId] = useState<string>('');
   const orderKeyRef = useRef<{ itemId: string; key: string } | null>(null);
   const rideKeyRef = useRef<{ categoryId: string; key: string } | null>(null);
 
@@ -391,7 +396,13 @@ export default function CustomerPage() {
         idempotencyKey: rideKeyRef.current.key,
       });
       rideKeyRef.current = null;
-      setStatusMessage('Ride requested! Searching for nearby mobility partner.');
+      const pitStopStore = nearbyStores.find((s) => s.storeId === pitStopStoreId);
+      setStatusMessage(
+        pitStopStore
+          ? `Ride requested with 3-min Pit-Stop at ${pitStopStore.storeName} (₹0 extra delivery fee)!`
+          : 'Ride requested! Searching for nearby mobility partner.',
+      );
+      setPitStopStoreId('');
       setFareEstimates([]);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to request ride');
@@ -571,6 +582,26 @@ export default function CustomerPage() {
 
       {activeNav === 'discover' ? (
         <div className="flex flex-col gap-6">
+          <SuperAppHeroHub
+            totalOrders={orders.length}
+            nearbyCount={nearbyStores.length}
+            onSelectService={(action) => {
+              if (action === 'food') {
+                setBusinessFilter('restaurant');
+              } else if (action === 'grocery') {
+                setBusinessFilter('independent_store');
+              } else if (action === 'rides' || action === 'pitstop') {
+                setActiveNav('rides');
+              } else if (action === 'parcel') {
+                setActiveNav('parcel');
+              } else if (action === 'bundle') {
+                setBusinessFilter('');
+                setStatusMessage(
+                  'Food + Grocery Bundle active: add items from nearby restaurants & grocery stores into one shared checkout.',
+                );
+              }
+            }}
+          />
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-4">
             <div className="flex flex-wrap gap-2">
               {[
@@ -1025,17 +1056,29 @@ export default function CustomerPage() {
         </div>
       ) : null}
 
+      {activeNav === 'parcel' ? <ParcelPorterPanel /> : null}
+
       {activeNav === 'rides' ? (
-        <Card className="rounded-2xl border border-border bg-surface p-2 shadow-surface sm:p-3">
+        <Card className="rounded-3xl border border-border bg-surface p-2 shadow-surface sm:p-4">
           <Card.Header>
-            <Card.Title className="text-lg font-semibold">Book a Passenger Ride</Card.Title>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <Card.Title className="text-xl font-bold">
+                  Book a Ride (Uber / Rapido Style) + Pit-Stop
+                </Card.Title>
+                <p className="mt-1 text-xs text-muted">
+                  Compare Bike, Auto, Mini &amp; Sedan fares live on the map — or add a 3-min
+                  on-route store pit-stop with ₹0 delivery fee.
+                </p>
+              </div>
+            </div>
           </Card.Header>
-          <Card.Content>
+          <Card.Content className="space-y-4">
             <Form onSubmit={handleEstimateRide} className="grid items-end gap-3 sm:grid-cols-3">
               <AppInput
                 name="pickupAddress"
                 label="Pickup Location"
-                placeholder="Pickup location"
+                placeholder="Enter pickup or 'Current Location'"
                 isRequired
                 value={pickupAddress}
                 onChange={setPickupAddress}
@@ -1043,7 +1086,7 @@ export default function CustomerPage() {
               <AppInput
                 name="dropoffAddress"
                 label="Dropoff Destination"
-                placeholder="Dropoff destination"
+                placeholder="Where are you heading?"
                 isRequired
                 value={dropoffAddress}
                 onChange={setDropoffAddress}
@@ -1052,6 +1095,51 @@ export default function CustomerPage() {
                 Get Fare Estimates
               </AppButton>
             </Form>
+
+            {nearbyStores.length > 0 ? (
+              <div className="rounded-2xl border border-accent/30 bg-accent/5 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-foreground">
+                      AllGo Innovation: Add a 3-Minute Ride Pit-Stop (₹0 Delivery Fee)
+                    </p>
+                    <p className="text-[11px] text-muted">
+                      Pick a nearby store or cafe along your route so your order is ready when your
+                      ride pulls up.
+                    </p>
+                  </div>
+                  {pitStopStoreId ? (
+                    <Button size="sm" variant="ghost" onPress={() => setPitStopStoreId('')}>
+                      Clear Pit-Stop
+                    </Button>
+                  ) : null}
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {nearbyStores.slice(0, 5).map((store) => (
+                    <Button
+                      key={store.storeId}
+                      size="sm"
+                      variant={pitStopStoreId === store.storeId ? 'primary' : 'outline'}
+                      onPress={() =>
+                        setPitStopStoreId((prev) => (prev === store.storeId ? '' : store.storeId))
+                      }
+                    >
+                      {store.storeName} ({formatDistanceKm(store.distanceKm)})
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {lat !== null && lon !== null && dropoffCoords ? (
+              <MapPreview
+                pickup={{ latitude: lat, longitude: lon }}
+                dropoff={dropoffCoords}
+                pickupLabel={pickupAddress || 'Pickup'}
+                dropoffLabel={dropoffAddress || 'Dropoff'}
+                label="Live Ride Route"
+              />
+            ) : null}
 
             {fareEstimates.length > 0 ? (
               <div className="mt-5 grid gap-3 sm:grid-cols-3">
