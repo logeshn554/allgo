@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import type { OrderSummary } from '@org/types';
-import { AppEmptyState, OrderActionBar, OrderCard, useToast } from '@org/ui-mobile';
+import { AppEmptyState, BrandHeader, OrderActionBar, OrderCard, useLivePolling, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
 
@@ -62,6 +62,8 @@ export default function MerchantOrdersScreen() {
     void loadOrders().finally(() => setLoading(false));
   }, [loadOrders]);
 
+  useLivePolling(loadOrders, 8_000, true);
+
   const selectedOrder = orders.find((o) => o.id === selectedOrderId) ?? null;
 
   if (loading) {
@@ -87,7 +89,8 @@ export default function MerchantOrdersScreen() {
         />
       }
     >
-      <Text className="text-lg font-semibold text-foreground">Live Store Orders</Text>
+      <BrandHeader roleLabel="Merchant Partner" subtitle="LIVE INCOMING ORDERS" />
+      <Text className="text-lg font-bold text-foreground">Live Store Orders</Text>
       {selectedOrder ? (
         <OrderActionBar
           status={selectedOrder.status}

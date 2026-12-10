@@ -74,6 +74,32 @@ export class CatalogController {
       .where(and(eq(catalogItems.storeId, storeId), isNull(catalogItems.deletedAt)));
   }
 
+  @Get('items/:itemId')
+  async getItemById(@Param('itemId') itemId: string) {
+    const db = getDb();
+    const [row] = await db
+      .select({
+        id: catalogItems.id,
+        storeId: catalogItems.storeId,
+        name: catalogItems.name,
+        slug: catalogItems.slug,
+        description: catalogItems.description,
+        itemType: catalogItems.itemType,
+        basePrice: catalogItems.basePrice,
+        currency: catalogItems.currency,
+        isAvailable: catalogItems.isAvailable,
+        quantityOnHand: inventory.quantityOnHand,
+      })
+      .from(catalogItems)
+      .leftJoin(inventory, eq(inventory.catalogItemId, catalogItems.id))
+      .where(and(eq(catalogItems.id, itemId), isNull(catalogItems.deletedAt)))
+      .limit(1);
+    if (!row) {
+      throw new NotFoundException('Catalog item not found');
+    }
+    return row;
+  }
+
   @Post('items')
   @UseGuards(AuthGuard)
   @ApiBearerAuth()

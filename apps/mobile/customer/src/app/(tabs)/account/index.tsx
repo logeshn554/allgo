@@ -50,6 +50,21 @@ export default function CustomerAccountScreen() {
             onPress: () => router.push('/(tabs)/explore'),
           },
           {
+            title: 'Saved Addresses',
+            subtitle: 'Manage delivery locations',
+            onPress: () => router.push('/addresses'),
+          },
+          {
+            title: 'My Rides & Handoffs',
+            subtitle: 'Book rides or view trip history',
+            onPress: () => router.push('/rides'),
+          },
+          {
+            title: 'Notifications',
+            subtitle: 'Live order and ride updates',
+            onPress: () => router.push('/notifications'),
+          },
+          {
             title: 'Shopping Cart',
             subtitle: 'Review items ready for checkout',
             onPress: () => router.push('/(tabs)/cart'),

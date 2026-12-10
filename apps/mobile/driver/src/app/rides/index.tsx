@@ -5,6 +5,7 @@ import {
   AppEmptyState,
   BrandHeader,
   RideHandoffBanner,
+  useLivePolling,
   useToast,
 } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../lib/auth';
@@ -42,6 +43,8 @@ export default function DriverRidesScreen() {
     setLoading(true);
     void loadRides().finally(() => setLoading(false));
   }, [loadRides]);
+
+  useLivePolling(loadRides, 8_000, true);
 
   const respondHandoff = async (requestId: string, accept: boolean) => {
     setBusyId(requestId);
@@ -94,7 +97,10 @@ export default function DriverRidesScreen() {
     );
   }
 
-  const handoffOffers = requests.filter((r) => r.status === 'handoff_offered');
+  // Only show handoff offers that have an authoritative backend-issued expiration timestamp
+  const handoffOffers = requests.filter(
+    (r) => r.status === 'handoff_offered' && Boolean(r.handoffExpiresAt),
+  );
   const standardRides = requests.filter((r) => r.status !== 'handoff_offered');
 
   return (
@@ -118,7 +124,7 @@ export default function DriverRidesScreen() {
         <RideHandoffBanner
           key={offer.id}
           mode="driver"
-          expiresAt={offer.handoffExpiresAt ?? new Date(Date.now() + 180_000).toISOString()}
+          expiresAt={offer.handoffExpiresAt as string}
           dropoffLabel={offer.dropoffAddress}
           estimatedFare={offer.estimatedFare}
           isSubmitting={busyId === offer.id}

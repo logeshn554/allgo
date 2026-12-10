@@ -1,48 +1,128 @@
-import { ScrollView, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCartState } from '@org/app-core';
-import { CatalogItemCard, PriceSummary, useToast } from '@org/ui-mobile';
-import { Button } from 'heroui-native/button';
+import { Button } from 'heroui-native';
+import {
+  AppEmptyState,
+  BrandHeader,
+  CatalogItemCard,
+  PriceSummary,
+  useToast,
+} from '@org/ui-mobile';
+import { mobileCustomerApi } from '../../lib/auth';
+import { useSession } from '../../store/session';
+
+interface ProductDetailResponse {
+  id: string;
+  storeId: string;
+  name: string;
+  description?: string | null;
+  itemType: string;
+  basePrice: string | number;
+  isAvailable: boolean;
+  imageUrl?: string | null;
+}
 
 export default function ProductDetailsScreen() {
   const { productId } = useLocalSearchParams<{ productId: string }>();
   const { showToast } = useToast();
-  const { items, summary, addItem, updateQuantity } = useCartState();
+  const { cartItems, addToCart, updateCartQuantity } = useSession();
+  const [item, setItem] = useState<ProductDetailResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const item = {
-    id: productId ?? 'featured',
-    storeId: 'store-1',
-    itemType: 'product',
-    name: `Product ${productId ?? 'Featured'}`,
-    description: 'Freshly sourced and delivered to your doorstep.',
-    basePrice: 249,
-    isAvailable: true,
-  };
+  useEffect(() => {
+    if (!productId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setErrorMessage(null);
+    void mobileCustomerApi
+      .request<ProductDetailResponse>(`/catalog/items/${productId}`)
+      .then(setItem)
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : 'Unable to load product';
+        setErrorMessage(message);
+        showToast({ title: 'Product unavailable', description: message, tone: 'danger' });
+      })
+      .finally(() => setLoading(false));
+  }, [productId, showToast]);
 
-  const qty = items.find((c) => c.catalogItemId === item.id)?.quantity ?? 0;
+  if (loading) {
+    return (
+      <View className="flex-1 items-center justify-center bg-background">
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  if (!item || errorMessage) {
+    return (
+      <View className="flex-1 justify-center bg-background p-4">
+        <AppEmptyState
+          title="Product not found"
+          description={errorMessage ?? 'This item is no longer available in the catalog.'}
+          action={
+            <Button className="rounded-full" onPress={() => router.back()}>
+              <Button.Label>Go Back</Button.Label>
+            </Button>
+          }
+        />
+      </View>
+    );
+  }
+
+  const unitPrice = Number(item.basePrice) || 0;
+  const qty = cartItems.find((c) => c.id === item.id)?.quantity ?? 0;
+  const subtotal = cartItems.reduce((sum, c) => sum + c.price * c.quantity, 0);
 
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4 pb-8">
+      <BrandHeader subtitle="PRODUCT DETAILS" />
+
       <CatalogItemCard
-        item={item}
+        item={{
+          id: item.id,
+          storeId: item.storeId,
+          itemType: item.itemType,
+          name: item.name,
+          description: item.description ?? undefined,
+          basePrice: unitPrice,
+          isAvailable: item.isAvailable,
+          imageUrl: item.imageUrl ?? undefined,
+        }}
         quantityInCart={qty}
         onAdd={() => {
-          addItem({
-            id: `cart-${item.id}`,
-            catalogItemId: item.id,
-            name: item.name,
-            unitPrice: item.basePrice,
-            quantity: 1,
-          });
+          const ok = addToCart({ id: item.id, name: item.name, price: unitPrice }, item.storeId);
+          if (!ok) {
+            showToast({
+              title: 'Different store in cart',
+              description: 'Use Bundle Checkout to combine orders from multiple stores.',
+              tone: 'warning',
+            });
+            return;
+          }
           showToast({ title: 'Added to cart', description: item.name, tone: 'success' });
         }}
-        onUpdateQuantity={(_id, q) => updateQuantity(item.id, q)}
+        onUpdateQuantity={(_id, q) => updateCartQuantity(item.id, q)}
       />
 
-      {items.length > 0 ? (
+      {cartItems.length > 0 ? (
         <View className="gap-3">
-          <PriceSummary summary={summary} currency="INR" />
-          <Button onPress={() => router.push('/(tabs)/cart')}>Go to Cart</Button>
+          <PriceSummary
+            summary={{
+              subtotal,
+              deliveryFee: 0,
+              taxAmount: 0,
+              discountAmount: 0,
+              totalAmount: subtotal,
+            }}
+            currency="INR"
+          />
+          <Button className="rounded-full" onPress={() => router.push('/(tabs)/cart')}>
+            <Button.Label>Go to Cart</Button.Label>
+          </Button>
         </View>
       ) : null}
     </ScrollView>
