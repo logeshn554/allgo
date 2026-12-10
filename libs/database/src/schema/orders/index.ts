@@ -285,5 +285,8 @@ export const customerReviews = pgTable(
     comment: text('comment'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (t) => [index('customer_reviews_store_idx').on(t.storeId)],
+  (t) => [
+    index('customer_reviews_store_idx').on(t.storeId),
+    uniqueIndex('customer_reviews_order_uidx').on(t.orderId),
+  ],
 );

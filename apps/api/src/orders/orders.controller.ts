@@ -1857,18 +1857,29 @@ export class OrdersController {
 
     assertCustomerOwnership(identity, order.customerId);
 
-    const [review] = await db
-      .insert(customerReviews)
-      .values({
-        customerId: order.customerId,
-        storeId: order.storeId,
-        orderId: order.id,
-        rating: body.rating,
-        comment: body.comment ?? null,
-      })
-      .returning();
+    if (order.status !== ORDER_STATUSES.DELIVERED) {
+      throw new BadRequestException('Only delivered orders can be reviewed');
+    }
 
-    return review;
+    try {
+      const [review] = await db
+        .insert(customerReviews)
+        .values({
+          customerId: order.customerId,
+          storeId: order.storeId,
+          orderId: order.id,
+          rating: body.rating,
+          comment: body.comment ?? null,
+        })
+        .returning();
+
+      return review;
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        throw new BadRequestException('This order has already been reviewed');
+      }
+      throw err;
+    }
   }
 
   @Post('parcels/estimate')

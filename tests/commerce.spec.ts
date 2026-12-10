@@ -689,3 +689,51 @@ describe('Offer redemption limits and bundle rejection', () => {
     ).rejects.toThrow(BadRequestException);
   });
 });
+
+describe('Order reviews (POST orders/:orderId/review)', () => {
+  const customerIdentity = {
+    userId: 'user-1',
+    customerProfile: { id: 'cust-1' },
+  } as never;
+
+  it('rejects review for non-delivered order and duplicate review on unique violation', async () => {
+    let orderStatus = 'preparing';
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [
+              {
+                id: 'ord-1',
+                customerId: 'cust-1',
+                storeId: 'store-1',
+                status: orderStatus,
+              },
+            ],
+          }),
+        }),
+      }),
+      insert: () => ({
+        values: () => ({
+          returning: async () => {
+            throw Object.assign(new Error('duplicate key'), { code: '23505' });
+          },
+        }),
+      }),
+    } as never);
+
+    try {
+      const controller = new OrdersController({ notifyOrderParties: vi.fn() } as never);
+      await expect(
+        controller.reviewOrder(customerIdentity, 'ord-1', { rating: 5, comment: 'Great' }),
+      ).rejects.toThrow(BadRequestException);
+
+      orderStatus = 'delivered';
+      await expect(
+        controller.reviewOrder(customerIdentity, 'ord-1', { rating: 5, comment: 'Duplicate' }),
+      ).rejects.toThrow(BadRequestException);
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+});
