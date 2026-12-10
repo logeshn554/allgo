@@ -69,7 +69,7 @@ export default function CustomerParcelScreen() {
 
   const loadParcels = useCallback(async () => {
     try {
-      const list = await mobileCustomerApi.request<ParcelItem[]>('/orders/parcels/mine').catch(() => []);
+      const list = await mobileCustomerApi.request<ParcelItem[]>('/parcels/mine').catch(() => []);
       setParcels(list);
     } catch {
       // Non-fatal
@@ -108,7 +108,7 @@ export default function CustomerParcelScreen() {
         });
         return;
       }
-      const est = await mobileCustomerApi.request<ParcelEstimateResponse>('/orders/parcels/estimate', {
+      const est = await mobileCustomerApi.request<ParcelEstimateResponse>('/parcels/estimate', {
         method: 'POST',
         body: JSON.stringify({
           pickupLatitude: pickupCoords.lat,
@@ -161,7 +161,7 @@ export default function CustomerParcelScreen() {
       }
 
       const est = await mobileCustomerApi
-        .request<ParcelEstimateResponse>('/orders/parcels/estimate', {
+        .request<ParcelEstimateResponse>('/parcels/estimate', {
           method: 'POST',
           body: JSON.stringify({
             pickupLatitude: pickupCoords.lat,
@@ -174,7 +174,7 @@ export default function CustomerParcelScreen() {
         .catch(() => null);
       if (est) setEstimate(est);
 
-      await mobileCustomerApi.request('/orders/parcels/request', {
+      await mobileCustomerApi.request('/parcels/request', {
         method: 'POST',
         body: JSON.stringify({
           pickupAddress: pickupAddress.trim(),
@@ -395,7 +395,7 @@ export default function CustomerParcelScreen() {
                         onPress: () => {
                           setCancellingId(parcel.id);
                           void mobileCustomerApi
-                            .request(`/orders/parcels/${parcel.id}/cancel`, { method: 'POST' })
+                            .request(`/parcels/${parcel.id}/cancel`, { method: 'POST' })
                             .then(async () => {
                               showToast({ title: 'Parcel cancelled', tone: 'info' });
                               await loadParcels();

@@ -90,7 +90,7 @@ export function ParcelPorterPanel() {
 
   const loadParcels = useCallback(async () => {
     try {
-      const list = await customerApi.get<ParcelRow[]>('/orders/parcels/mine');
+      const list = await customerApi.get<ParcelRow[]>('/parcels/mine');
       setParcels(Array.isArray(list) ? list : []);
     } catch {
       // Ignore if customer has no parcels yet
@@ -130,7 +130,7 @@ export function ParcelPorterPanel() {
     }
     setEstimating(true);
     try {
-      const res = await customerApi.post<ParcelEstimateResponse>('/orders/parcels/estimate', {
+      const res = await customerApi.post<ParcelEstimateResponse>('/parcels/estimate', {
         pickupLatitude: pickupPoint.latitude,
         pickupLongitude: pickupPoint.longitude,
         dropoffLatitude: dropoffPoint.latitude,
@@ -159,7 +159,7 @@ export function ParcelPorterPanel() {
       if (!idempotencyKeyRef.current) {
         idempotencyKeyRef.current = `parcel_${crypto.randomUUID()}`;
       }
-      await customerApi.post('/orders/parcels/request', {
+      await customerApi.post('/parcels/request', {
         pickupLatitude: pickupPoint.latitude,
         pickupLongitude: pickupPoint.longitude,
         dropoffLatitude: dropoffPoint.latitude,
@@ -390,7 +390,7 @@ export function ParcelPorterPanel() {
                     variant="danger-soft"
                     onPress={async () => {
                       try {
-                        await customerApi.post(`/orders/parcels/${p.id}/cancel`, {});
+                        await customerApi.post(`/parcels/${p.id}/cancel`, {});
                         appToast.info('Parcel cancelled');
                         await loadParcels();
                       } catch (err) {
