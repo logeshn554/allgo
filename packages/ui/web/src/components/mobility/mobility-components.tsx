@@ -12,6 +12,8 @@ import type {
 } from '@org/app-core';
 import {
   DELIVERY_JOB_STATUSES,
+  detectCurrentLocation,
+  geocodeAddress,
   formatRideEstimateSummary,
   getDeliveryStatusLabel,
   getRideStatusLabel,
@@ -136,17 +138,81 @@ export function RideRequestForm({
 }: RideRequestFormProps) {
   const [pickupAddress, setPickupAddress] = useState('');
   const [dropoffAddress, setDropoffAddress] = useState('');
+  const [locating, setLocating] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const handleUseGpsPickup = async () => {
+    setLocating(true);
+    setFormError(null);
+    try {
+      const detected = await detectCurrentLocation();
+      if (!detected) {
+        setFormError('Unable to detect GPS location. Enter pickup address manually.');
+        return;
+      }
+      setPickupAddress(detected.displayName);
+      onPickupChange(
+        { latitude: detected.latitude, longitude: detected.longitude },
+        detected.displayName,
+      );
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  const handleEstimateClick = async () => {
+    setFormError(null);
+    setResolving(true);
+    try {
+      let resolvedPickup = pickup;
+      if (!resolvedPickup && pickupAddress.trim().length >= 3) {
+        const g = await geocodeAddress(pickupAddress.trim());
+        if (g) {
+          resolvedPickup = { latitude: g.latitude, longitude: g.longitude };
+          onPickupChange(resolvedPickup, g.displayName);
+        }
+      }
+      let resolvedDropoff = dropoff;
+      if (!resolvedDropoff && dropoffAddress.trim().length >= 3) {
+        const g = await geocodeAddress(dropoffAddress.trim());
+        if (g) {
+          resolvedDropoff = { latitude: g.latitude, longitude: g.longitude };
+          onDropoffChange(resolvedDropoff, g.displayName);
+        }
+      }
+      if (!resolvedPickup || !resolvedDropoff) {
+        setFormError('Enter valid pickup and dropoff addresses or use GPS.');
+        return;
+      }
+      onEstimate();
+    } finally {
+      setResolving(false);
+    }
+  };
 
   return (
     <Surface variant="default" className="space-y-4 rounded-2xl border border-border p-4">
       <div className="space-y-3">
         <div>
-          <label className="mb-1 block text-xs font-medium text-muted">Pickup</label>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label className="block text-xs font-medium text-muted">Pickup</label>
+            <AppButton
+              size="sm"
+              variant="secondary"
+              isLoading={locating}
+              loadingText="Locating..."
+              onPress={() => void handleUseGpsPickup()}
+            >
+              Use Current GPS
+            </AppButton>
+          </div>
           <Input
             value={pickupAddress}
             onChange={(e) => {
               const next = e.target.value;
               setPickupAddress(next);
+              setFormError(null);
               if (pickup) {
                 onPickupChange(pickup, next);
               }
@@ -162,6 +228,7 @@ export function RideRequestForm({
             onChange={(e) => {
               const next = e.target.value;
               setDropoffAddress(next);
+              setFormError(null);
               if (dropoff) {
                 onDropoffChange(dropoff, next);
               }
@@ -171,6 +238,8 @@ export function RideRequestForm({
           />
         </div>
       </div>
+
+      {formError ? <p className="text-xs text-danger">{formError}</p> : null}
 
       {categories.length > 0 ? (
         <div className="flex flex-wrap gap-2">
@@ -185,10 +254,10 @@ export function RideRequestForm({
       <AppButton
         variant="primary"
         className="w-full"
-        isDisabled={!pickup || !dropoff}
-        isLoading={isEstimating}
-        loadingText="Calculating fare..."
-        onPress={onEstimate}
+        isDisabled={(!pickup && pickupAddress.trim().length < 3) || (!dropoff && dropoffAddress.trim().length < 3)}
+        isLoading={isEstimating || resolving}
+        loadingText={resolving ? 'Locating addresses...' : 'Calculating fare...'}
+        onPress={() => void handleEstimateClick()}
       >
         Get Fare Estimate
       </AppButton>

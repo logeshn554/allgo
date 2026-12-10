@@ -448,13 +448,35 @@ export default function MerchantStudioPage() {
                     {s.isDiscoverable ? 'Yes' : 'Pending Admin Approval'}
                   </p>
                 </div>
-                <Button
-                  size="sm"
-                  variant={selectedStoreId === s.id ? 'primary' : 'outline'}
-                  onPress={() => setSelectedStoreId(s.id)}
-                >
-                  {selectedStoreId === s.id ? 'Selected' : 'Select'}
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant={s.isOpen ? 'danger-soft' : 'secondary'}
+                    onPress={async () => {
+                      try {
+                        await merchantApi.patch(`/merchants/stores/${s.id}/status`, {
+                          isOpen: !s.isOpen,
+                        });
+                        setStatusMessage(`${s.name} is now ${!s.isOpen ? 'Open' : 'Closed'}.`);
+                        await loadData();
+                      } catch (err) {
+                        appToast.danger(
+                          'Status update failed',
+                          err instanceof Error ? err.message : 'Unable to update store status',
+                        );
+                      }
+                    }}
+                  >
+                    {s.isOpen ? 'Close Store' : 'Open Store'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={selectedStoreId === s.id ? 'primary' : 'outline'}
+                    onPress={() => setSelectedStoreId(s.id)}
+                  >
+                    {selectedStoreId === s.id ? 'Selected' : 'Select'}
+                  </Button>
+                </div>
               </div>
             ))}
           </div>

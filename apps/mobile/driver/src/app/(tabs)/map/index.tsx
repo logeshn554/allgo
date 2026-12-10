@@ -151,7 +151,7 @@ export default function DriverMapScreen() {
               <Button
                 variant="secondary"
                 className="rounded-full"
-                onPress={() => router.push('/(tabs)/rides')}
+                onPress={() => router.push('/rides')}
               >
                 <Button.Label>Passenger Rides</Button.Label>
               </Button>

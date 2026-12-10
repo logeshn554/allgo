@@ -338,10 +338,14 @@ export default function CustomerPage() {
     setStatusMessage(null);
     setErrorMessage(null);
     try {
-      const pickup =
-        lat !== null && lon !== null
-          ? { latitude: lat, longitude: lon }
-          : await geocodeAddress(pickupAddress);
+      const trimmedPickup = pickupAddress.trim();
+      const useSavedPickup =
+        (!trimmedPickup || trimmedPickup.toLowerCase() === 'current location') &&
+        lat !== null &&
+        lon !== null;
+      const pickup = useSavedPickup
+        ? { latitude: lat, longitude: lon }
+        : await geocodeAddress(trimmedPickup);
       const dropoff = await geocodeAddress(dropoffAddress);
       if (!pickup || !dropoff) {
         setErrorMessage(

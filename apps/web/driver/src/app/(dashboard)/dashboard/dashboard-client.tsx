@@ -384,17 +384,49 @@ export default function MobilityPartnerPage() {
             Approved Capabilities: {identity.mobilityPartner.capabilities.join(', ')}
           </p>
         </div>
-        <Button
-          size="sm"
-          variant={identity.mobilityPartner.isOnline ? 'danger-soft' : 'primary'}
-          isDisabled={
-            !identity.mobilityPartner.isOnline &&
-            identity.mobilityPartner.verificationStatus !== 'approved'
-          }
-          onPress={handleToggleOnline}
-        >
-          {identity.mobilityPartner.isOnline ? 'Go Offline' : 'Go Online'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <AppButton
+            size="sm"
+            variant="secondary"
+            isLoading={locating}
+            loadingText="Updating GPS..."
+            onPress={async () => {
+              setLocating(true);
+              try {
+                const detected = await detectCurrentLocation();
+                if (!detected) {
+                  appToast.danger('GPS unavailable', 'Allow location access in your browser.');
+                  return;
+                }
+                await driverApi.post('/partners/location', {
+                  latitude: detected.latitude,
+                  longitude: detected.longitude,
+                });
+                setStatusMessage(`Live GPS updated (${detected.city || detected.displayName})`);
+              } catch (err) {
+                appToast.danger(
+                  'GPS update failed',
+                  err instanceof Error ? err.message : 'Unable to send location',
+                );
+              } finally {
+                setLocating(false);
+              }
+            }}
+          >
+            Update Live GPS
+          </AppButton>
+          <Button
+            size="sm"
+            variant={identity.mobilityPartner.isOnline ? 'danger-soft' : 'primary'}
+            isDisabled={
+              !identity.mobilityPartner.isOnline &&
+              identity.mobilityPartner.verificationStatus !== 'approved'
+            }
+            onPress={handleToggleOnline}
+          >
+            {identity.mobilityPartner.isOnline ? 'Go Offline' : 'Go Online'}
+          </Button>
+        </div>
       </div>
 
       {statusMessage ? (
