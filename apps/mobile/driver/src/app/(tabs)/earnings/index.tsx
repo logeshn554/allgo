@@ -22,6 +22,13 @@ interface PartnerPayoutRow {
   createdAt: string;
 }
 
+interface PartnerRatingRow {
+  id: string;
+  rating: number;
+  comment?: string | null;
+  createdAt?: string;
+}
+
 interface EarningsSummary {
   todayTotal?: number | string;
   weekTotal?: number | string;
@@ -35,17 +42,20 @@ export default function DriverEarningsScreen() {
   const { showToast } = useToast();
   const [earnings, setEarnings] = useState<EarningsSummary>({});
   const [payouts, setPayouts] = useState<PartnerPayoutRow[]>([]);
+  const [ratings, setRatings] = useState<PartnerRatingRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
-      const [summary, payoutList] = await Promise.all([
+      const [summary, payoutList, ratingList] = await Promise.all([
         mobileDriverApi.request<EarningsSummary>('/partners/earnings/summary'),
         mobileDriverApi.request<PartnerPayoutRow[]>('/partners/payouts').catch(() => []),
+        mobileDriverApi.request<PartnerRatingRow[]>('/partners/ratings').catch(() => []),
       ]);
       setEarnings(summary);
       setPayouts(payoutList);
+      setRatings(Array.isArray(ratingList) ? ratingList : []);
     } catch (err) {
       showToast({
         title: 'Failed to load earnings',
@@ -136,6 +146,31 @@ export default function DriverEarningsScreen() {
       ) : null}
 
       <EarningsList items={items} totalEarnings={totalEarnings} />
+
+      <View className="gap-2">
+        <View className="flex-row items-center justify-between">
+          <Text className="text-base font-semibold text-foreground">Customer Ratings</Text>
+          {ratings.length > 0 ? (
+            <Text className="text-xs font-bold text-accent">
+              {(ratings.reduce((sum, r) => sum + Number(r.rating || 0), 0) / ratings.length).toFixed(1)} ★ ({ratings.length})
+            </Text>
+          ) : null}
+        </View>
+        {ratings.length === 0 ? (
+          <Card className="rounded-2xl border border-border bg-surface p-3">
+            <Text className="text-xs text-muted">No customer ratings yet.</Text>
+          </Card>
+        ) : (
+          ratings.slice(0, 5).map((r) => (
+            <Card key={r.id} className="rounded-2xl border border-border bg-surface p-3">
+              <View className="gap-1">
+                <Text className="text-sm font-bold text-foreground">{r.rating} ★</Text>
+                {r.comment ? <Text className="text-xs text-muted">{r.comment}</Text> : null}
+              </View>
+            </Card>
+          ))
+        )}
+      </View>
     </ScrollView>
   );
 }

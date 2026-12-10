@@ -7,6 +7,8 @@ import {
   BrandHeader,
   DriverInfoCard,
   SegmentedControl,
+  detectCurrentLocation,
+  geocodeAddress,
   useLivePolling,
   useToast,
 } from '@org/ui-mobile';
@@ -43,19 +45,8 @@ const SIZE_OPTIONS: Array<{ key: ParcelSize; label: string }> = [
 ];
 
 async function geocodePlace(query: string): Promise<{ lat: number; lng: number } | null> {
-  try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
-      { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
-    );
-    if (!res.ok) return null;
-    const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
-    const lat = Number(rows[0]?.lat);
-    const lng = Number(rows[0]?.lon);
-    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
-  } catch {
-    return null;
-  }
+  const result = await geocodeAddress(query);
+  return result ? { lat: result.latitude, lng: result.longitude } : null;
 }
 
 export default function CustomerParcelScreen() {
@@ -78,7 +69,7 @@ export default function CustomerParcelScreen() {
 
   const loadParcels = useCallback(async () => {
     try {
-      const list = await mobileCustomerApi.request<ParcelItem[]>('/parcels/mine').catch(() => []);
+      const list = await mobileCustomerApi.request<ParcelItem[]>('/orders/parcels/mine').catch(() => []);
       setParcels(list);
     } catch {
       // Non-fatal
@@ -117,7 +108,7 @@ export default function CustomerParcelScreen() {
         });
         return;
       }
-      const est = await mobileCustomerApi.request<ParcelEstimateResponse>('/parcels/estimate', {
+      const est = await mobileCustomerApi.request<ParcelEstimateResponse>('/orders/parcels/estimate', {
         method: 'POST',
         body: JSON.stringify({
           pickupLatitude: pickupCoords.lat,
@@ -170,7 +161,7 @@ export default function CustomerParcelScreen() {
       }
 
       const est = await mobileCustomerApi
-        .request<ParcelEstimateResponse>('/parcels/estimate', {
+        .request<ParcelEstimateResponse>('/orders/parcels/estimate', {
           method: 'POST',
           body: JSON.stringify({
             pickupLatitude: pickupCoords.lat,
@@ -183,7 +174,7 @@ export default function CustomerParcelScreen() {
         .catch(() => null);
       if (est) setEstimate(est);
 
-      await mobileCustomerApi.request('/parcels/request', {
+      await mobileCustomerApi.request('/orders/parcels/request', {
         method: 'POST',
         body: JSON.stringify({
           pickupAddress: pickupAddress.trim(),
@@ -248,7 +239,24 @@ export default function CustomerParcelScreen() {
 
       <Card className="rounded-3xl border border-border bg-surface p-4">
         <View className="gap-3">
-          <Text className="text-base font-bold text-foreground">Send a Package</Text>
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="text-base font-bold text-foreground">Send a Package</Text>
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={async () => {
+                const loc = await detectCurrentLocation();
+                if (loc?.displayName) {
+                  setPickupAddress(loc.displayName);
+                  showToast({ title: 'Pickup GPS detected', tone: 'success' });
+                } else {
+                  showToast({ title: 'GPS unavailable', description: 'Enter pickup address manually.', tone: 'warning' });
+                }
+              }}
+            >
+              <Button.Label>Use GPS</Button.Label>
+            </Button>
+          </View>
           <Input
             value={pickupAddress}
             onChangeText={setPickupAddress}
@@ -387,7 +395,7 @@ export default function CustomerParcelScreen() {
                         onPress: () => {
                           setCancellingId(parcel.id);
                           void mobileCustomerApi
-                            .request(`/parcels/${parcel.id}/cancel`, { method: 'POST' })
+                            .request(`/orders/parcels/${parcel.id}/cancel`, { method: 'POST' })
                             .then(async () => {
                               showToast({ title: 'Parcel cancelled', tone: 'info' });
                               await loadParcels();

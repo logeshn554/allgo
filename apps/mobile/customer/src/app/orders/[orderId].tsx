@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Button } from 'heroui-native';
+import { Button, Card, Input } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
 import {
   AppEmptyState,
@@ -77,6 +77,9 @@ export default function OrderDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewSubmitted, setReviewSubmitted] = useState(false);
 
   const loadOrder = useCallback(async () => {
     if (!orderId) return;
@@ -163,7 +166,61 @@ export default function OrderDetailScreen() {
       <OrderDetailHeader order={order} />
 
       {order.driver ? (
-        <View className="gap-2">
+        {order.status === 'delivered' && !reviewSubmitted ? (
+        <Card className="rounded-3xl border border-border bg-surface p-4">
+          <View className="gap-3">
+            <Text className="text-base font-bold text-foreground">Rate Your Order</Text>
+            <View className="flex-row gap-2">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <Button
+                  key={star}
+                  size="sm"
+                  variant={reviewRating >= star ? 'primary' : 'secondary'}
+                  className="rounded-full"
+                  onPress={() => setReviewRating(star)}
+                >
+                  <Button.Label>{star}★</Button.Label>
+                </Button>
+              ))}
+            </View>
+            <Input
+              value={reviewComment}
+              onChangeText={setReviewComment}
+              placeholder="Share feedback on food, packaging, or delivery (optional)"
+            />
+            <Button
+              className="rounded-full"
+              isDisabled={actionBusy}
+              onPress={async () => {
+                setActionBusy(true);
+                try {
+                  await mobileCustomerApi.request(`/orders/${order.id}/review`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      rating: reviewRating,
+                      comment: reviewComment.trim() || undefined,
+                    }),
+                  });
+                  setReviewSubmitted(true);
+                  showToast({ title: 'Thank you for your review!', tone: 'success' });
+                } catch (err) {
+                  showToast({
+                    title: 'Review failed',
+                    description: err instanceof Error ? err.message : 'Unable to submit review',
+                    tone: 'danger',
+                  });
+                } finally {
+                  setActionBusy(false);
+                }
+              }}
+            >
+              <Button.Label>{actionBusy ? 'Submitting...' : 'Submit Review'}</Button.Label>
+            </Button>
+          </View>
+        </Card>
+      ) : null}
+
+      <View className="gap-2">
           <DriverInfoCard
             name={order.driver.name}
             vehicleLabel={vehicleLabel || 'AllGo Delivery Partner'}
