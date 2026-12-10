@@ -12,6 +12,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UnauthorizedException,
   UseGuards,
@@ -1332,17 +1333,27 @@ export class OrdersController {
   }
 
   @Get('orders/mine')
-  async listCustomerOrders(@CurrentIdentity() identity: AuthenticatedIdentity) {
+  async listCustomerOrders(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Query('limit') limitParam?: string,
+    @Query('offset') offsetParam?: string,
+  ) {
     if (!identity.customerProfile) {
       return [];
     }
+    const parsedLimit = Number.parseInt(limitParam ?? '50', 10);
+    const limit = Number.isFinite(parsedLimit) ? Math.min(50, Math.max(1, parsedLimit)) : 50;
+    const parsedOffset = Number.parseInt(offsetParam ?? '0', 10);
+    const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
+
     const db = getDb();
     const rows = await db
       .select()
       .from(orders)
       .where(eq(orders.customerId, identity.customerProfile.id))
       .orderBy(desc(orders.createdAt))
-      .limit(50);
+      .limit(limit)
+      .offset(offset);
 
     return Promise.all(
       rows.map(async (order) => {
@@ -1494,6 +1505,94 @@ export class OrdersController {
       .where(eq(orders.storeId, storeId))
       .orderBy(desc(orders.createdAt))
       .limit(50);
+  }
+
+  @Post('orders/:orderId/payment/initiate')
+  async initiateOrderPayment(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const db = getDb();
+    const env = getServerEnv();
+    const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+    assertCustomerOwnership(identity, order.customerId);
+
+    if (order.status !== ORDER_STATUSES.PAYMENT_PENDING && order.status !== ORDER_STATUSES.CREATED) {
+      throw new BadRequestException(`Payment cannot be initiated in order status "${order.status}"`);
+    }
+
+    const total = Number.parseFloat(order.totalAmount);
+    const paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
+      amount: total,
+      referenceId: order.id.slice(0, 8),
+      idempotencyKey: `pay_${order.id}_${Date.now()}`,
+      customerUserId: identity.userId,
+    });
+
+    if (paymentResult.status === 'failed') {
+      throw new BadRequestException('Payment initiation failed');
+    }
+
+    if (paymentResult.status === 'captured') {
+      await db.transaction(async (tx) => {
+        assertOrderTransition(order.status as OrderStatus, ORDER_STATUSES.CONFIRMED);
+        await tx
+          .update(orders)
+          .set({ paymentStatus: 'captured', status: ORDER_STATUSES.CONFIRMED })
+          .where(eq(orders.id, order.id));
+
+        await tx.insert(orderStatusHistory).values({
+          orderId: order.id,
+          fromStatus: order.status,
+          toStatus: ORDER_STATUSES.CONFIRMED,
+          changedByUserId: identity.userId,
+          reason: `Payment captured (${paymentResult.providerTransactionId})`,
+        });
+
+        const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, order.id));
+        for (const oi of items) {
+          if (!oi.catalogItemId) continue;
+          // oxlint-disable-next-line eslint/no-await-in-loop
+          const [inv] = await tx
+            .select()
+            .from(inventory)
+            .where(eq(inventory.catalogItemId, oi.catalogItemId))
+            .limit(1);
+          if (!inv) continue;
+          // oxlint-disable-next-line eslint/no-await-in-loop
+          await tx
+            .update(inventory)
+            .set({
+              quantityOnHand: sql`GREATEST(0, ${inventory.quantityOnHand} - ${oi.quantity})`,
+              reservedQuantity: sql`GREATEST(0, ${inventory.reservedQuantity} - ${oi.quantity})`,
+            })
+            .where(eq(inventory.id, inv.id));
+          // oxlint-disable-next-line eslint/no-await-in-loop
+          await tx.insert(inventoryMovements).values({
+            inventoryId: inv.id,
+            delta: -oi.quantity,
+            reason: 'order_deducted',
+            referenceId: order.id,
+          });
+        }
+      });
+    }
+
+    return {
+      orderId: order.id,
+      provider: paymentResult.provider,
+      providerTransactionId: paymentResult.providerTransactionId,
+      status: paymentResult.status,
+      amount: order.totalAmount,
+      currency: order.currency,
+    };
   }
 
   @Post('orders/:orderId/cancel')
