@@ -28,6 +28,7 @@ import {
   CustomerNotificationsPanel,
 } from './customer-extras-panel';
 import { ParcelPorterPanel } from './parcel-porter-panel';
+import { SmartBundlePanel } from './smart-bundle-panel';
 import { SuperAppHeroHub } from './superapp-hero-hub';
 
 interface NearbyStore {
@@ -90,6 +91,7 @@ interface SubscriptionRow {
 
 const NAV_ITEMS = [
   { id: 'discover', label: 'Discover' },
+  { id: 'bundle', label: 'Combo Bundle' },
   { id: 'parcel', label: 'Send Parcel' },
   { id: 'rides', label: 'Book Ride' },
   { id: 'orders', label: 'Orders' },
@@ -607,10 +609,7 @@ export default function CustomerPage() {
               } else if (action === 'parcel') {
                 setActiveNav('parcel');
               } else if (action === 'bundle') {
-                setBusinessFilter('');
-                setStatusMessage(
-                  'Food + Grocery Bundle active: add items from nearby restaurants & grocery stores into one shared checkout.',
-                );
+                setActiveNav('bundle');
               }
             }}
           />
@@ -1146,6 +1145,17 @@ export default function CustomerPage() {
             </div>
           ) : null}
         </div>
+      ) : null}
+
+      {activeNav === 'bundle' ? (
+        <SmartBundlePanel
+          nearbyStores={nearbyStores}
+          addresses={addresses}
+          onBundleCreated={async () => {
+            await loadData();
+            setActiveNav('orders');
+          }}
+        />
       ) : null}
 
       {activeNav === 'parcel' ? <ParcelPorterPanel /> : null}
