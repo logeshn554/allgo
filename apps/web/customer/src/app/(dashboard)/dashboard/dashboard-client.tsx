@@ -81,6 +81,7 @@ export default function CustomerPage() {
   const [loading, setLoading] = useState(true);
   const [activeNav, setActiveNav] = useState('discover');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [sectionErrors, setSectionErrors] = useState<{
     addresses?: string;
@@ -183,84 +184,121 @@ export default function CustomerPage() {
 
   async function handleOnboard(e: FormEvent) {
     e.preventDefault();
-    await customerApi.post('/customers/onboard', {
-      displayName,
-      defaultAddress: {
-        label: 'Home',
-        addressLine1,
-        city,
-        state: 'KA',
-        postalCode: '560001',
-        latitude: lat,
-        longitude: lon,
-      },
-    });
-    setStatusMessage('Welcome to AllGo!');
-    await loadData();
+    setStatusMessage(null);
+    setErrorMessage(null);
+    try {
+      await customerApi.post('/customers/onboard', {
+        displayName,
+        defaultAddress: {
+          label: 'Home',
+          addressLine1,
+          city,
+          state: 'KA',
+          postalCode: '560001',
+          latitude: lat,
+          longitude: lon,
+        },
+      });
+      setStatusMessage('Welcome to AllGo!');
+      await loadData();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to complete onboarding');
+    }
   }
 
   async function handleOpenStore(store: NearbyStore) {
+    setStatusMessage(null);
+    setErrorMessage(null);
     setSelectedStore(store);
-    const items = await customerApi.get<CatalogItemRow[]>(`/catalog/stores/${store.storeId}/items`);
-    setStoreItems(items);
+    try {
+      const items = await customerApi.get<CatalogItemRow[]>(`/catalog/stores/${store.storeId}/items`);
+      setStoreItems(items);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to load store catalog');
+      setStoreItems([]);
+    }
   }
 
   async function handleAddAndCheckout(item: CatalogItemRow) {
+    setStatusMessage(null);
+    setErrorMessage(null);
     const addr = addresses[0];
     if (!addr) {
-      setStatusMessage('Please add a delivery address first');
+      setErrorMessage('Please add a delivery address first');
       return;
     }
-    await customerApi.post('/cart/items', {
-      storeId: item.storeId,
-      catalogItemId: item.id,
-      quantity: 1,
-    });
-    const order = await customerApi.post<CustomerOrder>('/orders', {
-      storeId: item.storeId,
-      addressId: addr.id,
-      orderType: item.itemType === 'home_food' ? 'home_food' : item.itemType,
-      paymentMethod: 'online',
-      idempotencyKey: `web_${item.id}_${Date.now()}`,
-    });
-    setStatusMessage(`Order ${order.orderNumber} placed!`);
-    await loadData();
+    try {
+      await customerApi.post('/cart/items', {
+        storeId: item.storeId,
+        catalogItemId: item.id,
+        quantity: 1,
+      });
+      const order = await customerApi.post<CustomerOrder>('/orders', {
+        storeId: item.storeId,
+        addressId: addr.id,
+        orderType: item.itemType === 'home_food' ? 'home_food' : item.itemType,
+        paymentMethod: 'online',
+        idempotencyKey: `web_${item.id}_${Date.now()}`,
+      });
+      setStatusMessage(`Order ${order.orderNumber} placed!`);
+      await loadData();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to place order');
+    }
   }
 
   async function handleFollowStore(store: NearbyStore) {
-    await customerApi.post('/subscriptions/customer/follow', {
-      targetType: store.businessType === 'home_kitchen' ? 'home_kitchen' : 'store',
-      targetId: store.storeId,
-    });
-    setStatusMessage(`Subscribed to ${store.storeName}`);
-    await loadData();
+    setStatusMessage(null);
+    setErrorMessage(null);
+    try {
+      await customerApi.post('/subscriptions/customer/follow', {
+        targetType: store.businessType === 'home_kitchen' ? 'home_kitchen' : 'store',
+        targetId: store.storeId,
+      });
+      setStatusMessage(`Subscribed to ${store.storeName}`);
+      await loadData();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to follow store');
+    }
   }
 
   async function handleEstimateRide(e: FormEvent) {
     e.preventDefault();
-    const estimates = await customerApi.post<FareEstimateResult[]>('/rides/estimate', {
-      pickupLatitude: lat,
-      pickupLongitude: lon,
-      dropoffLatitude: lat + 0.03,
-      dropoffLongitude: lon + 0.03,
-    });
-    setFareEstimates(estimates);
+    setStatusMessage(null);
+    setErrorMessage(null);
+    try {
+      const estimates = await customerApi.post<FareEstimateResult[]>('/rides/estimate', {
+        pickupLatitude: lat,
+        pickupLongitude: lon,
+        dropoffLatitude: lat + 0.03,
+        dropoffLongitude: lon + 0.03,
+      });
+      setFareEstimates(estimates);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to estimate ride');
+    }
   }
 
   async function handleRequestRide(categoryId: string) {
-    await customerApi.post('/rides/request', {
-      categoryId,
-      pickupAddress,
-      pickupLatitude: lat,
-      pickupLongitude: lon,
-      dropoffAddress,
-      dropoffLatitude: lat + 0.03,
-      dropoffLongitude: lon + 0.03,
-      paymentMethod: 'cash',
-      idempotencyKey: `ride_${categoryId}_${Date.now()}`,
-    });
-    setStatusMessage('Ride requested! Searching for nearby mobility partner.');
-    setFareEstimates([]);
+    setStatusMessage(null);
+    setErrorMessage(null);
+    try {
+      await customerApi.post('/rides/request', {
+        categoryId,
+        pickupAddress,
+        pickupLatitude: lat,
+        pickupLongitude: lon,
+        dropoffAddress,
+        dropoffLatitude: lat + 0.03,
+        dropoffLongitude: lon + 0.03,
+        paymentMethod: 'cash',
+        idempotencyKey: `ride_${categoryId}_${Date.now()}`,
+      });
+      setStatusMessage('Ride requested! Searching for nearby mobility partner.');
+      setFareEstimates([]);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to request ride');
+    }
   }
 
   if (loading) {
@@ -336,6 +374,11 @@ export default function CustomerPage() {
           </Card.Header>
           <Card.Content>
             <Form onSubmit={handleOnboard} className="flex flex-col gap-3">
+              {errorMessage ? (
+                <div className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+                  {errorMessage}
+                </div>
+              ) : null}
               <AppInput
                 name="displayName"
                 label="Your Name"
@@ -384,8 +427,28 @@ export default function CustomerPage() {
       }}
     >
       {statusMessage ? (
-        <div className="mb-4 rounded-xl border border-success/30 bg-success/10 px-4 py-2.5 text-sm text-success">
-          {statusMessage}
+        <div className="mb-4 flex items-center justify-between rounded-xl border border-success/30 bg-success/10 px-4 py-2.5 text-sm text-success">
+          <span>{statusMessage}</span>
+          <button
+            type="button"
+            className="text-xs underline"
+            onClick={() => setStatusMessage(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      {errorMessage ? (
+        <div className="mb-4 flex items-center justify-between rounded-xl border border-danger/30 bg-danger/10 px-4 py-2.5 text-sm text-danger">
+          <span>{errorMessage}</span>
+          <button
+            type="button"
+            className="text-xs underline"
+            onClick={() => setErrorMessage(null)}
+          >
+            Dismiss
+          </button>
         </div>
       ) : null}
 
@@ -620,12 +683,26 @@ export default function CustomerPage() {
         <DeviceSessionsPanel
           sessions={sessions}
           onRevokeSession={async (sessionId) => {
-            await customerApi.delete(`/devices/sessions/${sessionId}`);
-            await loadData();
+            setStatusMessage(null);
+            setErrorMessage(null);
+            try {
+              await customerApi.delete(`/devices/sessions/${sessionId}`);
+              setStatusMessage('Device session revoked');
+              await loadData();
+            } catch (err) {
+              setErrorMessage(err instanceof Error ? err.message : 'Failed to revoke session');
+            }
           }}
           onRevokeOtherSessions={async () => {
-            await customerApi.post('/devices/sessions/revoke-others');
-            await loadData();
+            setStatusMessage(null);
+            setErrorMessage(null);
+            try {
+              await customerApi.post('/devices/sessions/revoke-others');
+              setStatusMessage('Other sessions revoked');
+              await loadData();
+            } catch (err) {
+              setErrorMessage(err instanceof Error ? err.message : 'Failed to revoke other sessions');
+            }
           }}
         />
       ) : null}
