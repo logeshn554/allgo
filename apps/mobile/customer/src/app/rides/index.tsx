@@ -101,6 +101,20 @@ export default function CustomerRidesScreen() {
 
     setSubmitting(true);
     try {
+      const trimmedPickup = pickupAddress.trim();
+      const resolvedPickup =
+        !deliveryJobId && trimmedPickup && trimmedPickup.toLowerCase() !== 'current location'
+          ? await geocodePlace(trimmedPickup)
+          : { lat: pickupLat, lng: pickupLng };
+      if (!resolvedPickup) {
+        showToast({
+          title: 'Pickup not found',
+          description: 'Please enter a more specific pickup address or use Current Location.',
+          tone: 'warning',
+        });
+        return;
+      }
+
       const dropoffCoords = await geocodePlace(dropoffAddress.trim());
       if (!dropoffCoords) {
         showToast({
@@ -111,19 +125,29 @@ export default function CustomerRidesScreen() {
         return;
       }
 
-      const est = await mobileCustomerApi
-        .request<{ estimatedFare?: number; distanceKm?: number }>('/rides/estimate', {
-          method: 'POST',
-          body: JSON.stringify({
-            categoryId: selectedCategoryId,
-            pickupLatitude: pickupLat,
-            pickupLongitude: pickupLng,
-            dropoffLatitude: dropoffCoords.lat,
-            dropoffLongitude: dropoffCoords.lng,
-          }),
-        })
-        .catch(() => null);
-      if (est) setRideEstimate(est);
+      const estimates = await mobileCustomerApi
+        .request<Array<{ categoryId: string; totalFare?: number; distanceKm?: number }>>(
+          '/rides/estimate',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              pickupLatitude: resolvedPickup.lat,
+              pickupLongitude: resolvedPickup.lng,
+              dropoffLatitude: dropoffCoords.lat,
+              dropoffLongitude: dropoffCoords.lng,
+            }),
+          },
+        )
+        .catch(() => []);
+      const matchedEst = Array.isArray(estimates)
+        ? estimates.find((e) => e.categoryId === selectedCategoryId) ?? estimates[0]
+        : null;
+      if (matchedEst) {
+        setRideEstimate({
+          estimatedFare: matchedEst.totalFare,
+          distanceKm: matchedEst.distanceKm,
+        });
+      }
 
       const idempotencyKey = bookingKeyRef.current;
       if (deliveryJobId) {
@@ -150,8 +174,8 @@ export default function CustomerRidesScreen() {
           body: JSON.stringify({
             categoryId: selectedCategoryId,
             pickupAddress: pickupAddress.trim() || 'Current Location',
-            pickupLatitude: pickupLat,
-            pickupLongitude: pickupLng,
+            pickupLatitude: resolvedPickup.lat,
+            pickupLongitude: resolvedPickup.lng,
             dropoffAddress: dropoffAddress.trim(),
             dropoffLatitude: dropoffCoords.lat,
             dropoffLongitude: dropoffCoords.lng,

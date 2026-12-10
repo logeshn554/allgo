@@ -94,7 +94,16 @@ export default function ProductDetailsScreen() {
         }}
         quantityInCart={qty}
         onAdd={() => {
-          const ok = addToCart({ id: item.id, name: item.name, price: unitPrice }, item.storeId);
+          const resolvedType =
+            item.itemType === 'grocery' ||
+            item.itemType === 'product' ||
+            item.itemType === 'home_food'
+              ? item.itemType
+              : 'food';
+          const ok = addToCart(
+            { id: item.id, name: item.name, price: unitPrice, itemType: resolvedType },
+            item.storeId,
+          );
           if (!ok) {
             showToast({
               title: 'Different store in cart',

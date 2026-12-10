@@ -71,7 +71,7 @@ interface RideEligibilityResponse {
 export default function OrderDetailScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
   const { showToast } = useToast();
-  const { addToCart, clearCart } = useSession();
+  const { replaceCart } = useSession();
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [handoff, setHandoff] = useState<RideEligibilityResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -276,19 +276,16 @@ export default function OrderDetailScreen() {
             variant="secondary"
             isDisabled={actionBusy}
             onPress={() => {
-              clearCart();
-              for (const item of order.items ?? []) {
-                const itemId = item.catalogItemId || item.id;
-                addToCart(
-                  {
-                    id: itemId,
-                    name: item.itemNameSnapshot || item.name || 'Item',
-                    price: Number(item.unitPrice),
-                    itemType: order.orderType === 'parcel' ? undefined : order.orderType,
-                  },
-                  order.storeId!,
-                );
-              }
+              replaceCart(
+                (order.items ?? []).map((item) => ({
+                  id: item.catalogItemId || item.id,
+                  name: item.itemNameSnapshot || item.name || 'Item',
+                  price: Number(item.unitPrice),
+                  quantity: Math.max(1, Number(item.quantity) || 1),
+                  itemType: order.orderType === 'parcel' ? undefined : order.orderType,
+                })),
+                order.storeId!,
+              );
               showToast({ title: 'Added items to cart', tone: 'success' });
               router.push('/(tabs)/cart');
             }}

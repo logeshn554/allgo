@@ -10,6 +10,8 @@ interface CustomerAddressSummary {
   label: string;
   addressLine1: string;
   city: string;
+  state?: string | null;
+  postalCode?: string | null;
   latitude: number;
   longitude: number;
   isDefault: boolean;
@@ -257,12 +259,20 @@ export default function CustomerAddressesScreen() {
                     size="sm"
                     variant="secondary"
                     onPress={async () => {
-                      await mobileCustomerApi.request(`/customers/addresses/${addr.id}`, {
-                        method: 'PATCH',
-                        body: JSON.stringify({ isDefault: true }),
-                      });
-                      showToast({ title: 'Default address updated', tone: 'success' });
-                      await loadAddresses();
+                      try {
+                        await mobileCustomerApi.request(`/customers/addresses/${addr.id}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({ isDefault: true }),
+                        });
+                        showToast({ title: 'Default address updated', tone: 'success' });
+                        await loadAddresses();
+                      } catch (err) {
+                        showToast({
+                          title: 'Update failed',
+                          description: err instanceof Error ? err.message : 'Unable to set default',
+                          tone: 'danger',
+                        });
+                      }
                     }}
                   >
                     <Button.Label>Set Default</Button.Label>
@@ -276,6 +286,8 @@ export default function CustomerAddressesScreen() {
                     setLabel(addr.label);
                     setAddressLine1(addr.addressLine1);
                     setCity(addr.city);
+                    setStateName(addr.state ?? '');
+                    setPostalCode(addr.postalCode ?? '');
                     setLatitude(String(addr.latitude));
                     setLongitude(String(addr.longitude));
                   }}
@@ -286,11 +298,20 @@ export default function CustomerAddressesScreen() {
                   size="sm"
                   variant="danger"
                   onPress={async () => {
-                    await mobileCustomerApi.request(`/customers/addresses/${addr.id}`, {
-                      method: 'DELETE',
-                    });
-                    showToast({ title: 'Address deleted', tone: 'info' });
-                    await loadAddresses();
+                    try {
+                      await mobileCustomerApi.request(`/customers/addresses/${addr.id}`, {
+                        method: 'DELETE',
+                      });
+                      if (editingId === addr.id) setEditingId(null);
+                      showToast({ title: 'Address deleted', tone: 'info' });
+                      await loadAddresses();
+                    } catch (err) {
+                      showToast({
+                        title: 'Delete failed',
+                        description: err instanceof Error ? err.message : 'Unable to delete address',
+                        tone: 'danger',
+                      });
+                    }
                   }}
                 >
                   <Button.Label>Delete</Button.Label>
