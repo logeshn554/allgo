@@ -32,7 +32,9 @@ vi.mock('@org/database', async () => {
   };
 });
 
-function makePartnerIdentity(overrides: Partial<AuthenticatedIdentity> = {}): AuthenticatedIdentity {
+function makePartnerIdentity(
+  overrides: Partial<AuthenticatedIdentity> = {},
+): AuthenticatedIdentity {
   return {
     userId: 'user-partner-1',
     email: 'partner@allgo.test',
@@ -52,7 +54,9 @@ function makePartnerIdentity(overrides: Partial<AuthenticatedIdentity> = {}): Au
   };
 }
 
-function makeCustomerIdentity(overrides: Partial<AuthenticatedIdentity> = {}): AuthenticatedIdentity {
+function makeCustomerIdentity(
+  overrides: Partial<AuthenticatedIdentity> = {},
+): AuthenticatedIdentity {
   return {
     userId: 'user-customer-1',
     email: 'customer@allgo.test',
@@ -96,23 +100,13 @@ describe('Domain helpers & validation schemas', () => {
 
   it('validates delivery and ride state transitions', () => {
     expect(
-      canTransitionDeliveryJob(
-        DELIVERY_JOB_STATUSES.PICKED_UP,
-        DELIVERY_JOB_STATUSES.DELIVERED,
-      ),
+      canTransitionDeliveryJob(DELIVERY_JOB_STATUSES.PICKED_UP, DELIVERY_JOB_STATUSES.DELIVERED),
     ).toBe(true);
     expect(
-      canTransitionDeliveryJob(
-        DELIVERY_JOB_STATUSES.ACCEPTED,
-        DELIVERY_JOB_STATUSES.DELIVERED,
-      ),
+      canTransitionDeliveryJob(DELIVERY_JOB_STATUSES.ACCEPTED, DELIVERY_JOB_STATUSES.DELIVERED),
     ).toBe(false);
-    expect(
-      canTransitionRideStatus(RIDE_STATUSES.IN_PROGRESS, RIDE_STATUSES.COMPLETED),
-    ).toBe(true);
-    expect(
-      canTransitionRideStatus(RIDE_STATUSES.COMPLETED, RIDE_STATUSES.IN_PROGRESS),
-    ).toBe(false);
+    expect(canTransitionRideStatus(RIDE_STATUSES.IN_PROGRESS, RIDE_STATUSES.COMPLETED)).toBe(true);
+    expect(canTransitionRideStatus(RIDE_STATUSES.COMPLETED, RIDE_STATUSES.IN_PROGRESS)).toBe(false);
   });
 
   it('validates mobility Zod schemas', () => {
@@ -162,9 +156,9 @@ describe('PartnersController', () => {
       },
     });
 
-    await expect(
-      controller.requestPayout(unapproved, { amount: 100 }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.requestPayout(unapproved, { amount: 100 })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
   });
 });
 
@@ -248,6 +242,19 @@ describe('RidesController', () => {
 
     await expect(
       controller.cancelRide(customer, 'req-1', { reason: 'Too late' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    mockSelectChain([
+      {
+        id: 'req-1',
+        customerId: 'customer-1',
+        status: RIDE_STATUSES.COMPLETED,
+        estimatedFare: '150.00',
+      },
+    ]);
+
+    await expect(
+      controller.cancelRide(customer, 'req-1', { reason: 'Already completed' }),
     ).rejects.toBeInstanceOf(BadRequestException);
 
     mockSelectChain([

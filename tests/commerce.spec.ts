@@ -14,6 +14,7 @@ import {
   createCatalogCategorySchema,
   createMenuSchema,
   createOfferSchema,
+  createOrderSchema,
   createProductVariantSchema,
   createPromotionSchema,
   createRefundSchema,
@@ -43,6 +44,24 @@ describe('Commerce validation schemas', () => {
       notes: 'No onions',
     });
     expect(() => updateCartItemSchema.parse({ quantity: 0 })).toThrow();
+  });
+
+  it('rejects invalid-enum checkout payloads (orderType delivery / paymentMethod upi)', () => {
+    const validBase = {
+      storeId: '550e8400-e29b-41d4-a716-446655440000',
+      addressId: '550e8400-e29b-41d4-a716-446655440001',
+      idempotencyKey: 'checkout-key-123456',
+    };
+    expect(() =>
+      createOrderSchema.parse({ ...validBase, orderType: 'delivery', paymentMethod: 'online' }),
+    ).toThrow();
+    expect(() =>
+      createOrderSchema.parse({ ...validBase, orderType: 'food', paymentMethod: 'upi' }),
+    ).toThrow();
+    expect(
+      createOrderSchema.parse({ ...validBase, orderType: 'food', paymentMethod: 'online' })
+        .paymentMethod,
+    ).toBe('online');
   });
 
   it('validates refund creation', () => {
