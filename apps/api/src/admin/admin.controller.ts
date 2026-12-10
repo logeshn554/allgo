@@ -601,7 +601,8 @@ export class AdminController {
       .select()
       .from(session)
       .where(eq(session.userId, userId))
-      .orderBy(desc(session.createdAt));
+      .orderBy(desc(session.createdAt))
+      .limit(100);
   }
 
   @Delete('users/:userId/sessions/:sessionId')

@@ -1032,7 +1032,8 @@ export class RidesController {
           eq(partnerLocationUpdates.activeJobId, trip.id),
         ),
       )
-      .orderBy(asc(partnerLocationUpdates.recordedAt));
+      .orderBy(asc(partnerLocationUpdates.recordedAt))
+      .limit(500);
 
     const trackedDistanceKm = calculateTrackedDistanceKm(locationPoints);
     const actualDistanceKm =

@@ -27,7 +27,12 @@
     "sync": "nx sync",
     "sync:check": "nx sync:check",
     "check": "pnpm format:check && pnpm sync:check && pnpm lint && pnpm typecheck",
-    "graph": "nx graph"
+    "graph": "nx graph",
+    "start:api:prod": "NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' node apps/api/dist/main.js",
+    "start:web:admin:prod": "NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' PORT=3100 node apps/web/admin/.next/standalone/apps/web/admin/server.js",
+    "start:web:customer:prod": "NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' PORT=3101 node apps/web/customer/.next/standalone/apps/web/customer/server.js",
+    "start:web:merchant:prod": "NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' PORT=3102 node apps/web/merchant/.next/standalone/apps/web/merchant/server.js",
+    "start:web:driver:prod": "NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' PORT=3103 node apps/web/driver/.next/standalone/apps/web/driver/server.js"
   },
   "private": true,
   "devDependencies": {

@@ -2,7 +2,6 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { getAuthServer } from '@org/auth';
 import { buildCorsConfig, getServerEnv } from '@org/env';
 import { toNodeHandler } from 'better-auth/node';
@@ -67,6 +66,7 @@ async function bootstrap() {
   app.useGlobalInterceptors(new ResponseEnvelopeInterceptor());
 
   if (env.SWAGGER_ENABLED) {
+    const { DocumentBuilder, SwaggerModule } = await import('@nestjs/swagger');
     const swaggerConfig = new DocumentBuilder()
       .setTitle('AllGo API')
       .setDescription('Unified Commerce, Home Kitchen & Mobility Super-App API')

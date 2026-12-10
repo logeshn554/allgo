@@ -62,7 +62,8 @@ export class DevicesController {
       .leftJoin(deviceSessions, eq(deviceSessions.sessionId, session.id))
       .leftJoin(userDevices, eq(userDevices.id, deviceSessions.deviceId))
       .where(eq(session.userId, identity.userId))
-      .orderBy(desc(session.createdAt));
+      .orderBy(desc(session.createdAt))
+      .limit(100);
 
     return rows.map((r) => ({
       sessionId: r.sessionId,
