@@ -23,7 +23,7 @@ export interface ResolveBootRouteOptions {
 }
 
 export interface BootRouteResult {
-  target: IdentityRouteState;
+  target: IdentityRouteState | 'retry';
   identity: AuthenticatedIdentity | null;
   crashRecoveryRoute: string | null;
 }
@@ -53,9 +53,17 @@ export async function resolveBootRoute(
       : null;
 
     return { target, identity, crashRecoveryRoute };
-  } catch {
-    await options.authClient.clearToken();
-    return { target: 'login', identity: null, crashRecoveryRoute: null };
+  } catch (err) {
+    const status =
+      typeof err === 'object' && err !== null
+        ? ((err as { statusCode?: number; status?: number }).statusCode ??
+            (err as { status?: number }).status)
+        : undefined;
+    if (status === 401 || status === 403) {
+      await options.authClient.clearToken();
+      return { target: 'login', identity: null, crashRecoveryRoute: null };
+    }
+    return { target: 'retry', identity: null, crashRecoveryRoute: null };
   }
 }
 
