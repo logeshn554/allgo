@@ -197,6 +197,33 @@ export default function DriverRidesScreen() {
             </Text>
             {!tripStarted ? (
               <>
+                <Button
+                  variant="secondary"
+                  className="rounded-full"
+                  isDisabled={busyId === activeTripId}
+                  onPress={() => {
+                    void (async () => {
+                      if (!activeTripId) return;
+                      setBusyId(activeTripId);
+                      try {
+                        await mobileDriverApi.request(`/rides/trips/${activeTripId}/arrived`, {
+                          method: 'POST',
+                        });
+                        showToast({ title: 'Customer notified you have arrived', tone: 'success' });
+                      } catch (err) {
+                        showToast({
+                          title: 'Could not notify arrival',
+                          description: err instanceof Error ? err.message : 'Unable to update',
+                          tone: 'danger',
+                        });
+                      } finally {
+                        setBusyId(null);
+                      }
+                    })();
+                  }}
+                >
+                  <Button.Label>Arrived at Pickup</Button.Label>
+                </Button>
                 <Input
                   value={startPin}
                   onChangeText={setStartPin}

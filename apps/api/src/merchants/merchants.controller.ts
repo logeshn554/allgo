@@ -5,6 +5,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  Patch,
   Post,
   Put,
   UseGuards,
@@ -51,6 +52,7 @@ import {
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { RealtimeService } from '../notifications/realtime.service';
 
 @ApiTags('Merchants')
 @ApiBearerAuth()
@@ -58,6 +60,8 @@ import { ZodValidationPipe } from '../common/zod-validation.pipe';
 @Controller('merchants')
 @UseGuards(AuthGuard)
 export class MerchantsController {
+  constructor(private readonly realtime: RealtimeService) {}
+
   @Get('mine')
   getMyMerchants(@CurrentIdentity() identity: AuthenticatedIdentity) {
     return identity.merchantMemberships;
@@ -464,5 +468,40 @@ export class MerchantsController {
       })
       .returning();
     return content;
+  }
+
+  @Patch('stores/:storeId/status')
+  async toggleStoreStatus(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('storeId') storeId: string,
+    @Body(new ZodValidationPipe(z.object({ isOpen: z.boolean() })))
+    body: { isOpen: boolean },
+  ) {
+    const db = getDb();
+    const [store] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+    assertMerchantAccess(identity, store.merchantAccountId, 'store:manage', {
+      storeId: store.id,
+      brandId: store.brandId,
+    });
+
+    const [updated] = await db
+      .update(stores)
+      .set({ isOpen: body.isOpen })
+      .where(eq(stores.id, storeId))
+      .returning();
+
+    this.realtime.emitToUser({
+      userId: identity.userId,
+      appId: APP_IDS.MERCHANT,
+      eventType: 'store.status_changed',
+      title: updated.isOpen ? 'Store Opened' : 'Store Closed',
+      body: `${updated.name} is now ${updated.isOpen ? 'open' : 'closed'} for orders.`,
+      payload: { storeId: updated.id, isOpen: updated.isOpen },
+    });
+
+    return updated;
   }
 }

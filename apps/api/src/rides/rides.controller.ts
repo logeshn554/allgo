@@ -1015,11 +1015,58 @@ export class RidesController {
       return [];
     }
     const db = getDb();
-    return db
+    const rows = await db
       .select()
       .from(rideRequests)
       .where(eq(rideRequests.customerId, identity.customerProfile.id))
       .orderBy(desc(rideRequests.createdAt))
       .limit(30);
+
+    return Promise.all(
+      rows.map(async (reqRow) => {
+        const [trip] = await db
+          .select()
+          .from(rideTrips)
+          .where(eq(rideTrips.rideRequestId, reqRow.id))
+          .limit(1);
+
+        let driver: {
+          name: string;
+          latitude: number | null;
+          longitude: number | null;
+        } | null = null;
+
+        if (trip?.partnerId) {
+          const [partner] = await db
+            .select({
+              name: mobilityPartnerProfiles.fullName,
+              latitude: partnerAvailability.currentLatitude,
+              longitude: partnerAvailability.currentLongitude,
+            })
+            .from(mobilityPartnerProfiles)
+            .leftJoin(
+              partnerAvailability,
+              eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id),
+            )
+            .where(eq(mobilityPartnerProfiles.id, trip.partnerId))
+            .limit(1);
+          if (partner) {
+            driver = {
+              name: partner.name,
+              latitude: partner.latitude ?? null,
+              longitude: partner.longitude ?? null,
+            };
+          }
+        }
+
+        return {
+          ...reqRow,
+          tripId: trip?.id ?? null,
+          startPin: trip?.startPin ?? null,
+          finalFare: trip?.finalFare ?? null,
+          driver,
+        };
+      }),
+    );
   }
 }

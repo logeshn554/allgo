@@ -6,8 +6,10 @@ import type { RideTripSummary } from '@org/types';
 import {
   AppEmptyState,
   BrandHeader,
+  DriverInfoCard,
   SosButton,
   TripStatusCard,
+  useLivePolling,
   useToast,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../lib/auth';
@@ -60,6 +62,8 @@ export default function CustomerRidesScreen() {
     setLoading(true);
     void loadData().finally(() => setLoading(false));
   }, [loadData]);
+
+  useLivePolling(loadData, 6_000, true);
 
   const handleBookRide = async () => {
     if (!selectedCategoryId || dropoffAddress.trim().length < 3) {
@@ -207,6 +211,26 @@ export default function CustomerRidesScreen() {
         <View className="gap-3">
           <Text className="text-base font-bold text-foreground">Active Ride</Text>
           <TripStatusCard trip={activeTrip} />
+          {(activeTrip as unknown as { startPin?: string | null }).startPin ? (
+            <View className="flex-row items-center justify-between rounded-3xl border border-accent/25 bg-accent/10 px-4 py-3">
+              <Text className="text-xs font-bold text-foreground uppercase">
+                Share Ride Start PIN
+              </Text>
+              <Text className="text-lg font-extrabold tracking-widest text-accent">
+                {(activeTrip as unknown as { startPin: string }).startPin}
+              </Text>
+            </View>
+          ) : null}
+          {(activeTrip as unknown as { driver?: { name: string; latitude?: number | null; longitude?: number | null } | null }).driver ? (
+            <DriverInfoCard
+              name={(activeTrip as unknown as { driver: { name: string } }).driver.name}
+              vehicleLabel={
+                (activeTrip as unknown as { driver: { latitude?: number | null; longitude?: number | null } }).driver.latitude != null
+                  ? `Live GPS: ${(activeTrip as unknown as { driver: { latitude: number } }).driver.latitude.toFixed(4)}, ${(activeTrip as unknown as { driver: { longitude: number } }).driver.longitude.toFixed(4)}`
+                  : 'AllGo Ride Partner'
+              }
+            />
+          ) : null}
           <SosButton
             onPress={() => { void (async () => {
               await mobileCustomerApi.request(`/rides/trips/${activeTrip.id}/safety-event`, {

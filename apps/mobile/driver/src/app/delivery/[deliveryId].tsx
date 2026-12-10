@@ -175,31 +175,113 @@ export default function DeliveryDetailScreen() {
 
       {!pickedUp && stops.length === 0 ? (
         <View className="gap-3">
-          <DeliveryActionBar
-            primaryLabel="Confirm Pickup"
-            isSubmitting={submitting}
-            onPrimary={async () => {
-              if (!deliveryId) return;
-              setSubmitting(true);
-              try {
-                await mobileDriverApi.request(`/partners/deliveries/${deliveryId}/pickup`, {
-                  method: 'POST',
-                });
-                showToast({ title: 'Pickup confirmed', tone: 'success' });
-                await loadDelivery();
-              } catch (err) {
-                showToast({
-                  title: 'Pickup failed',
-                  description: err instanceof Error ? err.message : 'Unable to confirm pickup',
-                  tone: 'danger',
-                });
-              } finally {
-                setSubmitting(false);
-              }
-            }}
-          />
+          {job?.status === 'accepted' ? (
+            <View className="gap-3">
+              <DeliveryActionBar
+                primaryLabel="Arrived at Store"
+                isSubmitting={submitting}
+                onPrimary={async () => {
+                  if (!deliveryId) return;
+                  setSubmitting(true);
+                  try {
+                    await mobileDriverApi.request(
+                      `/partners/deliveries/${deliveryId}/arrived-at-merchant`,
+                      { method: 'POST' },
+                    );
+                    showToast({
+                      title: 'Customer & merchant notified of arrival',
+                      tone: 'success',
+                    });
+                    await loadDelivery();
+                  } catch (err) {
+                    showToast({
+                      title: 'Update failed',
+                      description: err instanceof Error ? err.message : 'Unable to update status',
+                      tone: 'danger',
+                    });
+                  } finally {
+                    setSubmitting(false);
+                  }
+                }}
+              />
+              <DeliveryActionBar
+                primaryLabel="Confirm Pickup"
+                isSubmitting={submitting}
+                onPrimary={async () => {
+                  if (!deliveryId) return;
+                  setSubmitting(true);
+                  try {
+                    await mobileDriverApi.request(`/partners/deliveries/${deliveryId}/pickup`, {
+                      method: 'POST',
+                    });
+                    showToast({ title: 'Pickup confirmed', tone: 'success' });
+                    await loadDelivery();
+                  } catch (err) {
+                    showToast({
+                      title: 'Pickup failed',
+                      description: err instanceof Error ? err.message : 'Unable to confirm pickup',
+                      tone: 'danger',
+                    });
+                  } finally {
+                    setSubmitting(false);
+                  }
+                }}
+              />
+            </View>
+          ) : (
+            <DeliveryActionBar
+              primaryLabel="Confirm Pickup"
+              isSubmitting={submitting}
+              onPrimary={async () => {
+                if (!deliveryId) return;
+                setSubmitting(true);
+                try {
+                  await mobileDriverApi.request(`/partners/deliveries/${deliveryId}/pickup`, {
+                    method: 'POST',
+                  });
+                  showToast({ title: 'Pickup confirmed', tone: 'success' });
+                  await loadDelivery();
+                } catch (err) {
+                  showToast({
+                    title: 'Pickup failed',
+                    description: err instanceof Error ? err.message : 'Unable to confirm pickup',
+                    tone: 'danger',
+                  });
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+            />
+          )}
         </View>
       ) : pickedUp ? (
+        <View className="gap-3">
+          {job?.status === 'picked_up' ? (
+            <DeliveryActionBar
+              primaryLabel="Arrived at Customer"
+              isSubmitting={submitting}
+              onPrimary={async () => {
+                if (!deliveryId) return;
+                setSubmitting(true);
+                try {
+                  await mobileDriverApi.request(
+                    `/partners/deliveries/${deliveryId}/arrived-at-customer`,
+                    { method: 'POST' },
+                  );
+                  showToast({ title: 'Customer notified of arrival', tone: 'success' });
+                  await loadDelivery();
+                } catch (err) {
+                  showToast({
+                    title: 'Update failed',
+                    description: err instanceof Error ? err.message : 'Unable to update status',
+                    tone: 'danger',
+                  });
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+            />
+          ) : null}
         <ProofOfDeliveryForm
           isSubmitting={submitting}
           onSubmit={async (values) => {
@@ -227,6 +309,7 @@ export default function DeliveryDetailScreen() {
             }
           }}
         />
+        </View>
       ) : null}
     </ScrollView>
   );

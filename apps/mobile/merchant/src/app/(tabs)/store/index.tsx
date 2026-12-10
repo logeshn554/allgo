@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, ScrollView, Switch, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card } from 'heroui-native';
 import type { VerificationStatus } from '@org/constants';
@@ -20,6 +20,7 @@ interface MerchantStoreRecord {
   city?: string;
   postalCode?: string;
   isActive?: boolean;
+  isOpen?: boolean;
 }
 
 interface MerchantAccountRecord {
@@ -134,22 +135,61 @@ export default function MerchantStoreScreen() {
           }
         />
       ) : (
-        stores.map((store) => (
-          <Card key={store.id} className="rounded-3xl border border-border bg-surface p-4">
-            <View className="gap-1.5">
-              <Text className="text-base font-bold text-foreground">{store.name}</Text>
-              {store.businessType ? (
-                <Text className="text-xs font-semibold uppercase text-accent">
-                  {store.businessType.replace(/_/g, ' ')}
-                </Text>
-              ) : null}
-              <Text className="text-xs text-muted">
-                {[store.addressLine1, store.city, store.postalCode].filter(Boolean).join(', ') ||
-                  'Address not set'}
-              </Text>
-            </View>
-          </Card>
-        ))
+        stores.map((store) => {
+          const isOpen = store.isOpen ?? true;
+          return (
+            <Card key={store.id} className="rounded-3xl border border-border bg-surface p-4">
+              <View className="flex-row items-center justify-between gap-3">
+                <View className="flex-1 gap-1.5">
+                  <Text className="text-base font-bold text-foreground">{store.name}</Text>
+                  {store.businessType ? (
+                    <Text className="text-xs font-semibold uppercase text-accent">
+                      {store.businessType.replace(/_/g, ' ')}
+                    </Text>
+                  ) : null}
+                  <Text className="text-xs text-muted">
+                    {[store.addressLine1, store.city, store.postalCode].filter(Boolean).join(', ') ||
+                      'Address not set'}
+                  </Text>
+                </View>
+                <View className="items-end gap-1">
+                  <Switch
+                    value={isOpen}
+                    trackColor={{ false: '#E8E3FA', true: '#5B33F6' }}
+                    thumbColor="#FFFFFF"
+                    onValueChange={async (next) => {
+                      setStores((prev) =>
+                        prev.map((s) => (s.id === store.id ? { ...s, isOpen: next } : s)),
+                      );
+                      try {
+                        await mobileMerchantApi.request(`/merchants/stores/${store.id}/status`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({ isOpen: next }),
+                        });
+                        showToast({
+                          title: next ? 'Store is now Open' : 'Store is now Closed',
+                          tone: 'success',
+                        });
+                      } catch (err) {
+                        setStores((prev) =>
+                          prev.map((s) => (s.id === store.id ? { ...s, isOpen: !next } : s)),
+                        );
+                        showToast({
+                          title: 'Status update failed',
+                          description: err instanceof Error ? err.message : 'Unable to update store',
+                          tone: 'danger',
+                        });
+                      }
+                    }}
+                  />
+                  <Text className="text-[11px] font-semibold text-muted">
+                    {isOpen ? 'Open' : 'Closed'}
+                  </Text>
+                </View>
+              </View>
+            </Card>
+          );
+        })
       )}
 
       <View className="flex-row gap-2">
