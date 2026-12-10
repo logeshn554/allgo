@@ -61,8 +61,9 @@ interface CustomerOrder {
   currency: string;
 }
 
-interface WebOrderDetail {
-  order: CustomerOrder & { storeId?: string; orderType?: string };
+interface WebOrderDetail extends CustomerOrder {
+  storeId?: string;
+  orderType?: string;
   driver?: {
     name: string;
     phone?: string | null;
@@ -973,7 +974,7 @@ export default function CustomerPage() {
             <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-semibold text-foreground">
-                  Tracking {trackedOrder.order.orderNumber} ({trackedOrder.order.status})
+                  Tracking {trackedOrder.orderNumber} ({trackedOrder.status})
                 </h3>
                 <Button size="sm" variant="outline" onPress={() => setTrackedOrder(null)}>
                   Close
@@ -990,17 +991,17 @@ export default function CustomerPage() {
                     : ''}
                 </p>
               ) : null}
-              {trackedOrder.order.status === 'payment_pending' ? (
+              {trackedOrder.status === 'payment_pending' ? (
                 <div className="mt-3">
                   <Button
                     size="sm"
                     variant="primary"
                     onPress={async () => {
                       try {
-                        await customerApi.post(`/orders/${trackedOrder.order.id}/payment/initiate`);
+                        await customerApi.post(`/orders/${trackedOrder.id}/payment/initiate`);
                         setStatusMessage('Payment completed');
                         const refreshed = await customerApi.get<WebOrderDetail>(
-                          `/orders/${trackedOrder.order.id}`,
+                          `/orders/${trackedOrder.id}`,
                         );
                         setTrackedOrder(refreshed);
                         await loadData();
