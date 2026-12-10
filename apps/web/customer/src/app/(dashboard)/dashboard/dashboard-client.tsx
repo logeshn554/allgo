@@ -152,6 +152,9 @@ export default function CustomerPage() {
   const [fareEstimates, setFareEstimates] = useState<FareEstimateResult[]>([]);
   const [pitStopStoreId, setPitStopStoreId] = useState<string>('');
   const [ridesRefreshTick, setRidesRefreshTick] = useState(0);
+  const [reviewOrderId, setReviewOrderId] = useState<string | null>(null);
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewComment, setReviewComment] = useState<string>('');
   const orderKeyRef = useRef<{ itemId: string; key: string } | null>(null);
   const rideKeyRef = useRef<{ categoryId: string; key: string } | null>(null);
 
@@ -955,6 +958,33 @@ export default function CustomerPage() {
                       >
                         Track
                       </Button>
+                      {ord.status === 'delivered' ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onPress={() => {
+                            setReviewOrderId(ord.id);
+                            setReviewRating(5);
+                            setReviewComment('');
+                          }}
+                        >
+                          Rate ★
+                        </Button>
+                      ) : null}
+                      {['out_for_delivery', 'picked_up'].includes(ord.status) ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onPress={() => {
+                            setActiveNav('rides');
+                            setStatusMessage(
+                              'Delivery + Ride Handoff: Enter your destination to request a ride with your arriving delivery partner.',
+                            );
+                          }}
+                        >
+                          Ride Handoff
+                        </Button>
+                      ) : null}
                       {[
                         'created',
                         'payment_pending',
@@ -1013,6 +1043,59 @@ export default function CustomerPage() {
               </div>
             ) : null}
           </div>
+
+          {reviewOrderId ? (
+            <div className="rounded-2xl border border-accent/40 bg-surface p-5 shadow-surface">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-base font-semibold text-foreground">Rate Your Delivered Order</h3>
+                <Button size="sm" variant="ghost" onPress={() => setReviewOrderId(null)}>
+                  Close
+                </Button>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <Button
+                    key={star}
+                    size="sm"
+                    variant={reviewRating === star ? 'primary' : 'outline'}
+                    onPress={() => setReviewRating(star)}
+                  >
+                    {star} ★
+                  </Button>
+                ))}
+              </div>
+              <div className="mt-3 flex flex-wrap items-end gap-3">
+                <div className="min-w-[220px] flex-1">
+                  <AppInput
+                    name="reviewComment"
+                    label="Feedback (Optional)"
+                    placeholder="How was the food, packaging, and delivery?"
+                    value={reviewComment}
+                    onChange={setReviewComment}
+                  />
+                </div>
+                <AppButton
+                  variant="primary"
+                  onPress={async () => {
+                    try {
+                      await customerApi.post(`/orders/${reviewOrderId}/review`, {
+                        rating: reviewRating,
+                        comment: reviewComment.trim() || undefined,
+                      });
+                      setStatusMessage('Thank you! Your order review has been submitted.');
+                      setReviewOrderId(null);
+                    } catch (err) {
+                      setErrorMessage(
+                        err instanceof Error ? err.message : 'Unable to submit review',
+                      );
+                    }
+                  }}
+                >
+                  Submit Review
+                </AppButton>
+              </div>
+            </div>
+          ) : null}
 
           {trackedOrder ? (
             <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">

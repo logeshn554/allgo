@@ -24,6 +24,7 @@ import {
 import type { AuthenticatedIdentity, SubscriptionPlanSummary } from '@org/types';
 import { formatCurrency } from '@org/utils';
 import { merchantApi, merchantAuthClient } from '../../../lib/auth';
+import { MerchantBranchPanel } from './merchant-branch-panel';
 import { MerchantOffersPanel } from './merchant-offers-panel';
 
 interface StoreRow {
@@ -437,7 +438,8 @@ export default function MerchantStudioPage() {
       ) : null}
 
       {activeNav === 'overview' ? (
-        <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
           <h2 className="text-lg font-semibold text-foreground">Your Stores & Branches</h2>
           <div className="mt-4 divide-y divide-separator">
             {stores.map((s) => (
@@ -481,6 +483,11 @@ export default function MerchantStudioPage() {
               </div>
             ))}
           </div>
+          </div>
+          <MerchantBranchPanel
+            merchantAccountId={activeMembership.merchantAccountId}
+            onCreated={loadData}
+          />
         </div>
       ) : null}
 
