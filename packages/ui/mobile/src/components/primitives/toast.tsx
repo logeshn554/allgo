@@ -34,7 +34,7 @@ export function ToastHost({ children }: { children: ReactNode }) {
       <View className="flex-1">
         {children}
         {toasts.length > 0 ? (
-          <View className="absolute right-4 bottom-8 left-4 gap-2">
+          <View pointerEvents="box-none" className="absolute right-4 bottom-8 left-4 gap-2">
             {toasts.map((t) => (
               <Pressable
                 key={t.id}

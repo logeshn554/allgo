@@ -1,4 +1,4 @@
-import type { AuthStorage } from './client.js';
+import type { AuthStorage } from './client';
 
 export interface NativeSecureStoreModule {
   getItemAsync(key: string): Promise<string | null>;

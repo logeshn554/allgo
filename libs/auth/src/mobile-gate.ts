@@ -3,7 +3,7 @@ import {
   resolveIdentityRoute,
   type IdentityRouteState,
   type MobileAppId,
-} from './client.js';
+} from './client';
 
 export interface MobileAuthGateClient {
   getToken(): Promise<string | null>;

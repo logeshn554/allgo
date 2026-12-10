@@ -91,7 +91,7 @@ export default function CustomerAccountScreen() {
               await mobileCustomerApi.request(`/devices/sessions/${sessionId}`, {
                 method: 'DELETE',
               });
-              setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+              setSessions((prev) => prev.filter((s) => (s.sessionId || s.id) !== sessionId));
               showToast({ title: 'Session Revoked', tone: 'info' });
             } catch (err) {
               showToast({

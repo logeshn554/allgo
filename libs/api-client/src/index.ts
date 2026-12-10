@@ -45,7 +45,7 @@ export function createApiClient(config: ApiClientConfig) {
     const response = await fetch(`${baseUrl}/api${path}`, {
       ...init,
       headers,
-      credentials: 'include',
+      credentials: config.getToken ? 'omit' : 'include',
     });
 
     const json = (await response.json()) as ApiResponse<T>;

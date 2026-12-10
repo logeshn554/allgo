@@ -123,6 +123,98 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
     await storage.removeItem(tokenKey);
   }
 
+  const baseUrl = options.baseURL.replace(/\/+$/, '');
+
+  async function directAuthRequest<T>(
+    path: string,
+    body?: Record<string, unknown>,
+  ): Promise<{ data: T | null; error: { message: string; status?: number } | null }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const token = await getToken();
+      const deviceId = getDeviceId();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'x-app-id': options.appId,
+      };
+      if (options.appVersion) headers['x-app-version'] = options.appVersion;
+      if (deviceId) headers['x-device-id'] = deviceId;
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      const res = await fetch(`${baseUrl}/api/auth${path}`, {
+        method: 'POST',
+        headers,
+        body: body ? JSON.stringify(body) : '{}',
+        credentials: 'omit',
+        signal: controller.signal,
+      });
+
+      const text = await res.text();
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+      } catch {
+        parsed = null;
+      }
+
+      if (!res.ok) {
+        const msg =
+          (typeof parsed?.message === 'string' && parsed.message) ||
+          (typeof parsed?.error === 'string' && parsed.error) ||
+          `Request failed (${res.status})`;
+        return { data: null, error: { message: msg, status: res.status } };
+      }
+
+      if (path.includes('/sign-out')) {
+        await clearToken();
+      } else {
+        const headerToken = res.headers.get('set-auth-token');
+        const sessionObj = parsed?.session as { token?: string } | undefined;
+        const bodyToken =
+          (typeof parsed?.token === 'string' ? parsed.token : undefined) ??
+          sessionObj?.token;
+        const nextToken = headerToken || bodyToken;
+        if (nextToken) {
+          await setToken(nextToken);
+        }
+      }
+
+      return { data: parsed as T, error: null };
+    } catch (err) {
+      const message =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Request timed out. Check your API connection.'
+          : err instanceof Error
+            ? err.message
+            : 'Network request failed';
+      return { data: null, error: { message } };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (options.storage) {
+    return {
+      getToken,
+      setToken,
+      clearToken,
+      getDeviceId,
+      phoneNumber: {
+        sendOtp: (input: { phoneNumber: string }) =>
+          directAuthRequest<{ message?: string }>('/phone-number/send-otp', input),
+        verify: (input: { phoneNumber: string; code: string }) =>
+          directAuthRequest<{ token?: string; user?: unknown }>('/phone-number/verify', input),
+      },
+      signOut: () => directAuthRequest('/sign-out'),
+    } as unknown as typeof client & {
+      getToken: typeof getToken;
+      setToken: typeof setToken;
+      clearToken: typeof clearToken;
+      getDeviceId: typeof getDeviceId;
+    };
+  }
+
   const client = createAuthClient({
     baseURL: options.baseURL,
     basePath: '/api/auth',

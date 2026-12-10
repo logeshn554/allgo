@@ -131,7 +131,7 @@ export function createAuthServer() {
       enabled: env.NODE_ENV !== 'test',
       window: 60,
       max: 60,
-      storage: 'database',
+      storage: 'memory',
       customRules: {
         '/phone-number/send-otp': { window: 60, max: 5 },
         '/phone-number/verify': { window: 60, max: 10 },
@@ -324,7 +324,7 @@ export function createAuthServer() {
             await db
               .update(verification)
               .set({ value: '123456:0' })
-              .where(eq(verification.identifier, normalized));
+              .where(eq(verification.identifier, `phone-number-otp-${normalized}`));
             return;
           }
           await sendOtpSms(normalized, code);

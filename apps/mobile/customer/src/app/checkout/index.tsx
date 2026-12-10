@@ -74,6 +74,7 @@ export default function CustomerCheckoutScreen() {
         addresses={addresses}
         selectedId={selectedAddressId ?? undefined}
         onSelect={setSelectedAddressId}
+        onAddNew={() => router.push('/addresses')}
       />
 
       <PriceSummary
@@ -109,8 +110,8 @@ export default function CustomerCheckoutScreen() {
               body: JSON.stringify({
                 storeId: cartMerchantId,
                 addressId: selectedAddressId,
-                orderType: 'delivery',
-                paymentMethod: 'upi',
+                orderType: 'food',
+                paymentMethod: 'online',
                 idempotencyKey: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
               }),
             });
