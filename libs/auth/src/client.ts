@@ -249,17 +249,23 @@ export function resolveIdentityRoute(
   }
 
   const access = identity.appAccess.find((a) => a.appId === appId);
+  const accessStatus = access?.status as string | undefined;
   if (
-    access?.status === ACCOUNT_STATUSES.SUSPENDED ||
-    access?.status === ACCOUNT_STATUSES.DEACTIVATED
+    accessStatus === ACCOUNT_STATUSES.SUSPENDED ||
+    accessStatus === ACCOUNT_STATUSES.DEACTIVATED ||
+    accessStatus === 'revoked' ||
+    accessStatus === 'deleted'
   ) {
     return 'suspended';
   }
 
   if (appId === 'customer') {
+    const profileStatus = identity.customerProfile?.status as string | undefined;
     if (
-      identity.customerProfile?.status === ACCOUNT_STATUSES.SUSPENDED ||
-      identity.customerProfile?.status === ACCOUNT_STATUSES.DEACTIVATED
+      profileStatus === ACCOUNT_STATUSES.SUSPENDED ||
+      profileStatus === ACCOUNT_STATUSES.DEACTIVATED ||
+      profileStatus === 'deleted' ||
+      profileStatus === 'revoked'
     ) {
       return 'suspended';
     }

@@ -59,6 +59,23 @@ export class AuthGuard implements CanActivate {
     if (identity.banned) {
       throw new AuthorizationError('Account is suspended');
     }
+    const appHeader = req.headers['x-app-id'];
+    if (appHeader === 'customer') {
+      const custStatus = identity.customerProfile?.status as string | undefined;
+      const custAccess = identity.appAccess.find((a) => a.appId === 'customer')?.status as
+        | string
+        | undefined;
+      if (
+        custStatus === 'deleted' ||
+        custStatus === 'suspended' ||
+        custStatus === 'deactivated' ||
+        custAccess === 'revoked' ||
+        custAccess === 'suspended' ||
+        custAccess === 'deactivated'
+      ) {
+        throw new AuthorizationError('Customer account is suspended or deleted');
+      }
+    }
     req.identity = identity;
 
     const requiredRoles = this.reflector.getAllAndOverride<PlatformRole[] | undefined>(
