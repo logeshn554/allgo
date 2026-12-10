@@ -110,14 +110,52 @@ export default function CustomerRegisterScreen() {
         payload.contactEmail = trimmedEmail;
       }
       if (trimmedAddress) {
+        if (city.trim().length < 2 || stateName.trim().length < 2 || postalCode.trim().length < 3) {
+          showToast({
+            title: 'Incomplete Address',
+            description: 'Enter city, state, and postal code for your default address.',
+            tone: 'warning',
+          });
+          setIsSubmitting(false);
+          return;
+        }
+        let lat = 0;
+        let lng = 0;
+        try {
+          const q = `${trimmedAddress}, ${city.trim()}, ${stateName.trim()}, ${postalCode.trim()}`;
+          const geoRes = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`,
+            { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
+          );
+          if (geoRes.ok) {
+            const rows = (await geoRes.json()) as Array<{ lat?: string; lon?: string }>;
+            const parsedLat = Number(rows[0]?.lat);
+            const parsedLng = Number(rows[0]?.lon);
+            if (Number.isFinite(parsedLat) && Number.isFinite(parsedLng) && parsedLat !== 0 && parsedLng !== 0) {
+              lat = parsedLat;
+              lng = parsedLng;
+            }
+          }
+        } catch {
+          // fallback checked below
+        }
+        if (lat === 0 || lng === 0) {
+          showToast({
+            title: 'Location not resolved',
+            description: 'Could not geocode this address. Please check street, city, and postal code.',
+            tone: 'warning',
+          });
+          setIsSubmitting(false);
+          return;
+        }
         payload.defaultAddress = {
           label: 'Home',
           addressLine1: trimmedAddress,
-          city: city.trim().length >= 2 ? city.trim() : 'Bengaluru',
-          state: stateName.trim().length >= 2 ? stateName.trim() : 'Karnataka',
-          postalCode: postalCode.trim().length >= 3 ? postalCode.trim() : '560001',
-          latitude: 12.9716,
-          longitude: 77.5946,
+          city: city.trim(),
+          state: stateName.trim(),
+          postalCode: postalCode.trim(),
+          latitude: lat,
+          longitude: lng,
         };
       }
 

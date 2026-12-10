@@ -24,8 +24,10 @@ export default function CustomerHomeScreen() {
   const [stores, setStores] = useState<NearbyStoreResult[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const lat = identity?.customerProfile?.defaultLatitude ?? 12.9716;
-  const lon = identity?.customerProfile?.defaultLongitude ?? 77.5946;
+  const rawLat = identity?.customerProfile?.defaultLatitude;
+  const rawLon = identity?.customerProfile?.defaultLongitude;
+  const lat = rawLat != null && rawLat !== 0 ? rawLat : 12.9716;
+  const lon = rawLon != null && rawLon !== 0 ? rawLon : 77.5946;
 
   useEffect(() => {
     void mobileCustomerApi
