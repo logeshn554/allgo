@@ -54,6 +54,7 @@ import {
   paymentTransactions,
   refunds,
   shoppingCarts,
+  sql,
   storeLocations,
   stores,
   user,
@@ -85,6 +86,111 @@ import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { RealtimeService } from '../notifications/realtime.service';
+
+type ReservedStockItem = {
+  inventoryId: string;
+  catalogItemId: string;
+  quantity: number;
+};
+
+export async function releaseReservedStock(
+  db: ReturnType<typeof getDb>,
+  reserved: ReservedStockItem[],
+) {
+  for (const item of reserved) {
+    // oxlint-disable-next-line eslint/no-await-in-loop
+    await db
+      .update(inventory)
+      .set({
+        reservedQuantity: sql`GREATEST(0, ${inventory.reservedQuantity} - ${item.quantity})`,
+      })
+      .where(eq(inventory.id, item.inventoryId));
+  }
+}
+
+export async function reserveStockSequentially(
+  db: ReturnType<typeof getDb>,
+  items: Array<{ catalogItemId: string; quantity: number; itemName: string }>,
+): Promise<ReservedStockItem[]> {
+  const reserved: ReservedStockItem[] = [];
+  try {
+    for (const li of items) {
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      const [updated] = await db
+        .update(inventory)
+        .set({
+          reservedQuantity: sql`${inventory.reservedQuantity} + ${li.quantity}`,
+        })
+        .where(
+          and(
+            eq(inventory.catalogItemId, li.catalogItemId),
+            sql`${inventory.quantityOnHand} - ${inventory.reservedQuantity} >= ${li.quantity}`,
+          ),
+        )
+        .returning();
+
+      if (updated) {
+        reserved.push({
+          inventoryId: updated.id,
+          catalogItemId: li.catalogItemId,
+          quantity: li.quantity,
+        });
+        continue;
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      const [existing] = await db
+        .select({ id: inventory.id })
+        .from(inventory)
+        .where(eq(inventory.catalogItemId, li.catalogItemId))
+        .limit(1);
+
+      if (existing) {
+        throw new BadRequestException(`Insufficient stock for ${li.itemName}`);
+      }
+    }
+    return reserved;
+  } catch (err) {
+    await releaseReservedStock(db, reserved);
+    throw err;
+  }
+}
+
+async function finalizeReservedStockInTx(
+  tx: Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0],
+  reserved: ReservedStockItem[],
+  orderId: string,
+  paymentCaptured: boolean,
+) {
+  for (const res of reserved) {
+    if (paymentCaptured) {
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      await tx
+        .update(inventory)
+        .set({
+          quantityOnHand: sql`GREATEST(0, ${inventory.quantityOnHand} - ${res.quantity})`,
+          reservedQuantity: sql`GREATEST(0, ${inventory.reservedQuantity} - ${res.quantity})`,
+        })
+        .where(eq(inventory.id, res.inventoryId));
+
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      await tx.insert(inventoryMovements).values({
+        inventoryId: res.inventoryId,
+        delta: -res.quantity,
+        reason: 'order_deducted',
+        referenceId: orderId,
+      });
+    } else {
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      await tx.insert(inventoryMovements).values({
+        inventoryId: res.inventoryId,
+        delta: -res.quantity,
+        reason: 'order_reserved',
+        referenceId: orderId,
+      });
+    }
+  }
+}
 
 const transitionOrderSchema = z.object({
   status: z.enum([
@@ -414,107 +520,83 @@ export class OrdersController {
     const totalAmount = roundMoney(discountedSubtotal + deliveryFee + taxAmount);
     const commission = calculateCommissionBreakdown(discountedSubtotal, 15);
 
-    const paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
-      amount: totalAmount,
-      referenceId: body.storeId.slice(0, 8),
-      idempotencyKey: body.idempotencyKey,
-      customerUserId: identity.userId,
-    });
+    const reservedStock = await reserveStockSequentially(db, lineItems);
 
-    return db
-      .transaction(async (tx) => {
-        const [createdOrder] = await tx
-          .insert(orders)
-          .values({
-            orderNumber: generateOrderNumber('ORD'),
-            idempotencyKey: body.idempotencyKey,
-            customerId,
-            merchantAccountId: store.merchantAccountId,
-            storeId: store.id,
-            storeNameSnapshot: store.name,
-            deliveryAddressId: address.id,
-            deliveryAddressSnapshot: {
-              label: address.label,
-              addressLine1: address.addressLine1,
-              city: address.city,
-              state: address.state,
-              postalCode: address.postalCode,
-            },
-            deliveryLatitude: address.latitude,
-            deliveryLongitude: address.longitude,
-            orderType: body.orderType,
-            status:
-              paymentResult.status === 'captured'
-                ? ORDER_STATUSES.CONFIRMED
-                : ORDER_STATUSES.PAYMENT_PENDING,
-            paymentStatus: paymentResult.status,
-            paymentMethod: body.paymentMethod,
-            subtotal: toMoneyString(subtotal),
-            deliveryFee: toMoneyString(deliveryFee),
-            taxAmount: toMoneyString(taxAmount),
-            discountAmount: toMoneyString(discountAmount),
-            platformCommission: toMoneyString(commission.platformCommission),
-            totalAmount: toMoneyString(totalAmount),
-            notes: body.notes ?? null,
-          })
-          .returning();
+    let paymentResult: Awaited<ReturnType<typeof createMockOrProviderPaymentIntent>>;
+    try {
+      paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
+        amount: totalAmount,
+        referenceId: body.storeId.slice(0, 8),
+        idempotencyKey: body.idempotencyKey,
+        customerUserId: identity.userId,
+      });
+      if (paymentResult.status === 'failed') {
+        throw new BadRequestException('Payment failed');
+      }
+    } catch (err) {
+      await releaseReservedStock(db, reservedStock);
+      throw err;
+    }
 
-        await tx.insert(orderItems).values(
-          lineItems.map((li) => ({
-            orderId: createdOrder.id,
-            catalogItemId: li.catalogItemId,
-            variantId: li.variantId,
-            itemNameSnapshot: li.itemName,
-            quantity: li.quantity,
-            unitPrice: toMoneyString(li.unitPrice),
-            lineTotal: toMoneyString(li.lineTotal),
-          })),
-        );
+    let createdOrder: typeof orders.$inferSelect;
+    try {
+      createdOrder = await db
+        .transaction(async (tx) => {
+          const [orderRow] = await tx
+            .insert(orders)
+            .values({
+              orderNumber: generateOrderNumber('ORD'),
+              idempotencyKey: body.idempotencyKey,
+              customerId,
+              merchantAccountId: store.merchantAccountId,
+              storeId: store.id,
+              storeNameSnapshot: store.name,
+              deliveryAddressId: address.id,
+              deliveryAddressSnapshot: {
+                label: address.label,
+                addressLine1: address.addressLine1,
+                city: address.city,
+                state: address.state,
+                postalCode: address.postalCode,
+              },
+              deliveryLatitude: address.latitude,
+              deliveryLongitude: address.longitude,
+              orderType: body.orderType,
+              status:
+                paymentResult.status === 'captured'
+                  ? ORDER_STATUSES.CONFIRMED
+                  : ORDER_STATUSES.PAYMENT_PENDING,
+              paymentStatus: paymentResult.status,
+              paymentMethod: body.paymentMethod,
+              subtotal: toMoneyString(subtotal),
+              deliveryFee: toMoneyString(deliveryFee),
+              taxAmount: toMoneyString(taxAmount),
+              discountAmount: toMoneyString(discountAmount),
+              platformCommission: toMoneyString(commission.platformCommission),
+              totalAmount: toMoneyString(totalAmount),
+              notes: body.notes ?? null,
+            })
+            .returning();
 
-        await Promise.all(
-          lineItems.map(async (li) => {
-            const [inv] = await tx
-              .select()
-              .from(inventory)
-              .where(eq(inventory.catalogItemId, li.catalogItemId))
-              .limit(1);
+          const createdOrder = orderRow;
+          await tx.insert(orderItems).values(
+            lineItems.map((li) => ({
+              orderId: createdOrder.id,
+              catalogItemId: li.catalogItemId,
+              variantId: li.variantId,
+              itemNameSnapshot: li.itemName,
+              quantity: li.quantity,
+              unitPrice: toMoneyString(li.unitPrice),
+              lineTotal: toMoneyString(li.lineTotal),
+            })),
+          );
 
-            if (!inv) {
-              return;
-            }
-
-            const available = inv.quantityOnHand - inv.reservedQuantity;
-            if (available < li.quantity) {
-              throw new BadRequestException(`Insufficient stock for ${li.itemName}`);
-            }
-
-            if (paymentResult.status === 'captured') {
-              await tx
-                .update(inventory)
-                .set({ quantityOnHand: inv.quantityOnHand - li.quantity })
-                .where(eq(inventory.id, inv.id));
-
-              await tx.insert(inventoryMovements).values({
-                inventoryId: inv.id,
-                delta: -li.quantity,
-                reason: 'order_deducted',
-                referenceId: createdOrder.id,
-              });
-            } else {
-              await tx
-                .update(inventory)
-                .set({ reservedQuantity: inv.reservedQuantity + li.quantity })
-                .where(eq(inventory.id, inv.id));
-
-              await tx.insert(inventoryMovements).values({
-                inventoryId: inv.id,
-                delta: -li.quantity,
-                reason: 'order_reserved',
-                referenceId: createdOrder.id,
-              });
-            }
-          }),
-        );
+          await finalizeReservedStockInTx(
+            tx,
+            reservedStock,
+            createdOrder.id,
+            paymentResult.status === 'captured',
+          );
 
         await tx.insert(orderStatusHistory).values({
           orderId: createdOrder.id,
@@ -556,17 +638,25 @@ export class OrdersController {
         });
 
         return createdOrder;
-      })
-      .then(async (createdOrder) => {
-        await this.realtime.notifyOrderParties({
-          orderId: createdOrder.id,
-          eventType: 'order.created',
-          merchantTitle: `New Order ${createdOrder.orderNumber}`,
-          merchantBody: `New order received at ${store.name}. Tap to accept & prepare.`,
-          payload: { status: createdOrder.status, orderNumber: createdOrder.orderNumber },
-        });
-        return createdOrder;
       });
+    } catch (err) {
+      await releaseReservedStock(db, reservedStock);
+      throw err;
+    }
+
+    try {
+      await this.realtime.notifyOrderParties({
+        orderId: createdOrder.id,
+        eventType: 'order.created',
+        merchantTitle: `New Order ${createdOrder.orderNumber}`,
+        merchantBody: `New order received at ${store.name}. Tap to accept & prepare.`,
+        payload: { status: createdOrder.status, orderNumber: createdOrder.orderNumber },
+      });
+    } catch {
+      // Post-commit notification failure must not fail a committed order.
+    }
+
+    return createdOrder;
   }
 
   @Post('orders/bundle')
@@ -698,136 +788,132 @@ export class OrdersController {
     const bundleTax = roundMoney(bundleSubtotal * 0.05);
     const bundleTotal = roundMoney(bundleSubtotal + deliveryFee + bundleTax);
 
-    const paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
-      amount: bundleTotal,
-      referenceId: `BND_${customerId.slice(0, 6)}`,
-      idempotencyKey: body.idempotencyKey,
-      customerUserId: identity.userId,
-    });
+    const allBundleReserved: ReservedStockItem[] = [];
+    const reservedByStore = new Map<string, ReservedStockItem[]>();
+    try {
+      for (const se of storeEntries) {
+        // oxlint-disable-next-line eslint/no-await-in-loop
+        const storeReserved = await reserveStockSequentially(db, se.lineItems);
+        reservedByStore.set(se.store.id, storeReserved);
+        allBundleReserved.push(...storeReserved);
+      }
+    } catch (err) {
+      await releaseReservedStock(db, allBundleReserved);
+      throw err;
+    }
+
+    let paymentResult: Awaited<ReturnType<typeof createMockOrProviderPaymentIntent>>;
+    try {
+      paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
+        amount: bundleTotal,
+        referenceId: `BND_${customerId.slice(0, 6)}`,
+        idempotencyKey: body.idempotencyKey,
+        customerUserId: identity.userId,
+      });
+      if (paymentResult.status === 'failed') {
+        throw new BadRequestException('Payment failed');
+      }
+    } catch (err) {
+      await releaseReservedStock(db, allBundleReserved);
+      throw err;
+    }
 
     const initialStatus =
       paymentResult.status === 'captured'
         ? ORDER_STATUSES.CONFIRMED
         : ORDER_STATUSES.PAYMENT_PENDING;
 
-    return db
-      .transaction(async (tx) => {
-        const [bundle] = await tx
-          .insert(orderBundles)
-          .values({
-            bundleNumber: generateOrderNumber('BND'),
-            idempotencyKey: body.idempotencyKey,
-            customerId,
-            deliveryAddressId: address.id,
-            deliveryAddressSnapshot: {
-              label: address.label,
-              addressLine1: address.addressLine1,
-              city: address.city,
-              state: address.state,
-              postalCode: address.postalCode,
-            },
-            deliveryLatitude: address.latitude,
-            deliveryLongitude: address.longitude,
-            subtotal: toMoneyString(bundleSubtotal),
-            deliveryFee: toMoneyString(deliveryFee),
-            taxAmount: toMoneyString(bundleTax),
-            discountAmount: '0.00',
-            totalAmount: toMoneyString(bundleTotal),
-            paymentMethod: body.paymentMethod,
-            paymentStatus: paymentResult.status,
-            status: initialStatus,
-          })
-          .returning();
-
-        const createdOrdersByStore = new Map<string, typeof orders.$inferSelect>();
-
-        for (const se of storeEntries) {
-          const storeTax = roundMoney(se.subtotal * 0.05);
-          const storeCommission = calculateCommissionBreakdown(se.subtotal, 15);
-          const allocatedDelivery = se === storeEntries[0] ? deliveryFee : 0;
-          const storeTotal = roundMoney(se.subtotal + storeTax + allocatedDelivery);
-
-          const [createdOrder] = await tx
-            .insert(orders)
+    let result: {
+      bundle: typeof orderBundles.$inferSelect;
+      orders: Array<typeof orders.$inferSelect>;
+      deliveryJob: typeof deliveryJobs.$inferSelect;
+    };
+    try {
+      result = await db
+        .transaction(async (tx) => {
+          const [bundle] = await tx
+            .insert(orderBundles)
             .values({
-              orderNumber: generateOrderNumber('ORD'),
-              idempotencyKey: `${body.idempotencyKey}:${se.store.id}`,
+              bundleNumber: generateOrderNumber('BND'),
+              idempotencyKey: body.idempotencyKey,
               customerId,
-              bundleId: bundle.id,
-              merchantAccountId: se.store.merchantAccountId,
-              storeId: se.store.id,
-              storeNameSnapshot: se.store.name,
               deliveryAddressId: address.id,
-              deliveryAddressSnapshot: bundle.deliveryAddressSnapshot,
+              deliveryAddressSnapshot: {
+                label: address.label,
+                addressLine1: address.addressLine1,
+                city: address.city,
+                state: address.state,
+                postalCode: address.postalCode,
+              },
               deliveryLatitude: address.latitude,
               deliveryLongitude: address.longitude,
-              orderType: se.orderType,
-              status: initialStatus,
-              paymentStatus: paymentResult.status,
-              paymentMethod: body.paymentMethod,
-              subtotal: toMoneyString(se.subtotal),
-              deliveryFee: toMoneyString(allocatedDelivery),
-              taxAmount: toMoneyString(storeTax),
+              subtotal: toMoneyString(bundleSubtotal),
+              deliveryFee: toMoneyString(deliveryFee),
+              taxAmount: toMoneyString(bundleTax),
               discountAmount: '0.00',
-              platformCommission: toMoneyString(storeCommission.platformCommission),
-              totalAmount: toMoneyString(storeTotal),
-              notes: body.notes ?? null,
+              totalAmount: toMoneyString(bundleTotal),
+              paymentMethod: body.paymentMethod,
+              paymentStatus: paymentResult.status,
+              status: initialStatus,
             })
             .returning();
 
-          createdOrdersByStore.set(se.store.id, createdOrder);
+          const createdOrdersByStore = new Map<string, typeof orders.$inferSelect>();
 
-          await tx.insert(orderItems).values(
-            se.lineItems.map((li) => ({
-              orderId: createdOrder.id,
-              catalogItemId: li.catalogItemId,
-              variantId: li.variantId,
-              itemNameSnapshot: li.itemName,
-              quantity: li.quantity,
-              unitPrice: toMoneyString(li.unitPrice),
-              lineTotal: toMoneyString(li.lineTotal),
-            })),
-          );
+          for (const se of storeEntries) {
+            const storeTax = roundMoney(se.subtotal * 0.05);
+            const storeCommission = calculateCommissionBreakdown(se.subtotal, 15);
+            const allocatedDelivery = se === storeEntries[0] ? deliveryFee : 0;
+            const storeTotal = roundMoney(se.subtotal + storeTax + allocatedDelivery);
 
-          await Promise.all(
-            se.lineItems.map(async (li) => {
-              const [inv] = await tx
-                .select()
-                .from(inventory)
-                .where(eq(inventory.catalogItemId, li.catalogItemId))
-                .limit(1);
+            const [createdOrder] = await tx
+              .insert(orders)
+              .values({
+                orderNumber: generateOrderNumber('ORD'),
+                idempotencyKey: `${body.idempotencyKey}:${se.store.id}`,
+                customerId,
+                bundleId: bundle.id,
+                merchantAccountId: se.store.merchantAccountId,
+                storeId: se.store.id,
+                storeNameSnapshot: se.store.name,
+                deliveryAddressId: address.id,
+                deliveryAddressSnapshot: bundle.deliveryAddressSnapshot,
+                deliveryLatitude: address.latitude,
+                deliveryLongitude: address.longitude,
+                orderType: se.orderType,
+                status: initialStatus,
+                paymentStatus: paymentResult.status,
+                paymentMethod: body.paymentMethod,
+                subtotal: toMoneyString(se.subtotal),
+                deliveryFee: toMoneyString(allocatedDelivery),
+                taxAmount: toMoneyString(storeTax),
+                discountAmount: '0.00',
+                platformCommission: toMoneyString(storeCommission.platformCommission),
+                totalAmount: toMoneyString(storeTotal),
+                notes: body.notes ?? null,
+              })
+              .returning();
 
-              if (!inv) return;
-              const available = inv.quantityOnHand - inv.reservedQuantity;
-              if (available < li.quantity) {
-                throw new BadRequestException(`Insufficient stock for ${li.itemName}`);
-              }
+            createdOrdersByStore.set(se.store.id, createdOrder);
 
-              if (paymentResult.status === 'captured') {
-                await tx
-                  .update(inventory)
-                  .set({ quantityOnHand: inv.quantityOnHand - li.quantity })
-                  .where(eq(inventory.id, inv.id));
-                await tx.insert(inventoryMovements).values({
-                  inventoryId: inv.id,
-                  delta: -li.quantity,
-                  reason: 'order_deducted',
-                  referenceId: createdOrder.id,
-                });
-              } else {
-                await tx
-                  .update(inventory)
-                  .set({ reservedQuantity: inv.reservedQuantity + li.quantity })
-                  .where(eq(inventory.id, inv.id));
-                await tx.insert(inventoryMovements).values({
-                  inventoryId: inv.id,
-                  delta: -li.quantity,
-                  reason: 'order_reserved',
-                  referenceId: createdOrder.id,
-                });
-              }
-            }),
-          );
+            await tx.insert(orderItems).values(
+              se.lineItems.map((li) => ({
+                orderId: createdOrder.id,
+                catalogItemId: li.catalogItemId,
+                variantId: li.variantId,
+                itemNameSnapshot: li.itemName,
+                quantity: li.quantity,
+                unitPrice: toMoneyString(li.unitPrice),
+                lineTotal: toMoneyString(li.lineTotal),
+              })),
+            );
+
+            await finalizeReservedStockInTx(
+              tx,
+              reservedByStore.get(se.store.id) ?? [],
+              createdOrder.id,
+              paymentResult.status === 'captured',
+            );
 
           await tx.insert(orderStatusHistory).values({
             orderId: createdOrder.id,
@@ -923,23 +1009,31 @@ export class OrdersController {
           orders: Array.from(createdOrdersByStore.values()),
           deliveryJob,
         };
-      })
-      .then(async (result) => {
-        await this.realtime.notifyBundleParties({
-          bundleId: result.bundle.id,
-          eventType: 'order.bundle.created',
-          merchantTitle: `New Bundle Order ${result.bundle.bundleNumber}`,
-          merchantBody: `New bundled order received across ${result.orders.length} stores.`,
-          payload: { bundleId: result.bundle.id, deliveryJobId: result.deliveryJob.id },
-        });
-        await this.realtime.broadcastToOnlinePartners({
-          eventType: 'delivery.available',
-          title: 'New Bundled Delivery Available',
-          body: `Multi-store bundle (${result.orders.length} stops) ready to accept.`,
-          payload: { deliveryJobId: result.deliveryJob.id, bundleId: result.bundle.id },
-        });
-        return result;
       });
+    } catch (err) {
+      await releaseReservedStock(db, allBundleReserved);
+      throw err;
+    }
+
+    try {
+      await this.realtime.notifyBundleParties({
+        bundleId: result.bundle.id,
+        eventType: 'order.bundle.created',
+        merchantTitle: `New Bundle Order ${result.bundle.bundleNumber}`,
+        merchantBody: `New bundled order received across ${result.orders.length} stores.`,
+        payload: { bundleId: result.bundle.id, deliveryJobId: result.deliveryJob.id },
+      });
+      await this.realtime.broadcastToOnlinePartners({
+        eventType: 'delivery.available',
+        title: 'New Bundled Delivery Available',
+        body: `Multi-store bundle (${result.orders.length} stops) ready to accept.`,
+        payload: { deliveryJobId: result.deliveryJob.id, bundleId: result.bundle.id },
+      });
+    } catch {
+      // Post-commit notification failure must not fail a committed bundle order.
+    }
+
+    return result;
   }
 
   @Get('orders/mine')
