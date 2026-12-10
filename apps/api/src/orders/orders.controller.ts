@@ -232,17 +232,42 @@ export class OrdersController {
           .returning();
       }
 
-      const [added] = await tx
-        .insert(cartItems)
-        .values({
-          cartId: cart.id,
-          catalogItemId: item.id,
-          variantId: body.variantId ?? null,
-          quantity: body.quantity,
-          unitPrice: item.basePrice,
-          notes: body.notes ?? null,
-        })
-        .returning();
+      const variantFilter = body.variantId
+        ? eq(cartItems.variantId, body.variantId)
+        : isNull(cartItems.variantId);
+      const [existingLine] = await tx
+        .select()
+        .from(cartItems)
+        .where(
+          and(
+            eq(cartItems.cartId, cart.id),
+            eq(cartItems.catalogItemId, item.id),
+            variantFilter,
+          ),
+        )
+        .limit(1);
+
+      const [added] = existingLine
+        ? await tx
+            .update(cartItems)
+            .set({
+              quantity: body.quantity,
+              unitPrice: item.basePrice,
+              notes: body.notes ?? existingLine.notes,
+            })
+            .where(eq(cartItems.id, existingLine.id))
+            .returning()
+        : await tx
+            .insert(cartItems)
+            .values({
+              cartId: cart.id,
+              catalogItemId: item.id,
+              variantId: body.variantId ?? null,
+              quantity: body.quantity,
+              unitPrice: item.basePrice,
+              notes: body.notes ?? null,
+            })
+            .returning();
 
       return { cart, item: added };
     });

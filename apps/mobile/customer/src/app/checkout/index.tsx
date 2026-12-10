@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { ORDER_TYPES } from '@org/constants';
@@ -32,6 +32,10 @@ export default function CustomerCheckoutScreen() {
   const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod>('online');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const idempotencyKeyRef = useRef<string>(
+    `ord-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  );
+  const cartSyncedRef = useRef(false);
 
   const derivedOrderType = cartItems[0]?.itemType ?? ORDER_TYPES.FOOD;
 
@@ -118,16 +122,19 @@ export default function CustomerCheckoutScreen() {
           if (!selectedAddressId || !cartMerchantId) return;
           setSubmitting(true);
           try {
-            // Sync local cart items to the server shopping cart before creating the order
-            for (const item of cartItems) {
-              await mobileCustomerApi.request('/cart/items', {
-                method: 'POST',
-                body: JSON.stringify({
-                  storeId: cartMerchantId,
-                  catalogItemId: item.id,
-                  quantity: item.quantity,
-                }),
-              });
+            // Sync local cart items once per checkout attempt (server addToCart is idempotent upsert)
+            if (!cartSyncedRef.current) {
+              for (const item of cartItems) {
+                await mobileCustomerApi.request('/cart/items', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    storeId: cartMerchantId,
+                    catalogItemId: item.id,
+                    quantity: item.quantity,
+                  }),
+                });
+              }
+              cartSyncedRef.current = true;
             }
 
             const created = await mobileCustomerApi.request<{ order: { id: string } } | { id: string }>('/orders', {
@@ -137,7 +144,7 @@ export default function CustomerCheckoutScreen() {
                 addressId: selectedAddressId,
                 orderType: derivedOrderType,
                 paymentMethod,
-                idempotencyKey: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                idempotencyKey: idempotencyKeyRef.current,
               }),
             });
             const orderId = 'order' in created ? created.order.id : created.id;
