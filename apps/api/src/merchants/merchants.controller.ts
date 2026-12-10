@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
@@ -178,7 +179,23 @@ export class MerchantsController {
   ) {
     assertMerchantAccess(identity, merchantId, 'merchant:read');
     const db = getDb();
-    return db.select().from(stores).where(eq(stores.merchantAccountId, merchantId));
+    const allStores = await db
+      .select()
+      .from(stores)
+      .where(eq(stores.merchantAccountId, merchantId));
+
+    const memberships = identity.merchantMemberships.filter(
+      (m) => m.merchantAccountId === merchantId,
+    );
+    const hasOrgWideAccess = memberships.some((m) => !m.storeId && !m.brandId);
+    if (hasOrgWideAccess) {
+      return allStores;
+    }
+    const allowedStoreIds = new Set(memberships.map((m) => m.storeId).filter(Boolean));
+    const allowedBrandIds = new Set(memberships.map((m) => m.brandId).filter(Boolean));
+    return allStores.filter(
+      (s) => allowedStoreIds.has(s.id) || (s.brandId ? allowedBrandIds.has(s.brandId) : false),
+    );
   }
 
   @Post(':merchantId/brands')
@@ -303,7 +320,22 @@ export class MerchantsController {
       throw new BadRequestException('Invitation has expired');
     }
 
+    const normalizePhone = (val: string | null | undefined) => (val ?? '').replace(/\D/g, '').slice(-10);
+    if (!identity.phoneNumber || normalizePhone(inv.phoneNumber) !== normalizePhone(identity.phoneNumber)) {
+      throw new ForbiddenException('This invitation was issued for a different phone number');
+    }
+
     await db.transaction(async (tx) => {
+      const [claimed] = await tx
+        .update(merchantInvitations)
+        .set({ status: 'accepted' })
+        .where(and(eq(merchantInvitations.id, inv.id), eq(merchantInvitations.status, 'pending')))
+        .returning();
+
+      if (!claimed) {
+        throw new BadRequestException('Invitation has already been accepted');
+      }
+
       await tx
         .insert(merchantMembers)
         .values({
@@ -322,11 +354,6 @@ export class MerchantsController {
           ],
           set: { role: inv.role, status: 'active' },
         });
-
-      await tx
-        .update(merchantInvitations)
-        .set({ status: 'accepted' })
-        .where(eq(merchantInvitations.id, inv.id));
 
       await tx
         .insert(userAppAccess)
@@ -482,6 +509,10 @@ export class MerchantsController {
       storeId: store.id,
       brandId: store.brandId,
     });
+
+    if (body.isOpen && store.verificationStatus !== 'approved') {
+      throw new ForbiddenException('Store must be approved by admin before opening for orders');
+    }
 
     const [updated] = await db
       .update(stores)

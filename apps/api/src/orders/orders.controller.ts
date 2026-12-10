@@ -1794,14 +1794,37 @@ export class OrdersController {
 
     assertMerchantAccess(identity, store.merchantAccountId, 'orders:read', {
       storeId: store.id,
+      brandId: store.brandId,
     });
 
-    return db
+    const storeOrders = await db
       .select()
       .from(orders)
       .where(eq(orders.storeId, storeId))
       .orderBy(desc(orders.createdAt))
       .limit(50);
+
+    if (storeOrders.length === 0) {
+      return [];
+    }
+
+    const orderIds = storeOrders.map((o) => o.id);
+    const allItems = await db
+      .select()
+      .from(orderItems)
+      .where(inArray(orderItems.orderId, orderIds));
+
+    const itemsByOrderId = new Map<string, typeof allItems>();
+    for (const item of allItems) {
+      const arr = itemsByOrderId.get(item.orderId) ?? [];
+      arr.push(item);
+      itemsByOrderId.set(item.orderId, arr);
+    }
+
+    return storeOrders.map((o) => ({
+      ...o,
+      items: itemsByOrderId.get(o.id) ?? [],
+    }));
   }
 
   @Post('orders/:orderId/payment/initiate')
@@ -2075,19 +2098,46 @@ export class OrdersController {
       throw new NotFoundException('Order not found');
     }
 
+    const [orderStore] = await db
+      .select({ brandId: stores.brandId })
+      .from(stores)
+      .where(eq(stores.id, order.storeId))
+      .limit(1);
+
     assertMerchantAccess(identity, order.merchantAccountId, 'orders:fulfill', {
       storeId: order.storeId,
+      brandId: orderStore?.brandId ?? null,
     });
 
-    assertOrderTransition(order.status as OrderStatus, body.status);
+    const MERCHANT_ALLOWED_STATUSES = new Set<OrderStatus>([
+      ORDER_STATUSES.MERCHANT_ACCEPTED,
+      ORDER_STATUSES.PREPARING,
+      ORDER_STATUSES.READY_FOR_PICKUP,
+      ORDER_STATUSES.CANCELLED,
+    ]);
+    if (!MERCHANT_ALLOWED_STATUSES.has(body.status)) {
+      throw new BadRequestException(`Merchants cannot transition orders to "${body.status}"`);
+    }
+
+    try {
+      assertOrderTransition(order.status as OrderStatus, body.status);
+    } catch (err) {
+      throw new BadRequestException(
+        err instanceof Error ? err.message : 'Invalid order status transition',
+      );
+    }
 
     return db
       .transaction(async (tx) => {
         const [updated] = await tx
           .update(orders)
           .set({ status: body.status })
-          .where(eq(orders.id, order.id))
+          .where(and(eq(orders.id, order.id), eq(orders.status, order.status)))
           .returning();
+
+        if (!updated) {
+          throw new BadRequestException('Order status changed concurrently; please refresh');
+        }
 
         await tx.insert(orderStatusHistory).values({
           orderId: order.id,
@@ -2096,6 +2146,62 @@ export class OrdersController {
           changedByUserId: identity.userId,
           reason: body.reason ?? null,
         });
+
+        if (body.status === ORDER_STATUSES.CANCELLED) {
+          const wasCaptured = order.paymentStatus === 'captured';
+          await restockOrReleaseOrderInventoryInTx(tx, order.id, wasCaptured);
+          await tx.delete(offerRedemptions).where(eq(offerRedemptions.orderId, order.id));
+          if (!order.bundleId) {
+            await tx
+              .update(deliveryJobs)
+              .set({ status: DELIVERY_JOB_STATUSES.CANCELLED })
+              .where(
+                and(
+                  eq(deliveryJobs.orderId, order.id),
+                  eq(deliveryJobs.status, DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT),
+                ),
+              );
+          }
+          if (wasCaptured) {
+            const existingRefunds = await tx
+              .select({ amount: refunds.amount, status: refunds.status })
+              .from(refunds)
+              .where(eq(refunds.orderId, order.id));
+            const alreadyRefunded = existingRefunds
+              .filter((r) => r.status === 'processed' || r.status === 'pending')
+              .reduce((sum, r) => sum + Number.parseFloat(r.amount), 0);
+            const remaining = roundMoney(Math.max(0, Number.parseFloat(order.totalAmount) - alreadyRefunded));
+            if (remaining > 0) {
+              const [payment] = await tx
+                .select()
+                .from(orderPayments)
+                .where(eq(orderPayments.orderId, order.id))
+                .limit(1);
+              const [refund] = await tx
+                .insert(refunds)
+                .values({
+                  orderId: order.id,
+                  orderPaymentId: payment?.id ?? null,
+                  amount: toMoneyString(remaining),
+                  reason: body.reason ?? 'Cancelled by merchant',
+                  status: 'processed',
+                  processedByUserId: identity.userId,
+                })
+                .returning();
+              await tx.update(orders).set({ paymentStatus: 'refunded' }).where(eq(orders.id, order.id));
+              if (payment) {
+                await tx.insert(paymentTransactions).values({
+                  orderPaymentId: payment.id,
+                  provider: payment.provider,
+                  providerTransactionId: `ref_${refund.id}`,
+                  transactionType: 'refund',
+                  amount: toMoneyString(remaining),
+                  status: 'refunded',
+                });
+              }
+            }
+          }
+        }
 
         if (body.status === ORDER_STATUSES.READY_FOR_PICKUP && !order.bundleId) {
           const [storeLoc] = await tx
@@ -2234,9 +2340,20 @@ export class OrdersController {
       throw new NotFoundException('Order not found');
     }
 
+    const [refundStore] = await db
+      .select({ brandId: stores.brandId })
+      .from(stores)
+      .where(eq(stores.id, order.storeId))
+      .limit(1);
+
     assertMerchantAccess(identity, order.merchantAccountId, 'orders:refund', {
       storeId: order.storeId,
+      brandId: refundStore?.brandId ?? null,
     });
+
+    if (order.paymentStatus !== 'captured') {
+      throw new BadRequestException('Only orders with captured payments can be refunded');
+    }
 
     const total = Number.parseFloat(order.totalAmount);
     if (body.amount <= 0) {
@@ -2244,6 +2361,8 @@ export class OrdersController {
     }
 
     return db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${order.id}))`);
+
       const existingRefunds = await tx
         .select({ amount: refunds.amount, status: refunds.status })
         .from(refunds)

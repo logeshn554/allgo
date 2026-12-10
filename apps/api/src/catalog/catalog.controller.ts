@@ -1,5 +1,6 @@
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -27,6 +28,7 @@ import {
   productImages,
   productVariants,
   promotions,
+  sql,
   stores,
 } from '@org/database';
 import { assertMerchantAccess } from '@org/permissions';
@@ -71,7 +73,7 @@ export class CatalogController {
         quantityOnHand: inventory.quantityOnHand,
       })
       .from(catalogItems)
-      .leftJoin(inventory, eq(inventory.catalogItemId, catalogItems.id))
+      .leftJoin(inventory, and(eq(inventory.catalogItemId, catalogItems.id), isNull(inventory.variantId)))
       .where(and(eq(catalogItems.storeId, storeId), isNull(catalogItems.deletedAt)));
   }
 
@@ -92,7 +94,7 @@ export class CatalogController {
         quantityOnHand: inventory.quantityOnHand,
       })
       .from(catalogItems)
-      .leftJoin(inventory, eq(inventory.catalogItemId, catalogItems.id))
+      .leftJoin(inventory, and(eq(inventory.catalogItemId, catalogItems.id), isNull(inventory.variantId)))
       .where(and(eq(catalogItems.id, itemId), isNull(catalogItems.deletedAt)))
       .limit(1);
     if (!row) {
@@ -187,23 +189,25 @@ export class CatalogController {
 
     assertMerchantAccess(identity, store.merchantAccountId, 'inventory:manage', {
       storeId: store.id,
+      brandId: store.brandId,
     });
 
     return db.transaction(async (tx) => {
       const [inv] = await tx
         .select()
         .from(inventory)
-        .where(eq(inventory.catalogItemId, itemId))
+        .where(and(eq(inventory.catalogItemId, itemId), isNull(inventory.variantId)))
         .limit(1);
 
       if (!inv) {
         throw new NotFoundException('Inventory record not found');
       }
 
-      const nextQty = Math.max(0, inv.quantityOnHand + body.delta);
       const [updated] = await tx
         .update(inventory)
-        .set({ quantityOnHand: nextQty })
+        .set({
+          quantityOnHand: sql`GREATEST(0, ${inventory.quantityOnHand} + ${body.delta})`,
+        })
         .where(eq(inventory.id, inv.id))
         .returning();
 
@@ -539,6 +543,15 @@ export class CatalogController {
       brandId: store.brandId,
     });
 
+    const startsAt = new Date(body.startsAt);
+    const endsAt = new Date(body.endsAt);
+    if (endsAt <= startsAt) {
+      throw new BadRequestException('Offer end time must be after start time');
+    }
+    if (body.discountType === 'percentage' && body.discountValue > 100) {
+      throw new BadRequestException('Percentage discount cannot exceed 100%');
+    }
+
     const [offer] = await db
       .insert(offers)
       .values({
@@ -549,13 +562,39 @@ export class CatalogController {
         discountValue: toMoneyString(body.discountValue),
         minOrderAmount:
           body.minOrderAmount !== undefined ? toMoneyString(body.minOrderAmount) : null,
-        startsAt: new Date(body.startsAt),
-        endsAt: new Date(body.endsAt),
+        startsAt,
+        endsAt,
         isActive: body.isActive,
       })
       .returning();
 
     return offer;
+  }
+
+  @Delete('offers/:offerId')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async deactivateOffer(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('offerId', ParseUUIDPipe) offerId: string,
+  ) {
+    const db = getDb();
+    const [offer] = await db.select().from(offers).where(eq(offers.id, offerId)).limit(1);
+    if (!offer) {
+      throw new NotFoundException('Offer not found');
+    }
+    const [store] = await db.select().from(stores).where(eq(stores.id, offer.storeId)).limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+    assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
+      storeId: store.id,
+      brandId: store.brandId,
+    });
+
+    await db.update(offers).set({ isActive: false }).where(eq(offers.id, offerId));
+    return { deactivated: true };
   }
 
   @Get('stores/:storeId/promotions')
