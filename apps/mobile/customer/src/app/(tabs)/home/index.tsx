@@ -69,6 +69,7 @@ export default function CustomerHomeScreen() {
           setCategoryFilter((prev) => (prev === 'grocery' ? 'all' : 'grocery'))
         }
         onSelectRides={() => router.push('/rides')}
+        onSelectParcel={() => router.push('/parcel')}
         onSelectBundle={() => router.push('/bundle')}
       />
 

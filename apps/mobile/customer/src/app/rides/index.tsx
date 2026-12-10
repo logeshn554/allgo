@@ -210,7 +210,27 @@ export default function CustomerRidesScreen() {
       {activeTrip ? (
         <View className="gap-3">
           <Text className="text-base font-bold text-foreground">Active Ride</Text>
-          <TripStatusCard trip={activeTrip} />
+          <TripStatusCard
+            trip={activeTrip}
+            onCancel={() => {
+              void (async () => {
+                try {
+                  await mobileCustomerApi.request(`/rides/${activeTrip.id}/cancel`, {
+                    method: 'POST',
+                    body: JSON.stringify({ reason: 'Cancelled by customer' }),
+                  });
+                  showToast({ title: 'Ride cancelled', tone: 'info' });
+                  await loadData();
+                } catch (err) {
+                  showToast({
+                    title: 'Cancel failed',
+                    description: err instanceof Error ? err.message : 'Unable to cancel ride',
+                    tone: 'danger',
+                  });
+                }
+              })();
+            }}
+          />
           {(activeTrip as unknown as { startPin?: string | null }).startPin ? (
             <View className="flex-row items-center justify-between rounded-3xl border border-accent/25 bg-accent/10 px-4 py-3">
               <Text className="text-xs font-bold text-foreground uppercase">

@@ -14,6 +14,7 @@ export interface ServiceCategoryGridProps {
   onSelectFood?: () => void;
   onSelectGrocery?: () => void;
   onSelectRides?: () => void;
+  onSelectParcel?: () => void;
   onSelectBundle?: () => void;
 }
 
@@ -26,6 +27,7 @@ export function ServiceCategoryGrid({
   onSelectFood,
   onSelectGrocery,
   onSelectRides,
+  onSelectParcel,
   onSelectBundle,
 }: ServiceCategoryGridProps) {
   const resolvedItems: ServiceCategoryItem[] = items ?? [
@@ -51,11 +53,11 @@ export function ServiceCategoryGrid({
       onPress: onSelectRides ?? (() => {}),
     },
     {
-      id: 'bundle',
-      label: 'Multi-Store\nBundle',
+      id: onSelectParcel ? 'parcel' : 'bundle',
+      label: onSelectParcel ? 'Parcel\nDelivery' : 'Multi-Store\nBundle',
       iconText: '📦',
       badgeColor: '#EC4899',
-      onPress: onSelectBundle ?? (() => {}),
+      onPress: onSelectParcel ?? onSelectBundle ?? (() => {}),
     },
   ];
 

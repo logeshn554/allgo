@@ -15,7 +15,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  APP_IDS,
   DELIVERY_JOB_STATUSES,
+  PARCEL_SIZES,
   DELIVERY_STOP_STATUSES,
   DELIVERY_STOP_TYPES,
   MAX_BUNDLE_DISTANCE_KM,
@@ -30,6 +32,7 @@ import {
   customerReviews,
   deliveryJobs,
   deliveryStops,
+  deliveryTrackingEvents,
   desc,
   eq,
   getDb,
@@ -37,6 +40,7 @@ import {
   inAppNotifications,
   inventory,
   inventoryMovements,
+  isNull,
   lte,
   mobilityPartnerProfiles,
   offers,
@@ -91,6 +95,47 @@ const transitionOrderSchema = z.object({
   ]),
   reason: z.string().max(300).optional(),
 });
+
+
+const parcelEstimateSchema = z.object({
+  pickupLatitude: z.number().min(-90).max(90),
+  pickupLongitude: z.number().min(-180).max(180),
+  dropoffLatitude: z.number().min(-90).max(90),
+  dropoffLongitude: z.number().min(-180).max(180),
+  packageSize: z
+    .enum([PARCEL_SIZES.DOCUMENT, PARCEL_SIZES.SMALL, PARCEL_SIZES.MEDIUM, PARCEL_SIZES.LARGE])
+    .default(PARCEL_SIZES.SMALL),
+});
+
+const createParcelSchema = parcelEstimateSchema.extend({
+  pickupAddress: z.string().min(3).max(300),
+  dropoffAddress: z.string().min(3).max(300),
+  recipientName: z.string().min(2).max(120),
+  recipientPhone: z.string().min(7).max(20),
+  packageDescription: z.string().max(300).optional(),
+});
+
+const PARCEL_SIZE_MULTIPLIER: Record<string, number> = {
+  [PARCEL_SIZES.DOCUMENT]: 1.0,
+  [PARCEL_SIZES.SMALL]: 1.15,
+  [PARCEL_SIZES.MEDIUM]: 1.4,
+  [PARCEL_SIZES.LARGE]: 1.8,
+};
+
+function computeParcelFee(distanceKm: number, packageSize: string): {
+  distanceKm: number;
+  estimatedMinutes: number;
+  fee: number;
+  driverPayout: number;
+} {
+  const safeDist = Math.max(0.5, Number(distanceKm.toFixed(2)));
+  const multiplier = PARCEL_SIZE_MULTIPLIER[packageSize] ?? 1.15;
+  const rawFee = (30 + safeDist * 12) * multiplier;
+  const fee = roundMoney(rawFee);
+  const driverPayout = roundMoney(Math.max(25, fee * 0.8));
+  const estimatedMinutes = Math.max(12, Math.round(safeDist * 4 + 8));
+  return { distanceKm: safeDist, estimatedMinutes, fee, driverPayout };
+}
 
 @ApiTags('Orders')
 @ApiBearerAuth()
@@ -1282,6 +1327,198 @@ export class OrdersController {
       .returning();
 
     return review;
+  }
+
+  @Post('parcels/estimate')
+  async estimateParcel(
+    @Body(new ZodValidationPipe(parcelEstimateSchema))
+    body: z.infer<typeof parcelEstimateSchema>,
+  ) {
+    const distKm = haversineDistanceKm(
+      { latitude: body.pickupLatitude, longitude: body.pickupLongitude },
+      { latitude: body.dropoffLatitude, longitude: body.dropoffLongitude },
+    );
+    const quote = computeParcelFee(distKm, body.packageSize);
+    return {
+      ...quote,
+      packageSize: body.packageSize,
+      estimatedFee: toMoneyString(quote.fee),
+      currency: 'INR',
+    };
+  }
+
+  @Post('parcels/request')
+  async requestParcelDelivery(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(createParcelSchema))
+    body: z.infer<typeof createParcelSchema>,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Customer profile required');
+    }
+    const db = getDb();
+    const distKm = haversineDistanceKm(
+      { latitude: body.pickupLatitude, longitude: body.pickupLongitude },
+      { latitude: body.dropoffLatitude, longitude: body.dropoffLongitude },
+    );
+    const quote = computeParcelFee(distKm, body.packageSize);
+
+    const created = await db.transaction(async (tx) => {
+      const [job] = await tx
+        .insert(deliveryJobs)
+        .values({
+          status: DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT,
+          pickupLatitude: body.pickupLatitude,
+          pickupLongitude: body.pickupLongitude,
+          dropoffLatitude: body.dropoffLatitude,
+          dropoffLongitude: body.dropoffLongitude,
+          estimatedDistanceKm: quote.distanceKm,
+          payoutAmount: toMoneyString(quote.driverPayout),
+          currency: 'INR',
+        })
+        .returning();
+
+      await tx.insert(deliveryStops).values([
+        {
+          deliveryJobId: job.id,
+          stopType: DELIVERY_STOP_TYPES.PICKUP,
+          sequence: 1,
+          addressLabel: `Parcel Pickup (${body.packageSize}): ${body.pickupAddress}`,
+          latitude: body.pickupLatitude,
+          longitude: body.pickupLongitude,
+          status: DELIVERY_STOP_STATUSES.PENDING,
+        },
+        {
+          deliveryJobId: job.id,
+          stopType: DELIVERY_STOP_TYPES.DROPOFF,
+          sequence: 2,
+          addressLabel: `Parcel Dropoff (${body.recipientName}, ${body.recipientPhone}): ${body.dropoffAddress}`,
+          latitude: body.dropoffLatitude,
+          longitude: body.dropoffLongitude,
+          status: DELIVERY_STOP_STATUSES.PENDING,
+        },
+      ]);
+
+      await tx.insert(deliveryTrackingEvents).values({
+        deliveryJobId: job.id,
+        status: DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT,
+        latitude: body.pickupLatitude,
+        longitude: body.pickupLongitude,
+        note: `parcel_customer:${identity.userId}|size:${body.packageSize}|${body.packageDescription ?? ''}`,
+      });
+
+      return job;
+    });
+
+    await this.realtime.notifyUser({
+      userId: identity.userId,
+      appId: APP_IDS.CUSTOMER,
+      eventType: 'parcel.requested',
+      title: 'Parcel Delivery Requested',
+      body: `Finding a nearby AllGo partner for your ${body.packageSize} parcel to ${body.dropoffAddress}.`,
+      payload: {
+        deliveryJobId: created.id,
+        estimatedFee: toMoneyString(quote.fee),
+        estimatedMinutes: quote.estimatedMinutes,
+      },
+    });
+
+    await this.realtime.broadcastToOnlinePartners({
+      eventType: 'delivery.available',
+      title: 'New Parcel Delivery Available',
+      body: `${body.packageSize.toUpperCase()} parcel (${quote.distanceKm.toFixed(1)} km) • Payout ₹${toMoneyString(quote.driverPayout)}`,
+      payload: {
+        deliveryJobId: created.id,
+        type: 'parcel',
+        estimatedDistanceKm: quote.distanceKm,
+      },
+    });
+
+    return {
+      deliveryJob: created,
+      estimatedFee: toMoneyString(quote.fee),
+      estimatedMinutes: quote.estimatedMinutes,
+      packageSize: body.packageSize,
+      currency: 'INR',
+    };
+  }
+
+  @Get('parcels/mine')
+  async listMyParcels(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    const db = getDb();
+    const parcelEvents = await db
+      .select({
+        deliveryJobId: deliveryTrackingEvents.deliveryJobId,
+        note: deliveryTrackingEvents.note,
+        createdAt: deliveryTrackingEvents.createdAt,
+      })
+      .from(deliveryTrackingEvents)
+      .where(eq(deliveryTrackingEvents.status, DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT))
+      .orderBy(desc(deliveryTrackingEvents.createdAt))
+      .limit(100);
+
+    const userTag = `parcel_customer:${identity.userId}|`;
+    const matchingJobIds = parcelEvents
+      .filter((e) => typeof e.note === 'string' && e.note.startsWith(userTag))
+      .map((e) => e.deliveryJobId);
+
+    const results = [];
+    for (const jobId of matchingJobIds.slice(0, 25)) {
+      const [job] = await db
+        .select()
+        .from(deliveryJobs)
+        .where(and(eq(deliveryJobs.id, jobId), isNull(deliveryJobs.orderId), isNull(deliveryJobs.bundleId)))
+        .limit(1);
+      if (!job) continue;
+
+      const stops = await db
+        .select()
+        .from(deliveryStops)
+        .where(eq(deliveryStops.deliveryJobId, job.id));
+
+      let driver: {
+        name: string;
+        latitude: number | null;
+        longitude: number | null;
+      } | null = null;
+
+      if (job.partnerId) {
+        const [partner] = await db
+          .select({
+            name: mobilityPartnerProfiles.fullName,
+            latitude: partnerAvailability.currentLatitude,
+            longitude: partnerAvailability.currentLongitude,
+          })
+          .from(mobilityPartnerProfiles)
+          .leftJoin(
+            partnerAvailability,
+            eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id),
+          )
+          .where(eq(mobilityPartnerProfiles.id, job.partnerId))
+          .limit(1);
+        if (partner) {
+          driver = {
+            name: partner.name,
+            latitude: partner.latitude ?? null,
+            longitude: partner.longitude ?? null,
+          };
+        }
+      }
+
+      results.push({
+        id: job.id,
+        status: job.status,
+        estimatedDistanceKm: job.estimatedDistanceKm,
+        payoutAmount: job.payoutAmount,
+        currency: job.currency,
+        pickupAddress: stops.find((s) => s.stopType === DELIVERY_STOP_TYPES.PICKUP)?.addressLabel ?? '',
+        dropoffAddress: stops.find((s) => s.stopType === DELIVERY_STOP_TYPES.DROPOFF)?.addressLabel ?? '',
+        createdAt: job.createdAt.toISOString(),
+        driver,
+      });
+    }
+
+    return results;
   }
 }
 

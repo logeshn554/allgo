@@ -67,7 +67,17 @@ export const ORDER_TYPES = {
   GROCERY: 'grocery',
   PRODUCT: 'product',
   HOME_FOOD: 'home_food',
+  PARCEL: 'parcel',
 } as const;
+
+export const PARCEL_SIZES = {
+  DOCUMENT: 'document',
+  SMALL: 'small',
+  MEDIUM: 'medium',
+  LARGE: 'large',
+} as const;
+
+export type ParcelSize = (typeof PARCEL_SIZES)[keyof typeof PARCEL_SIZES];
 
 export type OrderType = (typeof ORDER_TYPES)[keyof typeof ORDER_TYPES];
 
