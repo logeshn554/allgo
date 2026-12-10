@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card } from 'heroui-native';
 import type { NearbyStoreResult } from '@org/types';
@@ -8,6 +8,7 @@ import {
   AppEmptyState,
   BrandHeader,
   BundleDeliveryCard,
+  SegmentedControl,
   useToast,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../lib/auth';
@@ -23,37 +24,63 @@ interface CustomerAddressSummary {
   isDefault: boolean;
 }
 
+interface ActiveStoreCartSummary {
+  cartId: string;
+  storeId: string;
+  storeName: string;
+  itemCount: number;
+  subtotal: number;
+}
+
 export default function CustomerBundleCheckoutScreen() {
   const { showToast } = useToast();
-  const { identity } = useSession();
+  const { identity, clearCart } = useSession();
   const [stores, setStores] = useState<NearbyStoreResult[]>([]);
+  const [activeCarts, setActiveCarts] = useState<ActiveStoreCartSummary[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [addresses, setAddresses] = useState<CustomerAddressSummary[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<'online' | 'cod'>('online');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const bundleKeyRef = useRef(`bnd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
-  const lat = identity?.customerProfile?.defaultLatitude ?? 11.0168;
-  const lon = identity?.customerProfile?.defaultLongitude ?? 76.9558;
+  const rawLat = identity?.customerProfile?.defaultLatitude;
+  const rawLon = identity?.customerProfile?.defaultLongitude;
+  const lat = rawLat !== null && rawLat !== undefined && rawLat !== 0 ? rawLat : 12.9716;
+  const lon = rawLon !== null && rawLon !== undefined && rawLon !== 0 ? rawLon : 77.5946;
 
-  useEffect(() => {
-    void Promise.all([
+  const loadBundleData = useCallback(async () => {
+    const [storeList, addressList, cartList] = await Promise.all([
       mobileCustomerApi
         .request<NearbyStoreResult[]>(`/discovery/nearby?latitude=${lat}&longitude=${lon}`)
         .catch(() => []),
       mobileCustomerApi.request<CustomerAddressSummary[]>('/customers/addresses').catch(() => []),
-    ])
-      .then(([storeList, addressList]) => {
-        setStores(storeList);
-        setAddresses(addressList);
-        const preferred = addressList.find((a) => a.isDefault) ?? addressList[0];
-        if (preferred) setSelectedAddressId(preferred.id);
-        return null;
-      })
-      .finally(() => setLoading(false));
+      mobileCustomerApi.request<ActiveStoreCartSummary[]>('/cart/mine').catch(() => []),
+    ]);
+    setStores(storeList);
+    setAddresses(addressList);
+    setActiveCarts(cartList);
+    setSelectedIds((prev) =>
+      prev.length > 0 ? prev : cartList.slice(0, 3).map((c) => c.storeId),
+    );
+    const preferred = addressList.find((a) => a.isDefault) ?? addressList[0];
+    if (preferred) setSelectedAddressId((prev) => prev ?? preferred.id);
   }, [lat, lon]);
 
+  useEffect(() => {
+    setLoading(true);
+    void loadBundleData().finally(() => setLoading(false));
+  }, [loadBundleData]);
+
+  const cartByStore = new Map(activeCarts.map((c) => [c.storeId, c]));
+
   const toggleStore = (storeId: string) => {
+    if (!cartByStore.has(storeId)) {
+      router.push(`/stores/${storeId}`);
+      return;
+    }
     setSelectedIds((prev) => {
       if (prev.includes(storeId)) return prev.filter((id) => id !== storeId);
       if (prev.length >= 3) {
@@ -68,7 +95,7 @@ export default function CustomerBundleCheckoutScreen() {
     });
   };
 
-  const selectedStores = stores.filter((s) => selectedIds.includes(s.storeId));
+  const selectedStores = stores.filter((s) => selectedIds.includes(s.storeId) && cartByStore.has(s.storeId));
   // Grocery/retail picked up first, hot food last
   const orderedStops = [...selectedStores]
     // oxlint-disable-next-line unicorn/no-array-sort
@@ -101,11 +128,24 @@ export default function CustomerBundleCheckoutScreen() {
   }
 
   return (
-    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4 pb-10">
+    <ScrollView
+      className="flex-1 bg-background"
+      contentContainerClassName="gap-4 p-4 pb-10"
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={async () => {
+            setRefreshing(true);
+            await loadBundleData();
+            setRefreshing(false);
+          }}
+        />
+      }
+    >
       <BrandHeader subtitle="BUNDLE FOOD + GROCERIES • 1 DELIVERY FEE" />
 
       <Text className="text-base font-bold text-foreground">
-        Select 2–3 Stores with Active Carts
+        Select 2–3 Stores with Active Carts ({activeCarts.length} ready)
       </Text>
       {stores.length === 0 ? (
         <AppEmptyState
@@ -115,7 +155,8 @@ export default function CustomerBundleCheckoutScreen() {
       ) : (
         <View className="gap-2">
           {stores.map((store) => {
-            const active = selectedIds.includes(store.storeId);
+            const cartInfo = cartByStore.get(store.storeId);
+            const active = selectedIds.includes(store.storeId) && Boolean(cartInfo);
             return (
               <Card
                 key={store.storeId}
@@ -127,7 +168,9 @@ export default function CustomerBundleCheckoutScreen() {
                   <View className="flex-1">
                     <Text className="text-sm font-bold text-foreground">{store.storeName}</Text>
                     <Text className="text-xs text-muted">
-                      {store.businessType.replace('_', ' ').toUpperCase()}
+                      {cartInfo
+                        ? `${cartInfo.itemCount} items • ₹${cartInfo.subtotal.toFixed(2)}`
+                        : `${store.businessType.replace('_', ' ').toUpperCase()} • Tap to add items`}
                     </Text>
                   </View>
                   <Button
@@ -136,7 +179,9 @@ export default function CustomerBundleCheckoutScreen() {
                     className="rounded-full"
                     onPress={() => toggleStore(store.storeId)}
                   >
-                    <Button.Label>{active ? 'Selected' : 'Add'}</Button.Label>
+                    <Button.Label>
+                      {active ? 'Selected' : cartInfo ? 'Include' : 'Add Items'}
+                    </Button.Label>
                   </Button>
                 </View>
               </Card>
@@ -157,11 +202,24 @@ export default function CustomerBundleCheckoutScreen() {
         />
       ) : null}
 
+      <View className="gap-2">
+        <Text className="text-base font-bold text-foreground">Payment Method</Text>
+        <SegmentedControl
+          value={paymentMethod}
+          onChange={(v) => setPaymentMethod(v as 'online' | 'cod')}
+          options={[
+            { value: 'online', label: 'Online' },
+            { value: 'cod', label: 'Cash (COD)' },
+          ]}
+        />
+      </View>
+
       <Text className="text-base font-bold text-foreground">Delivery Address</Text>
       <AddressPicker
         addresses={addresses}
         selectedId={selectedAddressId ?? undefined}
         onSelect={setSelectedAddressId}
+        onAddNew={() => router.push('/addresses')}
       />
 
       <Button
@@ -179,10 +237,12 @@ export default function CustomerBundleCheckoutScreen() {
                   orderType: s.orderType === 'food' ? 'food' : 'grocery',
                 })),
                 addressId: selectedAddressId,
-                paymentMethod: 'online',
-                idempotencyKey: `bnd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                paymentMethod,
+                idempotencyKey: bundleKeyRef.current,
               }),
             });
+            bundleKeyRef.current = `bnd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+            clearCart();
             showToast({
               title: 'Bundle order placed',
               description: 'One partner will pick up all selected stores in sequence.',

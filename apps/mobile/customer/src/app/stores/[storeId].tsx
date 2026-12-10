@@ -55,6 +55,19 @@ export default function StoreDetailScreen() {
               item={{ ...item, basePrice: unitPrice }}
               quantityInCart={qty}
               onAdd={() => {
+                const targetStoreId = storeId ?? '';
+                if (targetStoreId) {
+                  void mobileCustomerApi
+                    .request('/cart/items', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        storeId: targetStoreId,
+                        catalogItemId: item.id,
+                        quantity: qty + 1,
+                      }),
+                    })
+                    .catch(() => undefined);
+                }
                 const ok = addToCart(
                   {
                     id: item.id,
@@ -67,17 +80,32 @@ export default function StoreDetailScreen() {
                         ? item.itemType
                         : 'food',
                   },
-                  storeId ?? '',
+                  targetStoreId,
                 );
                 if (!ok) {
                   showToast({
-                    title: 'Cart has items from another store',
-                    description: 'Clear your cart before adding from a different store.',
-                    tone: 'warning',
+                    title: 'Saved to multi-store bundle cart',
+                    description:
+                      'Open Bundle Checkout from Home to combine items across stores in 1 delivery.',
+                    tone: 'info',
                   });
                 }
               }}
-              onUpdateQuantity={(_itemId, nextQty) => updateCartQuantity(item.id, nextQty)}
+              onUpdateQuantity={(_itemId, nextQty) => {
+                updateCartQuantity(item.id, nextQty);
+                if (storeId && nextQty > 0) {
+                  void mobileCustomerApi
+                    .request('/cart/items', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        storeId,
+                        catalogItemId: item.id,
+                        quantity: nextQty,
+                      }),
+                    })
+                    .catch(() => undefined);
+                }
+              }}
             />
           );
         })
