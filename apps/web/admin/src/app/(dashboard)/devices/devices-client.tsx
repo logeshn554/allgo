@@ -31,14 +31,28 @@ export function AdminDevicesClient({ initialSessions }: { initialSessions: Sessi
     <DeviceSessionsPanel
       sessions={sessions}
       onRevokeSession={async (sessionId) => {
-        await adminApi.delete(`/devices/sessions/${sessionId}`);
-        appToast.success('Session revoked', 'The selected device session was terminated.');
-        await loadSessions();
+        try {
+          await adminApi.delete(`/devices/sessions/${sessionId}`);
+          appToast.success('Session revoked', 'The selected device session was terminated.');
+          await loadSessions();
+        } catch (err) {
+          appToast.danger(
+            'Revocation failed',
+            err instanceof Error ? err.message : 'Unable to revoke the selected session.',
+          );
+        }
       }}
       onRevokeOtherSessions={async () => {
-        await adminApi.post('/devices/sessions/revoke-others');
-        appToast.success('Other sessions revoked', 'Only your current device remains active.');
-        await loadSessions();
+        try {
+          await adminApi.post('/devices/sessions/revoke-others');
+          appToast.success('Other sessions revoked', 'Only your current device remains active.');
+          await loadSessions();
+        } catch (err) {
+          appToast.danger(
+            'Revocation failed',
+            err instanceof Error ? err.message : 'Unable to revoke other sessions.',
+          );
+        }
       }}
     />
   );

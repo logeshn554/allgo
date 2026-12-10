@@ -120,6 +120,10 @@ export async function proxy(request: NextRequest) {
     return withSecurityHeaders(NextResponse.next());
   }
 
+  // Fail closed on 'unavailable' so transient API outages never bypass auth on protected routes
+  if (!isPublicRoute) {
+    return redirectToLogin(request, pathname);
+  }
   return withSecurityHeaders(NextResponse.next());
 }
 

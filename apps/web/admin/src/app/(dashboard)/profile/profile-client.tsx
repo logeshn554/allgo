@@ -235,7 +235,7 @@ export function AdminProfileClient({
 
     setUploadingImage(true);
     try {
-      const apiBase = process.env['NEXT_PUBLIC_API_URL'] || 'http://localhost:3000';
+      const apiBase = process.env['NEXT_PUBLIC_API_URL'] || '';
       const formData = new FormData();
       formData.append('file', file);
 

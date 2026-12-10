@@ -9,27 +9,58 @@ import { adminApi } from '../../../lib/auth';
 const ORDER_STATUS_OPTIONS = [
   { value: 'all', label: 'All Statuses' },
   { value: 'created', label: 'Created' },
-  { value: 'accepted', label: 'Accepted' },
+  { value: 'payment_pending', label: 'Payment Pending' },
+  { value: 'confirmed', label: 'Confirmed' },
+  { value: 'merchant_accepted', label: 'Merchant Accepted' },
   { value: 'preparing', label: 'Preparing' },
+  { value: 'ready_for_pickup', label: 'Ready for Pickup' },
+  { value: 'partner_assigned', label: 'Partner Assigned' },
+  { value: 'picked_up', label: 'Picked Up' },
   { value: 'in_transit', label: 'In Transit' },
   { value: 'delivered', label: 'Delivered' },
   { value: 'cancelled', label: 'Cancelled' },
+  { value: 'refunded', label: 'Refunded' },
 ];
 
 const RIDE_STATUS_OPTIONS = [
   { value: 'all', label: 'All Statuses' },
   { value: 'requested', label: 'Requested' },
-  { value: 'accepted', label: 'Accepted' },
-  { value: 'in_transit', label: 'In Transit' },
+  { value: 'searching_partner', label: 'Searching Partner' },
+  { value: 'handoff_offered', label: 'Handoff Offered' },
+  { value: 'partner_assigned', label: 'Partner Assigned' },
+  { value: 'partner_arrived', label: 'Partner Arrived' },
+  { value: 'in_progress', label: 'In Progress' },
   { value: 'completed', label: 'Completed' },
-  { value: 'cancelled', label: 'Cancelled' },
+  { value: 'cancelled_by_customer', label: 'Cancelled by Customer' },
+  { value: 'cancelled_by_partner', label: 'Cancelled by Partner' },
+  { value: 'cancelled_by_system', label: 'Cancelled by System' },
 ];
 
 function orderStatusColor(status: string): 'success' | 'warning' | 'danger' | 'accent' | 'default' {
   if (status === 'delivered' || status === 'completed') return 'success';
-  if (status === 'cancelled' || status === 'failed') return 'danger';
-  if (status === 'in_transit' || status === 'accepted' || status === 'preparing') return 'accent';
-  if (status === 'created' || status === 'requested') return 'warning';
+  if (status.startsWith('cancelled') || status === 'failed' || status === 'refunded') return 'danger';
+  if (
+    status === 'confirmed' ||
+    status === 'merchant_accepted' ||
+    status === 'preparing' ||
+    status === 'ready_for_pickup' ||
+    status === 'partner_assigned' ||
+    status === 'partner_arrived' ||
+    status === 'picked_up' ||
+    status === 'in_transit' ||
+    status === 'in_progress'
+  ) {
+    return 'accent';
+  }
+  if (
+    status === 'created' ||
+    status === 'payment_pending' ||
+    status === 'requested' ||
+    status === 'searching_partner' ||
+    status === 'handoff_offered'
+  ) {
+    return 'warning';
+  }
   return 'default';
 }
 
