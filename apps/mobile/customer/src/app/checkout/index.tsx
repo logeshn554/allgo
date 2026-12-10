@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { ORDER_TYPES } from '@org/constants';
-import { Button, Input } from 'heroui-native';
+import { Button, Card, Input } from 'heroui-native';
 import {
   AddressPicker,
   AppEmptyState,
@@ -200,6 +200,62 @@ export default function CustomerCheckoutScreen() {
           </Button>
         </View>
       </View>
+
+      <Card className="rounded-3xl border border-accent/40 bg-surface p-4">
+        <View className="gap-2">
+          <Text className="text-xs font-bold uppercase tracking-wide text-accent">
+            AllGo Grocery + Food Multi-Checkout
+          </Text>
+          <Text className="text-sm font-semibold text-foreground">
+            {derivedOrderType === ORDER_TYPES.GROCERY
+              ? 'Add Restaurant Food in the same delivery (1 shared fee)?'
+              : 'Add Instamart Groceries in the same delivery (1 shared fee)?'}
+          </Text>
+          <Text className="text-xs text-muted">
+            Combine 2–3 stores into one multi-stop checkout with a single AllGo delivery partner.
+          </Text>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="mt-1 rounded-full"
+            isDisabled={submitting || !cartMerchantId}
+            onPress={async () => {
+              if (!cartMerchantId) return;
+              setSubmitting(true);
+              try {
+                await mobileCustomerApi.request(`/cart/${cartMerchantId}`, { method: 'DELETE' }).catch(() => null);
+                for (const item of cartItems) {
+                  // oxlint-disable-next-line eslint/no-await-in-loop
+                  await mobileCustomerApi.request('/cart/items', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      storeId: cartMerchantId,
+                      catalogItemId: item.id,
+                      quantity: item.quantity,
+                    }),
+                  });
+                }
+                showToast({
+                  title: 'Cart saved to Multi-Checkout',
+                  description: 'Add a 2nd store to unlock 1 shared delivery fee.',
+                  tone: 'success',
+                });
+                router.push('/bundle');
+              } catch (err) {
+                showToast({
+                  title: 'Unable to sync cart',
+                  description: err instanceof Error ? err.message : 'Please try again',
+                  tone: 'danger',
+                });
+              } finally {
+                setSubmitting(false);
+              }
+            }}
+          >
+            <Button.Label>+ Add Store &amp; Multi-Checkout →</Button.Label>
+          </Button>
+        </View>
+      </Card>
 
       <PriceSummary
         summary={{
