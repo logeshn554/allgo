@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type {
   DeliveryJobCardProps,
   DutyToggleProps,
@@ -22,6 +22,7 @@ import { Chip, Input, Surface, Switch } from '@heroui/react';
 import { cn } from '../../utils';
 import { AppButton } from '../buttons/app-button';
 import { AppEmptyState } from '../feedback/app-feedback';
+import { MapPreview } from './map-preview';
 
 export function LocationPicker({
   value,
@@ -31,23 +32,79 @@ export function LocationPicker({
   isLocating = false,
 }: LocationPickerProps) {
   const [text, setText] = useState(address);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (address && address !== text) {
+      setText(address);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address]);
+
+  const handleGeocode = async () => {
+    const trimmed = text.trim();
+    if (trimmed.length < 3) {
+      setSearchError('Enter at least 3 characters to search.');
+      return;
+    }
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(trimmed)}`,
+      );
+      if (!res.ok) {
+        setSearchError('Location search is temporarily unavailable.');
+        return;
+      }
+      const rows = (await res.json()) as Array<{
+        lat?: string;
+        lon?: string;
+        display_name?: string;
+      }>;
+      const lat = Number(rows[0]?.lat);
+      const lng = Number(rows[0]?.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        setSearchError('No matching address found.');
+        return;
+      }
+      const resolved = rows[0]?.display_name || trimmed;
+      setText(resolved);
+      onChange({ latitude: lat, longitude: lng }, resolved);
+    } catch {
+      setSearchError('Unable to reach geocoding service.');
+    } finally {
+      setSearching(false);
+    }
+  };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <Input
           value={text}
           onChange={(e) => {
             const next = e.target.value;
             setText(next);
+            setSearchError(null);
             if (value) {
               onChange(value, next);
             }
           }}
-          placeholder="Enter address or coordinates"
+          placeholder="Search street, landmark, or city"
           aria-label="Location address"
           className="min-w-0 flex-1"
         />
+        <AppButton
+          size="sm"
+          variant="outline"
+          isLoading={searching}
+          isDisabled={text.trim().length < 3}
+          onPress={() => void handleGeocode()}
+        >
+          Find
+        </AppButton>
         <AppButton
           size="sm"
           variant="secondary"
@@ -55,15 +112,14 @@ export function LocationPicker({
           loadingText="Locating..."
           onPress={onUseCurrentLocation}
         >
-          Use Current Location
+          Use Current GPS
         </AppButton>
       </div>
+      {searchError ? <p className="text-xs text-danger">{searchError}</p> : null}
       {value ? (
-        <p className="text-xs text-muted">
-          Selected: {value.latitude.toFixed(5)}, {value.longitude.toFixed(5)}
-        </p>
+        <MapPreview point={value} label={text.trim() || 'Selected Location'} compact />
       ) : (
-        <p className="text-xs text-muted">No location selected yet.</p>
+        <p className="text-xs text-muted">No location pinned yet. Search or use GPS.</p>
       )}
     </div>
   );

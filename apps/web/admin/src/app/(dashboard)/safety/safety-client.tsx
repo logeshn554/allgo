@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Chip, Tabs } from '@heroui/react';
-import { AdminDataTable, appToast, type AdminDataTableColumn } from '@org/ui-web';
+import { AdminDataTable, MapPreview, appToast, type AdminDataTableColumn } from '@org/ui-web';
 import type { AdminSafetyEventRow } from '../../../lib/admin-types';
 import { adminApi } from '../../../lib/auth';
 
@@ -24,6 +24,7 @@ export function AdminSafetyClient({
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [selectedEvent, setSelectedEvent] = useState<AdminSafetyEventRow | null>(null);
 
   const loadEvents = useCallback(async () => {
     const data = await adminApi.get<AdminSafetyEventRow[]>('/admin/safety-events?limit=100');
@@ -101,9 +102,18 @@ export function AdminSafetyClient({
         cell: (e) => (
           <div className="flex flex-col gap-0.5">
             {e.latitude != null && e.longitude != null && (
-              <span className="font-mono text-xs text-foreground">
-                {e.latitude.toFixed(5)}, {e.longitude.toFixed(5)}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs text-foreground">
+                  {e.latitude.toFixed(5)}, {e.longitude.toFixed(5)}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => setSelectedEvent(e)}
+                >
+                  View Map
+                </Button>
+              </div>
             )}
             <span className="text-xs text-muted">{e.notes || 'No notes provided'}</span>
           </div>
@@ -168,7 +178,25 @@ export function AdminSafetyClient({
   );
 
   return (
-    <AdminDataTable
+    <div className="space-y-4">
+      {selectedEvent && selectedEvent.latitude != null && selectedEvent.longitude != null ? (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-semibold text-foreground">
+              SOS Incident Pin · Trip {selectedEvent.rideTripId.slice(0, 8)}
+            </span>
+            <Button size="sm" variant="ghost" onPress={() => setSelectedEvent(null)}>
+              Close Map
+            </Button>
+          </div>
+          <MapPreview
+            point={{ latitude: selectedEvent.latitude, longitude: selectedEvent.longitude }}
+            label={`${selectedEvent.eventType.replace(/_/g, ' ').toUpperCase()} Alert`}
+            statusLabel={selectedEvent.status.replace(/_/g, ' ')}
+          />
+        </div>
+      ) : null}
+      <AdminDataTable
       title="Ride Safety & SOS Alerts"
       description="Monitor and resolve emergency SOS triggers, route deviations, and rider/driver safety alerts."
       items={filtered}
@@ -214,5 +242,6 @@ export function AdminSafetyClient({
         </Tabs>
       }
     />
+    </div>
   );
 }

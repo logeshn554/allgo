@@ -12,6 +12,7 @@ export * from './device-sessions-panel';
 export * from './errors/error-views';
 export * from './feedback/app-feedback';
 export * from './inputs/app-inputs';
+export * from './mobility/map-preview';
 export * from './mobility/mobility-components';
 export * from './modals/app-overlays';
 export * from './onboarding/onboarding-components';

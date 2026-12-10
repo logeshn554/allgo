@@ -14,6 +14,7 @@ import {
   AuthHeader,
   AuthLayout,
   DeviceSessionsPanel,
+  MapPreview,
   PhoneNumberForm,
   appToast,
   renderNextLink,
@@ -30,6 +31,12 @@ interface DeliveryJobRow {
   estimatedDistanceKm: number;
   payoutAmount: string;
   currency: string;
+  pickupLatitude?: number | string | null;
+  pickupLongitude?: number | string | null;
+  dropoffLatitude?: number | string | null;
+  dropoffLongitude?: number | string | null;
+  pickupAddress?: string | null;
+  dropoffAddress?: string | null;
 }
 
 interface RideRequestRow {
@@ -352,8 +359,22 @@ export default function MobilityPartnerPage() {
             <div className="rounded-2xl border border-accent/40 bg-surface p-6 shadow-surface">
               <h2 className="text-lg font-semibold text-foreground">Active Deliveries</h2>
               <div className="mt-4 divide-y divide-separator">
-                {activeDeliveries.map((job) => (
-                  <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                {activeDeliveries.map((job) => {
+                  const pLat = Number(job.pickupLatitude);
+                  const pLng = Number(job.pickupLongitude);
+                  const dLat = Number(job.dropoffLatitude);
+                  const dLng = Number(job.dropoffLongitude);
+                  const pickupPt =
+                    Number.isFinite(pLat) && Number.isFinite(pLng) && (pLat !== 0 || pLng !== 0)
+                      ? { latitude: pLat, longitude: pLng }
+                      : null;
+                  const dropoffPt =
+                    Number.isFinite(dLat) && Number.isFinite(dLng) && (dLat !== 0 || dLng !== 0)
+                      ? { latitude: dLat, longitude: dLng }
+                      : null;
+                  return (
+                  <div key={job.id} className="space-y-3 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-sm font-medium text-foreground">
                         Delivery #{job.id.slice(0, 8)} · {job.status.replace(/_/g, ' ').toUpperCase()}
@@ -433,7 +454,19 @@ export default function MobilityPartnerPage() {
                       ) : null}
                     </div>
                   </div>
-                ))}
+                  {pickupPt || dropoffPt ? (
+                    <MapPreview
+                      point={pickupPt ?? dropoffPt}
+                      label={job.pickupAddress || 'Merchant Pickup'}
+                      secondaryPoint={pickupPt && dropoffPt ? dropoffPt : null}
+                      secondaryLabel={job.dropoffAddress || 'Customer Dropoff'}
+                      statusLabel={job.status.replace(/_/g, ' ')}
+                      compact
+                    />
+                  ) : null}
+                  </div>
+                  );
+                })}
               </div>
             </div>
           ) : null}
