@@ -158,8 +158,6 @@ export default function CustomerPage() {
   const [pitStopStoreId, setPitStopStoreId] = useState<string>('');
   const [ridesRefreshTick, setRidesRefreshTick] = useState(0);
   const [reviewOrderId, setReviewOrderId] = useState<string | null>(null);
-  const [reviewRating, setReviewRating] = useState<number>(5);
-  const [reviewComment, setReviewComment] = useState<string>('');
   const orderKeyRef = useRef<{ itemId: string; key: string } | null>(null);
   const rideKeyRef = useRef<{ categoryId: string; key: string } | null>(null);
 

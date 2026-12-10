@@ -7,6 +7,7 @@ import {
   AppEmptyState,
   BrandHeader,
   DriverInfoCard,
+  RidePitStopCard,
   SosButton,
   TripStatusCard,
   detectCurrentLocation,
@@ -35,6 +36,8 @@ export default function CustomerRidesScreen() {
   const [trips, setTrips] = useState<RideTripSummary[]>([]);
   const [dropoffAddress, setDropoffAddress] = useState('');
   const [pickupAddress, setPickupAddress] = useState('Current Location');
+  const [pitStopEnabled, setPitStopEnabled] = useState(false);
+  const [pitStopNote, setPitStopNote] = useState('');
   const [rideEstimate, setRideEstimate] = useState<{
     estimatedFare?: number;
     distanceKm?: number;
@@ -169,7 +172,10 @@ export default function CustomerRidesScreen() {
           body: JSON.stringify({
             deliveryJobId,
             categoryId: selectedCategoryId,
-            dropoffAddress: dropoffAddress.trim(),
+            dropoffAddress:
+              pitStopEnabled && pitStopNote.trim()
+                ? `${dropoffAddress.trim()} [Pit-Stop: ${pitStopNote.trim()}]`
+                : dropoffAddress.trim(),
             dropoffLatitude: dropoffCoords.lat,
             dropoffLongitude: dropoffCoords.lng,
             paymentMethod: 'cash',
@@ -189,7 +195,10 @@ export default function CustomerRidesScreen() {
             pickupAddress: pickupAddress.trim() || 'Current Location',
             pickupLatitude: resolvedPickup.lat,
             pickupLongitude: resolvedPickup.lng,
-            dropoffAddress: dropoffAddress.trim(),
+            dropoffAddress:
+              pitStopEnabled && pitStopNote.trim()
+                ? `${dropoffAddress.trim()} [Pit-Stop: ${pitStopNote.trim()}]`
+                : dropoffAddress.trim(),
             dropoffLatitude: dropoffCoords.lat,
             dropoffLongitude: dropoffCoords.lng,
             paymentMethod: 'cash',
@@ -204,6 +213,8 @@ export default function CustomerRidesScreen() {
       }
       bookingKeyRef.current = `ride-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       setDropoffAddress('');
+      setPitStopEnabled(false);
+      setPitStopNote('');
       await loadData();
     } catch (err) {
       showToast({
@@ -286,6 +297,13 @@ export default function CustomerRidesScreen() {
               })}
             </View>
           ) : null}
+
+          <RidePitStopCard
+            enabled={pitStopEnabled}
+            onToggle={setPitStopEnabled}
+            pitStopNote={pitStopNote}
+            onChangeNote={setPitStopNote}
+          />
 
           <Button
             isDisabled={submitting || !selectedCategoryId}
@@ -388,8 +406,8 @@ export default function CustomerRidesScreen() {
                               method: 'POST',
                               body: JSON.stringify({
                                 eventType: 'sos',
-                                latitude: pickupLat,
-                                longitude: pickupLng,
+                                latitude: gpsPickup?.lat,
+                                longitude: gpsPickup?.lng,
                               }),
                             },
                           );
