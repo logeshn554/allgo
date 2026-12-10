@@ -37,6 +37,17 @@ interface StoreOrderRow {
   status: string;
   totalAmount: string;
   currency: string;
+  items?: Array<{ id: string; itemName: string; quantity: number; lineTotal: string }>;
+}
+
+interface CatalogItemRow {
+  id: string;
+  name: string;
+  itemType: string;
+  basePrice: string;
+  currency: string;
+  isAvailable: boolean;
+  quantityOnHand: number | null;
 }
 
 const NAV_ITEMS = [
@@ -67,6 +78,7 @@ export default function MerchantStudioPage() {
   const [stores, setStores] = useState<StoreRow[]>([]);
   const [selectedStoreId, setSelectedStoreId] = useState<string>('');
   const [orders, setOrders] = useState<StoreOrderRow[]>([]);
+  const [catalogItems, setCatalogItems] = useState<CatalogItemRow[]>([]);
   const [plans, setPlans] = useState<SubscriptionPlanSummary[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
 
@@ -77,28 +89,38 @@ export default function MerchantStudioPage() {
 
   const activeMembership = identity?.merchantMemberships[0] ?? null;
 
+  const loadStoreData = useCallback(async (storeId: string) => {
+    if (!storeId) {
+      setOrders([]);
+      setCatalogItems([]);
+      return;
+    }
+    const [ordersRes, itemsRes] = await Promise.allSettled([
+      merchantApi.get<StoreOrderRow[]>(`/orders/store/${storeId}`),
+      merchantApi.get<CatalogItemRow[]>(`/catalog/stores/${storeId}/items`),
+    ]);
+    if (ordersRes.status === 'fulfilled') setOrders(ordersRes.value);
+    if (itemsRes.status === 'fulfilled') setCatalogItems(itemsRes.value);
+  }, []);
+
   const loadData = useCallback(async () => {
     try {
       const me = await merchantApi.getMe();
       setIdentity(me);
       const membership = me.merchantMemberships[0];
       if (membership) {
-        const [storeList, planList, sessList] = await Promise.all([
+        const [storeRes, planRes, sessRes] = await Promise.allSettled([
           merchantApi.get<StoreRow[]>(`/merchants/${membership.merchantAccountId}/stores`),
           merchantApi.get<SubscriptionPlanSummary[]>('/subscriptions/plans'),
           merchantApi.get<SessionRow[]>('/devices/sessions'),
         ]);
-        setStores(storeList);
-        setPlans(planList);
-        setSessions(sessList);
-        const firstStoreId = storeList[0]?.id || '';
-        setSelectedStoreId((prev) => prev || firstStoreId);
-        if (firstStoreId) {
-          const storeOrders = await merchantApi.get<StoreOrderRow[]>(
-            `/orders/store/${firstStoreId}`,
-          );
-          setOrders(storeOrders);
+        if (storeRes.status === 'fulfilled') {
+          setStores(storeRes.value);
+          const firstStoreId = storeRes.value[0]?.id || '';
+          setSelectedStoreId((prev) => prev || firstStoreId);
         }
+        if (planRes.status === 'fulfilled') setPlans(planRes.value);
+        if (sessRes.status === 'fulfilled') setSessions(sessRes.value);
       }
     } catch {
       setIdentity(null);
@@ -111,42 +133,64 @@ export default function MerchantStudioPage() {
     void loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    if (selectedStoreId) {
+      void loadStoreData(selectedStoreId);
+    }
+  }, [selectedStoreId, loadStoreData]);
+
   async function handleOnboard(e: FormEvent) {
     e.preventDefault();
-    await merchantApi.post('/merchants/onboard', {
-      ownerName,
-      businessName,
-      businessType,
-      storeName: storeName || businessName,
-      addressLine1,
-      city,
-      state: 'KA',
-      postalCode: '560001',
-      latitude: 12.9716,
-      longitude: 77.5946,
-      fssaiLicenseNumber: fssai || undefined,
-    });
-    setStatusMessage('Business submitted for verification!');
-    await loadData();
+    try {
+      await merchantApi.post('/merchants/onboard', {
+        ownerName,
+        businessName,
+        businessType,
+        storeName: storeName || businessName,
+        addressLine1,
+        city,
+        state: 'KA',
+        postalCode: '560001',
+        latitude: 12.9716,
+        longitude: 77.5946,
+        fssaiLicenseNumber: fssai || undefined,
+      });
+      setStatusMessage('Business submitted for verification!');
+      await loadData();
+    } catch (err) {
+      appToast.danger('Onboarding failed', err instanceof Error ? err.message : 'Unable to submit');
+    }
   }
 
   async function handleCreateItem(e: FormEvent) {
     e.preventDefault();
     if (!selectedStoreId) return;
-    await merchantApi.post('/catalog/items', {
-      storeId: selectedStoreId,
-      name: itemName,
-      itemType,
-      basePrice: Number.parseFloat(itemPrice),
-    });
-    setItemName('');
-    setStatusMessage('Catalog item added');
+    try {
+      await merchantApi.post('/catalog/items', {
+        storeId: selectedStoreId,
+        name: itemName,
+        itemType,
+        basePrice: Number.parseFloat(itemPrice),
+      });
+      setItemName('');
+      setStatusMessage('Catalog item added');
+      await loadStoreData(selectedStoreId);
+    } catch (err) {
+      appToast.danger('Create failed', err instanceof Error ? err.message : 'Unable to add item');
+    }
   }
 
   async function handleOrderTransition(orderId: string, status: string) {
-    await merchantApi.patch(`/orders/${orderId}/status`, { status });
-    setStatusMessage(`Order updated to ${status}`);
-    await loadData();
+    try {
+      await merchantApi.patch(`/orders/${orderId}/status`, { status });
+      setStatusMessage(`Order updated to ${status.replace(/_/g, ' ')}`);
+      await loadStoreData(selectedStoreId);
+    } catch (err) {
+      appToast.danger(
+        'Order update failed',
+        err instanceof Error ? err.message : 'Unable to transition order',
+      );
+    }
   }
 
   if (loading) {
@@ -328,46 +372,103 @@ export default function MerchantStudioPage() {
       ) : null}
 
       {activeNav === 'catalog' ? (
-        <Card className="rounded-2xl border border-border bg-surface p-2 shadow-surface sm:p-3">
-          <Card.Header>
-            <Card.Title className="text-lg font-semibold">Add Product or Menu Item</Card.Title>
-          </Card.Header>
-          <Card.Content>
-            <Form onSubmit={handleCreateItem} className="grid items-end gap-3 sm:grid-cols-4">
-              <AppInput
-                name="itemName"
-                label="Item Name"
-                placeholder="Item Name"
-                isRequired
-                value={itemName}
-                onChange={setItemName}
-              />
-              <AppSelect
-                label="Category"
-                value={itemType}
-                onChange={setItemType}
-                options={[
-                  { value: 'food', label: 'Food Menu Item' },
-                  { value: 'home_food', label: 'Home-Cooked Meal' },
-                  { value: 'grocery', label: 'Grocery' },
-                  { value: 'product', label: 'General Product' },
-                ]}
-              />
-              <AppInput
-                name="itemPrice"
-                type="number"
-                label="Price"
-                placeholder="199"
-                isRequired
-                value={itemPrice}
-                onChange={setItemPrice}
-              />
-              <AppButton type="submit" variant="primary" className="w-full">
-                Add Item
-              </AppButton>
-            </Form>
-          </Card.Content>
-        </Card>
+        <div className="space-y-4">
+          <Card className="rounded-2xl border border-border bg-surface p-2 shadow-surface sm:p-3">
+            <Card.Header>
+              <Card.Title className="text-lg font-semibold">Add Product or Menu Item</Card.Title>
+            </Card.Header>
+            <Card.Content>
+              <Form onSubmit={handleCreateItem} className="grid items-end gap-3 sm:grid-cols-4">
+                <AppInput
+                  name="itemName"
+                  label="Item Name"
+                  placeholder="Item Name"
+                  isRequired
+                  value={itemName}
+                  onChange={setItemName}
+                />
+                <AppSelect
+                  label="Category"
+                  value={itemType}
+                  onChange={setItemType}
+                  options={[
+                    { value: 'food', label: 'Food Menu Item' },
+                    { value: 'home_food', label: 'Home-Cooked Meal' },
+                    { value: 'grocery', label: 'Grocery' },
+                    { value: 'product', label: 'General Product' },
+                  ]}
+                />
+                <AppInput
+                  name="itemPrice"
+                  type="number"
+                  label="Price"
+                  placeholder="199"
+                  isRequired
+                  value={itemPrice}
+                  onChange={setItemPrice}
+                />
+                <AppButton type="submit" variant="primary" className="w-full">
+                  Add Item
+                </AppButton>
+              </Form>
+            </Card.Content>
+          </Card>
+
+          <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
+            <h2 className="text-lg font-semibold text-foreground">Store Catalog Items</h2>
+            <div className="mt-4 divide-y divide-separator">
+              {catalogItems.length === 0 ? (
+                <p className="py-4 text-sm text-muted">No catalog items for this store yet.</p>
+              ) : (
+                catalogItems.map((item) => (
+                  <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">
+                        {item.name} · {formatCurrency(item.basePrice, item.currency)}
+                      </p>
+                      <p className="text-xs text-muted">
+                        Stock: {item.quantityOnHand ?? 0} · {item.isAvailable ? 'Available' : 'Unavailable'}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onPress={async () => {
+                          try {
+                            await merchantApi.patch(`/catalog/items/${item.id}`, {
+                              isAvailable: !item.isAvailable,
+                            });
+                            await loadStoreData(selectedStoreId);
+                          } catch (err) {
+                            appToast.danger('Update failed', err instanceof Error ? err.message : 'Error');
+                          }
+                        }}
+                      >
+                        {item.isAvailable ? 'Mark Unavailable' : 'Mark Available'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger-soft"
+                        onPress={async () => {
+                          try {
+                            await merchantApi.delete(`/catalog/items/${item.id}`);
+                            setStatusMessage(`Removed ${item.name}`);
+                            await loadStoreData(selectedStoreId);
+                          } catch (err) {
+                            appToast.danger('Delete failed', err instanceof Error ? err.message : 'Error');
+                          }
+                        }}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {activeNav === 'orders' ? (
@@ -388,21 +489,45 @@ export default function MerchantStudioPage() {
                     </p>
                     <p className="text-xs text-muted">Status: {ord.status}</p>
                   </div>
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onPress={() => handleOrderTransition(ord.id, 'merchant_accepted')}
-                    >
-                      Accept
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onPress={() => handleOrderTransition(ord.id, 'ready_for_pickup')}
-                    >
-                      Ready for Pickup
-                    </Button>
+                  <div className="flex flex-wrap gap-2">
+                    {ord.status === 'confirmed' ? (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onPress={() => handleOrderTransition(ord.id, 'merchant_accepted')}
+                      >
+                        Accept
+                      </Button>
+                    ) : null}
+                    {ord.status === 'merchant_accepted' ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => handleOrderTransition(ord.id, 'preparing')}
+                      >
+                        Start Preparing
+                      </Button>
+                    ) : null}
+                    {ord.status === 'merchant_accepted' || ord.status === 'preparing' ? (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onPress={() => handleOrderTransition(ord.id, 'ready_for_pickup')}
+                      >
+                        Ready for Pickup
+                      </Button>
+                    ) : null}
+                    {ord.status === 'confirmed' ||
+                    ord.status === 'merchant_accepted' ||
+                    ord.status === 'preparing' ? (
+                      <Button
+                        size="sm"
+                        variant="danger-soft"
+                        onPress={() => handleOrderTransition(ord.id, 'cancelled')}
+                      >
+                        Cancel
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
               ))
