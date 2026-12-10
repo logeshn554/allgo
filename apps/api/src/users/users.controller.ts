@@ -82,6 +82,12 @@ export class UsersController {
           set: {
             displayName: body.displayName,
             contactEmail: body.contactEmail || null,
+            ...(body.defaultAddress
+              ? {
+                  defaultLatitude: body.defaultAddress.latitude,
+                  defaultLongitude: body.defaultAddress.longitude,
+                }
+              : {}),
           },
         })
         .returning();
@@ -181,6 +187,15 @@ export class UsersController {
           isDefault: body.isDefault,
         })
         .returning();
+      if (body.isDefault) {
+        await tx
+          .update(customerProfiles)
+          .set({
+            defaultLatitude: addr.latitude,
+            defaultLongitude: addr.longitude,
+          })
+          .where(eq(customerProfiles.id, customerId));
+      }
       return addr;
     });
   }
@@ -242,6 +257,16 @@ export class UsersController {
         })
         .where(eq(customerAddresses.id, existing.id))
         .returning();
+
+      if (updated && updated.isDefault) {
+        await tx
+          .update(customerProfiles)
+          .set({
+            defaultLatitude: updated.latitude,
+            defaultLongitude: updated.longitude,
+          })
+          .where(eq(customerProfiles.id, customerId));
+      }
 
       return updated;
     });
