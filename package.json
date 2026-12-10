@@ -32,7 +32,9 @@
     "start:web:admin:prod": "NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' PORT=3100 node apps/web/admin/.next/standalone/apps/web/admin/server.js",
     "start:web:customer:prod": "NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' PORT=3101 node apps/web/customer/.next/standalone/apps/web/customer/server.js",
     "start:web:merchant:prod": "NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' PORT=3102 node apps/web/merchant/.next/standalone/apps/web/merchant/server.js",
-    "start:web:driver:prod": "NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' PORT=3103 node apps/web/driver/.next/standalone/apps/web/driver/server.js"
+    "start:web:driver:prod": "NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' PORT=3103 node apps/web/driver/.next/standalone/apps/web/driver/server.js",
+    "prepare:web:standalone": "node tools/scripts/prepare-standalone.mjs",
+    "build:web:prod": "pnpm build:web && pnpm prepare:web:standalone"
   },
   "private": true,
   "devDependencies": {
