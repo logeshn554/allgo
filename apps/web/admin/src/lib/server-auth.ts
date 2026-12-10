@@ -23,7 +23,10 @@ export async function getServerIdentity(
   const apiBase =
     process.env['API_INTERNAL_URL'] ||
     process.env['NEXT_PUBLIC_API_URL'] ||
-    'http://localhost:3000';
+    (process.env['NODE_ENV'] !== 'production' ? 'http://localhost:3000' : '');
+  if (!apiBase) {
+    throw new Error('API_INTERNAL_URL or NEXT_PUBLIC_API_URL must be configured in production');
+  }
 
   const res = await fetch(`${apiBase}/api/me`, {
     method: 'GET',
@@ -67,7 +70,10 @@ export async function serverAdminGet<T>(path: string): Promise<T | null> {
   const apiBase =
     process.env['API_INTERNAL_URL'] ||
     process.env['NEXT_PUBLIC_API_URL'] ||
-    'http://localhost:3000';
+    (process.env['NODE_ENV'] !== 'production' ? 'http://localhost:3000' : '');
+  if (!apiBase) {
+    throw new Error('API_INTERNAL_URL or NEXT_PUBLIC_API_URL must be configured in production');
+  }
 
   try {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;

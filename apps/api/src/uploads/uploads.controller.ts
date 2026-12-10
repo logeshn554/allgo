@@ -126,8 +126,12 @@ export class UploadsController {
 
     const filename = `${randomUUID()}.${detectedExt}`;
     const key = `avatars/${identity.userId}/${filename}`;
-    const host = req.get('host') || 'localhost:3000';
-    const originUrl = `${req.protocol}://${host}`;
+    const configuredOrigin = process.env['BETTER_AUTH_URL']?.replace(/\/$/, '');
+    const host = req.get('host');
+    const originUrl = host ? `${req.protocol}://${host}` : configuredOrigin;
+    if (!originUrl) {
+      throw new BadRequestException('Unable to determine public upload origin URL');
+    }
 
     return this.storageService.uploadObject({
       key,

@@ -186,8 +186,14 @@ export const publicEnvSchema = z.object({
 export type PublicEnv = z.infer<typeof publicEnvSchema>;
 
 export function getPublicEnv(): PublicEnv {
+  const apiUrl =
+    process.env['NEXT_PUBLIC_API_URL'] ||
+    (process.env['NODE_ENV'] !== 'production' ? 'http://localhost:3000' : '');
+  if (!apiUrl) {
+    throw new Error('NEXT_PUBLIC_API_URL must be configured in production');
+  }
   return publicEnvSchema.parse({
-    NEXT_PUBLIC_API_URL: process.env['NEXT_PUBLIC_API_URL'] || 'http://localhost:3000',
+    NEXT_PUBLIC_API_URL: apiUrl,
     NEXT_PUBLIC_APP_NAME: process.env['NEXT_PUBLIC_APP_NAME'] || 'AllGo',
   });
 }
