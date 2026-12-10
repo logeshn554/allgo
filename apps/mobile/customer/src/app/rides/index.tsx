@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Button, Card, Input } from 'heroui-native';
 import type { RideTripSummary } from '@org/types';
@@ -252,17 +252,49 @@ export default function CustomerRidesScreen() {
             />
           ) : null}
           <SosButton
-            onPress={() => { void (async () => {
-              await mobileCustomerApi.request(`/rides/trips/${activeTrip.id}/safety-event`, {
-                method: 'POST',
-                body: JSON.stringify({
-                  eventType: 'sos',
-                  latitude: pickupLat,
-                  longitude: pickupLng,
-                }),
-              });
-              showToast({ title: 'Safety alert sent', tone: 'danger' });
-            })(); }}
+            onPress={() => {
+              const targetTripId = (activeTrip as unknown as { tripId?: string | null }).tripId;
+              if (!targetTripId) {
+                showToast({
+                  title: 'Trip not active yet',
+                  description: 'SOS is available once a driver is assigned to your trip.',
+                  tone: 'warning',
+                });
+                return;
+              }
+              Alert.alert(
+                'Send Emergency SOS?',
+                'This will immediately alert AllGo safety support with your location.',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Send SOS',
+                    style: 'destructive',
+                    onPress: () => {
+                      void (async () => {
+                        try {
+                          await mobileCustomerApi.request(`/rides/trips/${targetTripId}/safety-event`, {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              eventType: 'sos',
+                              latitude: pickupLat,
+                              longitude: pickupLng,
+                            }),
+                          });
+                          showToast({ title: 'Safety alert sent', tone: 'danger' });
+                        } catch (err) {
+                          showToast({
+                            title: 'SOS failed',
+                            description: err instanceof Error ? err.message : 'Unable to send safety alert',
+                            tone: 'danger',
+                          });
+                        }
+                      })();
+                    },
+                  },
+                ],
+              );
+            }}
           />
         </View>
       ) : null}
