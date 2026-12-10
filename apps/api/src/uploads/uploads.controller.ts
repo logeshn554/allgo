@@ -9,6 +9,7 @@ import {
   UploadedFile,
   UseGuards,
   UseInterceptors,
+  type OnModuleDestroy,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
@@ -62,14 +63,19 @@ function detectImageExtension(buffer: Buffer): 'png' | 'jpg' | 'webp' | null {
 @UseGuards(AuthGuard)
 @ApiBearerAuth()
 @ApiCookieAuth('allgo.session_token')
-export class UploadsController {
+export class UploadsController implements OnModuleDestroy {
   private readonly uploadRateBuckets = new Map<string, number[]>();
+  private static readonly MAX_BUCKETS = 2000;
 
   constructor(private readonly storageService: StorageService) {}
 
+  onModuleDestroy(): void {
+    this.uploadRateBuckets.clear();
+  }
+
   private enforceUploadRateLimit(userId: string): void {
     const now = Date.now();
-    if (this.uploadRateBuckets.size > 1000) {
+    if (this.uploadRateBuckets.size > 500) {
       for (const [key, timestamps] of this.uploadRateBuckets.entries()) {
         const active = timestamps.filter((ts) => now - ts < UPLOAD_WINDOW_MS);
         if (active.length === 0) {
@@ -77,6 +83,11 @@ export class UploadsController {
         } else {
           this.uploadRateBuckets.set(key, active);
         }
+      }
+      while (this.uploadRateBuckets.size >= UploadsController.MAX_BUCKETS) {
+        const oldestKey = this.uploadRateBuckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.uploadRateBuckets.delete(oldestKey);
       }
     }
     const recent = (this.uploadRateBuckets.get(userId) ?? []).filter(

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { APP_IDS } from '@org/constants';
 import {
   and,
@@ -36,9 +36,13 @@ export interface NotifyUserInput {
 }
 
 @Injectable()
-export class RealtimeService {
+export class RealtimeService implements OnModuleDestroy {
   private readonly logger = new Logger(RealtimeService.name);
   private readonly events$ = new Subject<RealtimeEvent>();
+
+  onModuleDestroy(): void {
+    this.events$.complete();
+  }
 
   /**
    * Subscribe to real-time events targeted to a specific authenticated userId.

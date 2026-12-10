@@ -51,13 +51,15 @@ async function bootstrap() {
 
   app.use(
     express.json({
-      limit: '2mb',
+      limit: '1mb',
       verify: (req, _res, buf) => {
-        (req as Request & { rawBody?: Buffer }).rawBody = buf;
+        if (req.url?.includes('/webhook')) {
+          (req as Request & { rawBody?: Buffer }).rawBody = buf;
+        }
       },
     }),
   );
-  app.use(express.urlencoded({ extended: true }));
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
   const globalPrefix = 'api';
   app.setGlobalPrefix(globalPrefix);
@@ -87,17 +89,15 @@ async function bootstrap() {
       jsonDocumentUrl: 'docs-json',
       swaggerOptions: { persistAuthorization: true },
     });
-    SwaggerModule.setup('docs', app, document, {
-      useGlobalPrefix: true,
-      jsonDocumentUrl: 'docs-json',
-      swaggerOptions: { persistAuthorization: true },
-    });
 
     app.use('/docs', swaggerStatic);
-    app.use(`/${globalPrefix}/docs`, swaggerStatic);
   }
 
-  await app.listen(env.PORT);
+  app.enableShutdownHooks();
+
+  const server = await app.listen(env.PORT);
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
 
   if (process.env['NX_READY_SIGNAL_SOCKET']) {
     try {

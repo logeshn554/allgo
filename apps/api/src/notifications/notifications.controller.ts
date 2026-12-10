@@ -12,7 +12,7 @@ import {
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { and, desc, eq, getDb, inAppNotifications, sql } from '@org/database';
 import type { AuthenticatedIdentity } from '@org/types';
-import { EMPTY, catchError, from, interval, map, merge, switchMap, type Observable } from 'rxjs';
+import { EMPTY, catchError, from, interval, map, merge, type Observable } from 'rxjs';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { RealtimeService } from './realtime.service';
 
@@ -93,7 +93,15 @@ export class NotificationsController {
     @CurrentIdentity() identity: AuthenticatedIdentity,
   ): Observable<MessageEvent> {
     const db = getDb();
-    const heartbeatMs = Math.max(3000, Number(process.env.REALTIME_HEARTBEAT_MS || 15000));
+    const heartbeatMs = Math.max(10_000, Number(process.env['REALTIME_HEARTBEAT_MS'] || 30_000));
+
+    const initialSync$ = from(fetchUnreadNotificationSummary(db, identity.userId)).pipe(
+      map((summary) => ({
+        type: 'notifications.sync',
+        data: summary,
+      })),
+      catchError(() => EMPTY),
+    );
 
     const instant$ = this.realtime.streamForUser(identity.userId).pipe(
       map((event) => ({
@@ -102,18 +110,14 @@ export class NotificationsController {
       })),
     );
 
-    const sync$ = interval(heartbeatMs).pipe(
-      switchMap(() =>
-        from(fetchUnreadNotificationSummary(db, identity.userId)).pipe(
-          map((summary) => ({
-            type: 'notifications.sync',
-            data: summary,
-          })),
-          catchError(() => EMPTY),
-        ),
-      ),
+    // Lightweight zero-DB keepalive ping prevents proxy idle disconnects without polling PostgreSQL
+    const keepalive$ = interval(heartbeatMs).pipe(
+      map(() => ({
+        type: 'ping',
+        data: { ts: Date.now() },
+      })),
     );
 
-    return merge(instant$, sync$);
+    return merge(initialSync$, instant$, keepalive$);
   }
 }
