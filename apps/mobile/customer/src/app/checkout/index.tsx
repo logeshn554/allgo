@@ -1,31 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { ORDER_TYPES } from '@org/constants';
-
-const roundMoney = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
-const toRad = (deg: number) => (deg * Math.PI) / 180;
-function haversineDistanceKm(
-  a: { latitude: number; longitude: number },
-  b: { latitude: number; longitude: number },
-): number {
-  const dLat = toRad(b.latitude - a.latitude);
-  const dLon = toRad(b.longitude - a.longitude);
-  const lat1 = toRad(a.latitude);
-  const lat2 = toRad(b.latitude);
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
-  return 2 * 6371 * Math.asin(Math.sqrt(h));
-}
 import { Button, Input } from 'heroui-native';
-interface CustomerAddressSummary {
-  id: string;
-  label: string;
-  addressLine1: string;
-  city: string;
-  latitude: number;
-  longitude: number;
-  isDefault: boolean;
-}
 import {
   AddressPicker,
   AppEmptyState,
@@ -36,21 +13,47 @@ import {
 import { mobileCustomerApi } from '../../lib/auth';
 import { useSession } from '../../store/session';
 
-type CheckoutPaymentMethod = 'online' | 'cod' | 'wallet';
+const roundMoney = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
+
+interface CustomerAddressSummary {
+  id: string;
+  label: string;
+  addressLine1: string;
+  city: string;
+  latitude: number;
+  longitude: number;
+  isDefault: boolean;
+}
+
+interface OrderQuoteResponse {
+  storeId: string;
+  distanceKm: number;
+  subtotal: number;
+  deliveryFee: number;
+  discountAmount: number;
+  taxAmount: number;
+  totalAmount: number;
+  appliedOfferCode: string | null;
+  currency: string;
+}
+
+type CheckoutPaymentMethod = 'online' | 'cod';
 
 export default function CustomerCheckoutScreen() {
   const { showToast } = useToast();
-  const { identity, cartItems, cartMerchantId, clearCart } = useSession();
+  const { cartItems, cartMerchantId, clearCart } = useSession();
   const [addresses, setAddresses] = useState<CustomerAddressSummary[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod>('online');
   const [offerCode, setOfferCode] = useState('');
+  const [appliedOffer, setAppliedOffer] = useState<string | null>(null);
+  const [quote, setQuote] = useState<OrderQuoteResponse | null>(null);
+  const [quoting, setQuoting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const idempotencyKeyRef = useRef<string>(
     `ord-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   );
-  const cartSyncedRef = useRef(false);
 
   const derivedOrderType = cartItems[0]?.itemType ?? ORDER_TYPES.FOOD;
 
@@ -69,20 +72,63 @@ export default function CustomerCheckoutScreen() {
       .finally(() => setLoading(false));
   }, []);
 
-  const subtotal = roundMoney(cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0));
-  const selectedAddress = addresses.find((a) => a.id === selectedAddressId);
-  const storeLat =
-    identity?.customerProfile?.defaultLatitude ?? selectedAddress?.latitude ?? 12.9716;
-  const storeLng =
-    identity?.customerProfile?.defaultLongitude ?? selectedAddress?.longitude ?? 77.5946;
-  const distanceKm = selectedAddress
-    ? haversineDistanceKm(
-        { latitude: storeLat, longitude: storeLng },
-        { latitude: selectedAddress.latitude, longitude: selectedAddress.longitude },
-      )
-    : 0;
-  const deliveryFee = cartItems.length > 0 ? roundMoney(Math.max(25, distanceKm * 8)) : 0;
-  const taxAmount = roundMoney(subtotal * 0.05);
+  const fetchQuote = useCallback(
+    async (addressId: string, promo?: string) => {
+      if (!cartMerchantId || cartItems.length === 0) return;
+      setQuoting(true);
+      try {
+        const res = await mobileCustomerApi.request<OrderQuoteResponse>('/orders/quote', {
+          method: 'POST',
+          body: JSON.stringify({
+            storeId: cartMerchantId,
+            addressId,
+            ...(promo?.trim() ? { offerCode: promo.trim() } : {}),
+            items: cartItems.map((item) => ({
+              catalogItemId: item.id,
+              quantity: item.quantity,
+            })),
+          }),
+        });
+        setQuote(res);
+        setAppliedOffer(res.appliedOfferCode);
+        if (promo?.trim() && res.appliedOfferCode) {
+          showToast({
+            title: 'Promo applied',
+            description: `Saved ₹${res.discountAmount.toFixed(2)} with ${res.appliedOfferCode}`,
+            tone: 'success',
+          });
+        }
+      } catch (err) {
+        if (promo?.trim()) {
+          setAppliedOffer(null);
+          showToast({
+            title: 'Invalid offer code',
+            description: err instanceof Error ? err.message : 'Unable to apply promo code',
+            tone: 'warning',
+          });
+        }
+      } finally {
+        setQuoting(false);
+      }
+    },
+    [cartItems, cartMerchantId, showToast],
+  );
+
+  useEffect(() => {
+    if (selectedAddressId && cartMerchantId && cartItems.length > 0) {
+      void fetchQuote(selectedAddressId, appliedOffer ?? undefined);
+    }
+  }, [selectedAddressId, cartMerchantId, cartItems.length, fetchQuote, appliedOffer]);
+
+  const fallbackSubtotal = roundMoney(
+    cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
+  );
+  const subtotal = quote?.subtotal ?? fallbackSubtotal;
+  const deliveryFee = quote?.deliveryFee ?? (cartItems.length > 0 ? 25 : 0);
+  const discountAmount = quote?.discountAmount ?? 0;
+  const taxAmount = quote?.taxAmount ?? roundMoney(Math.max(0, subtotal - discountAmount) * 0.05);
+  const totalAmount =
+    quote?.totalAmount ?? roundMoney(Math.max(0, subtotal - discountAmount) + deliveryFee + taxAmount);
 
   if (loading) {
     return (
@@ -126,19 +172,33 @@ export default function CustomerCheckoutScreen() {
           options={[
             { value: 'online', label: 'Online' },
             { value: 'cod', label: 'Cash (COD)' },
-            { value: 'wallet', label: 'Wallet' },
           ]}
         />
       </View>
 
       <View className="gap-2">
         <Text className="text-lg font-semibold text-foreground">Offer Code</Text>
-        <Input
-          value={offerCode}
-          onChangeText={setOfferCode}
-          placeholder="Enter promo code (optional)"
-          autoCapitalize="characters"
-        />
+        <View className="flex-row items-center gap-2">
+          <Input
+            className="flex-1"
+            value={offerCode}
+            onChangeText={setOfferCode}
+            placeholder="Enter promo code (optional)"
+            autoCapitalize="characters"
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            isDisabled={quoting || !selectedAddressId || !offerCode.trim()}
+            onPress={() => {
+              if (selectedAddressId) {
+                void fetchQuote(selectedAddressId, offerCode.trim());
+              }
+            }}
+          >
+            <Button.Label>{quoting ? '...' : 'Apply'}</Button.Label>
+          </Button>
+        </View>
       </View>
 
       <PriceSummary
@@ -146,8 +206,8 @@ export default function CustomerCheckoutScreen() {
           subtotal,
           deliveryFee,
           taxAmount,
-          discountAmount: 0,
-          totalAmount: roundMoney(subtotal + deliveryFee + taxAmount),
+          discountAmount,
+          totalAmount,
         }}
       />
 
@@ -157,23 +217,21 @@ export default function CustomerCheckoutScreen() {
           if (!selectedAddressId || !cartMerchantId) return;
           setSubmitting(true);
           try {
-            // Sync local cart items once per checkout attempt (server addToCart is idempotent upsert)
-            if (!cartSyncedRef.current) {
-              await Promise.all(
-                cartItems.map((item) =>
-                  mobileCustomerApi.request('/cart/items', {
-                    method: 'POST',
-                    body: JSON.stringify({
-                      storeId: cartMerchantId,
-                      catalogItemId: item.id,
-                      quantity: item.quantity,
-                    }),
-                  }),
-                ),
-              );
-              cartSyncedRef.current = true;
+            // Clear any stale server cart items for this store before syncing current cart
+            await mobileCustomerApi.request(`/cart/${cartMerchantId}`, { method: 'DELETE' });
+            for (const item of cartItems) {
+              // oxlint-disable-next-line eslint/no-await-in-loop
+              await mobileCustomerApi.request('/cart/items', {
+                method: 'POST',
+                body: JSON.stringify({
+                  storeId: cartMerchantId,
+                  catalogItemId: item.id,
+                  quantity: item.quantity,
+                }),
+              });
             }
 
+            const promoToUse = appliedOffer || offerCode.trim() || undefined;
             const created = await mobileCustomerApi.request<
               { order: { id: string; status?: string } } | { id: string; status?: string }
             >('/orders', {
@@ -183,16 +241,27 @@ export default function CustomerCheckoutScreen() {
                 addressId: selectedAddressId,
                 orderType: derivedOrderType,
                 paymentMethod,
-                ...(offerCode.trim() ? { offerCode: offerCode.trim() } : {}),
+                ...(promoToUse ? { offerCode: promoToUse } : {}),
                 idempotencyKey: idempotencyKeyRef.current,
               }),
             });
             const orderId = 'order' in created ? created.order.id : created.id;
             const createdStatus = 'order' in created ? created.order.status : created.status;
             if (createdStatus === 'payment_pending' && paymentMethod === 'online') {
-              await mobileCustomerApi
-                .request(`/orders/${orderId}/payment/initiate`, { method: 'POST' })
-                .catch(() => null);
+              try {
+                await mobileCustomerApi.request(`/orders/${orderId}/payment/initiate`, {
+                  method: 'POST',
+                });
+              } catch (payErr) {
+                showToast({
+                  title: 'Payment pending',
+                  description:
+                    payErr instanceof Error
+                      ? payErr.message
+                      : 'Complete payment from your order screen.',
+                  tone: 'warning',
+                });
+              }
             }
             clearCart();
             showToast({ title: 'Order placed', tone: 'success' });
