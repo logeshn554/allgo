@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { createHmac } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
+import * as database from '@org/database';
+import * as envModule from '@org/env';
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import {
   addProductImageSchema,
@@ -116,6 +119,84 @@ describe('PaymentsWebhookController', () => {
         },
       ),
     ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('rejects unsupported payment provider and missing secret outside test mode', async () => {
+    const controller = new PaymentsWebhookController();
+    const body = {
+      event: 'payment.captured',
+      providerTransactionId: 'tx_wrong_provider',
+      status: 'captured' as const,
+    };
+    const raw = JSON.stringify(body);
+    const sig = createHmac('sha256', 'whsec_test_secret_123').update(raw).digest('hex');
+
+    const envSpy = vi.spyOn(envModule, 'getServerEnv').mockReturnValue({
+      NODE_ENV: 'test',
+      PAYMENT_PROVIDER: 'mock',
+      PAYMENT_WEBHOOK_SECRET: 'whsec_test_secret_123',
+    } as never);
+
+    try {
+      await expect(
+        controller.handleWebhook('razorpay', sig, { rawBody: Buffer.from(raw) }, body),
+      ).rejects.toThrow(BadRequestException);
+
+      envSpy.mockReturnValue({
+        NODE_ENV: 'development',
+        PAYMENT_PROVIDER: 'mock',
+        PAYMENT_WEBHOOK_SECRET: '',
+      } as never);
+
+      await expect(
+        controller.handleWebhook('mock', sig, { rawBody: Buffer.from(raw) }, body),
+      ).rejects.toThrow(UnauthorizedException);
+    } finally {
+      envSpy.mockRestore();
+    }
+  });
+
+  it('deduplicates replayed webhook by providerTransactionId before touching the order', async () => {
+    const envSpy = vi.spyOn(envModule, 'getServerEnv').mockReturnValue({
+      NODE_ENV: 'test',
+      PAYMENT_PROVIDER: 'mock',
+      PAYMENT_WEBHOOK_SECRET: 'whsec_replay_secret',
+    } as never);
+
+    const updateSpy = vi.fn();
+    const fakeTx = {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [{ id: 'existing-tx-1' }],
+          }),
+        }),
+      }),
+      update: updateSpy,
+    };
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      transaction: async (cb: (tx: typeof fakeTx) => Promise<unknown>) => cb(fakeTx),
+    } as never);
+
+    try {
+      const controller = new PaymentsWebhookController();
+      const body = {
+        event: 'payment.captured',
+        providerTransactionId: 'tx_replayed_1',
+        orderId: '00000000-0000-0000-0000-000000000001',
+        amount: 250,
+        status: 'captured' as const,
+      };
+      const raw = JSON.stringify(body);
+      const sig = createHmac('sha256', 'whsec_replay_secret').update(raw).digest('hex');
+
+      const res = await controller.handleWebhook('mock', sig, { rawBody: Buffer.from(raw) }, body);
+      expect(res).toEqual({ received: true, deduplicated: true });
+      expect(updateSpy).not.toHaveBeenCalled();
+    } finally {
+      dbSpy.mockRestore();
+      envSpy.mockRestore();
+    }
   });
 });
 

@@ -1851,40 +1851,187 @@ export class PaymentsWebhookController {
   ) {
     const env = getServerEnv();
     const secret =
-      env.PAYMENT_WEBHOOK_SECRET ||
-      (env.NODE_ENV === 'production' ? '' : 'allgo-dev-webhook-secret');
+      env.PAYMENT_WEBHOOK_SECRET || (env.NODE_ENV === 'test' ? 'allgo-dev-webhook-secret' : '');
     if (!secret) {
       throw new UnauthorizedException('Payment webhook secret is not configured');
     }
+
     const rawPayload = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(body);
 
     if (!signature || !verifyWebhookSignature(rawPayload, signature, secret)) {
       throw new UnauthorizedException('Invalid webhook signature');
     }
 
-    const db = getDb();
-    if (body.orderId) {
-      await db
-        .update(orders)
-        .set({
-          paymentStatus: body.status,
-          status: body.status === 'captured' ? ORDER_STATUSES.CONFIRMED : undefined,
-        })
-        .where(eq(orders.id, body.orderId));
+    if (provider !== env.PAYMENT_PROVIDER) {
+      throw new BadRequestException(`Unsupported payment provider: ${provider}`);
     }
 
-    await db
-      .insert(paymentTransactions)
-      .values({
-        provider,
-        providerTransactionId: body.providerTransactionId,
-        transactionType: body.status === 'refunded' ? 'refund' : 'charge',
-        amount: toMoneyString(body.amount ?? 0),
-        status: body.status,
-        rawPayload: body.rawPayload ?? null,
-      })
-      .onConflictDoNothing();
+    const db = getDb();
+    return db.transaction(async (tx) => {
+      const [existingTx] = await tx
+        .select({ id: paymentTransactions.id })
+        .from(paymentTransactions)
+        .where(eq(paymentTransactions.providerTransactionId, body.providerTransactionId))
+        .limit(1);
 
-    return { received: true };
+      if (existingTx) {
+        return { received: true, deduplicated: true };
+      }
+
+      let orderPaymentId: string | null = null;
+
+      if (body.orderId) {
+        const [order] = await tx
+          .select()
+          .from(orders)
+          .where(eq(orders.id, body.orderId))
+          .limit(1);
+
+        if (!order) {
+          throw new NotFoundException('Order not found');
+        }
+
+        if (
+          body.amount === undefined ||
+          toMoneyString(body.amount) !== order.totalAmount
+        ) {
+          throw new BadRequestException('Webhook amount does not match order total');
+        }
+
+        const [orderPayment] = await tx
+          .select({ id: orderPayments.id })
+          .from(orderPayments)
+          .where(eq(orderPayments.orderId, order.id))
+          .limit(1);
+        orderPaymentId = orderPayment?.id ?? null;
+
+        if (body.status === 'captured') {
+          assertOrderTransition(order.status as OrderStatus, ORDER_STATUSES.CONFIRMED);
+          await tx
+            .update(orders)
+            .set({
+              paymentStatus: 'captured',
+              status: ORDER_STATUSES.CONFIRMED,
+            })
+            .where(eq(orders.id, order.id));
+
+          await tx.insert(orderStatusHistory).values({
+            orderId: order.id,
+            fromStatus: order.status,
+            toStatus: ORDER_STATUSES.CONFIRMED,
+            reason: `Payment captured (${body.providerTransactionId})`,
+          });
+
+          const items = await tx
+            .select()
+            .from(orderItems)
+            .where(eq(orderItems.orderId, order.id));
+
+          for (const oi of items) {
+            if (!oi.catalogItemId) continue;
+            // oxlint-disable-next-line eslint/no-await-in-loop
+            const [inv] = await tx
+              .select()
+              .from(inventory)
+              .where(eq(inventory.catalogItemId, oi.catalogItemId))
+              .limit(1);
+            if (!inv) continue;
+            // oxlint-disable-next-line eslint/no-await-in-loop
+            await tx
+              .update(inventory)
+              .set({
+                quantityOnHand: sql`GREATEST(0, ${inventory.quantityOnHand} - ${oi.quantity})`,
+                reservedQuantity: sql`GREATEST(0, ${inventory.reservedQuantity} - ${oi.quantity})`,
+              })
+              .where(eq(inventory.id, inv.id));
+            // oxlint-disable-next-line eslint/no-await-in-loop
+            await tx.insert(inventoryMovements).values({
+              inventoryId: inv.id,
+              delta: -oi.quantity,
+              reason: 'order_deducted',
+              referenceId: order.id,
+            });
+          }
+        } else if (body.status === 'failed') {
+          assertOrderTransition(order.status as OrderStatus, ORDER_STATUSES.CANCELLED);
+          await tx
+            .update(orders)
+            .set({
+              paymentStatus: 'failed',
+              status: ORDER_STATUSES.CANCELLED,
+            })
+            .where(eq(orders.id, order.id));
+
+          await tx.insert(orderStatusHistory).values({
+            orderId: order.id,
+            fromStatus: order.status,
+            toStatus: ORDER_STATUSES.CANCELLED,
+            reason: `Payment failed (${body.providerTransactionId})`,
+          });
+
+          const items = await tx
+            .select()
+            .from(orderItems)
+            .where(eq(orderItems.orderId, order.id));
+
+          for (const oi of items) {
+            if (!oi.catalogItemId) continue;
+            // oxlint-disable-next-line eslint/no-await-in-loop
+            const [inv] = await tx
+              .select()
+              .from(inventory)
+              .where(eq(inventory.catalogItemId, oi.catalogItemId))
+              .limit(1);
+            if (!inv) continue;
+            // oxlint-disable-next-line eslint/no-await-in-loop
+            await tx
+              .update(inventory)
+              .set({
+                reservedQuantity: sql`GREATEST(0, ${inventory.reservedQuantity} - ${oi.quantity})`,
+              })
+              .where(eq(inventory.id, inv.id));
+            // oxlint-disable-next-line eslint/no-await-in-loop
+            await tx.insert(inventoryMovements).values({
+              inventoryId: inv.id,
+              delta: oi.quantity,
+              reason: 'order_released',
+              referenceId: order.id,
+            });
+          }
+        } else {
+          await tx
+            .update(orders)
+            .set({ paymentStatus: body.status })
+            .where(eq(orders.id, order.id));
+        }
+
+        if (orderPaymentId) {
+          await tx
+            .update(orderPayments)
+            .set({ status: body.status })
+            .where(eq(orderPayments.id, orderPaymentId));
+        }
+      }
+
+      const [insertedTx] = await tx
+        .insert(paymentTransactions)
+        .values({
+          orderPaymentId,
+          provider,
+          providerTransactionId: body.providerTransactionId,
+          transactionType: body.status === 'refunded' ? 'refund' : 'charge',
+          amount: toMoneyString(body.amount ?? 0),
+          status: body.status,
+          rawPayload: body.rawPayload ?? null,
+        })
+        .onConflictDoNothing()
+        .returning();
+
+      if (!insertedTx) {
+        return { received: true, deduplicated: true };
+      }
+
+      return { received: true, deduplicated: false };
+    });
   }
 }
