@@ -302,6 +302,60 @@ async function finalizeReservedStockInTx(
   }
 }
 
+async function restockOrReleaseOrderInventoryInTx(
+  tx: Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0],
+  orderId: string,
+  wasCaptured: boolean,
+) {
+  const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, orderId));
+  for (const oi of items) {
+    if (!oi.catalogItemId) continue;
+    // oxlint-disable-next-line eslint/no-await-in-loop
+    const [inv] = await tx
+      .select()
+      .from(inventory)
+      .where(eq(inventory.catalogItemId, oi.catalogItemId))
+      .limit(1);
+    if (!inv) continue;
+
+    if (wasCaptured) {
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      await tx
+        .update(inventory)
+        .set({
+          quantityOnHand: sql`${inventory.quantityOnHand} + ${oi.quantity}`,
+        })
+        .where(eq(inventory.id, inv.id));
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      await tx.insert(inventoryMovements).values({
+        inventoryId: inv.id,
+        delta: oi.quantity,
+        reason: 'order_restocked',
+        referenceId: orderId,
+      });
+    } else {
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      await tx
+        .update(inventory)
+        .set({
+          reservedQuantity: sql`GREATEST(0, ${inventory.reservedQuantity} - ${oi.quantity})`,
+        })
+        .where(eq(inventory.id, inv.id));
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      await tx.insert(inventoryMovements).values({
+        inventoryId: inv.id,
+        delta: oi.quantity,
+        reason: 'order_released',
+        referenceId: orderId,
+      });
+    }
+  }
+}
+
+const cancelOrderSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
+});
+
 const transitionOrderSchema = z.object({
   status: z.enum([
     ORDER_STATUSES.MERCHANT_ACCEPTED,
@@ -1387,6 +1441,121 @@ export class OrdersController {
       .limit(50);
   }
 
+  @Post('orders/:orderId/cancel')
+  async cancelCustomerOrder(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('orderId') orderId: string,
+    @Body(new ZodValidationPipe(cancelOrderSchema))
+    body: z.infer<typeof cancelOrderSchema> = {},
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const db = getDb();
+    const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+
+    assertCustomerOwnership(identity, order.customerId);
+
+    try {
+      assertOrderTransition(order.status as OrderStatus, ORDER_STATUSES.CANCELLED);
+    } catch (err) {
+      throw new BadRequestException(
+        err instanceof Error ? err.message : 'Order cannot be cancelled in its current status',
+      );
+    }
+
+    const updated = await db.transaction(async (tx) => {
+      const [cancelled] = await tx
+        .update(orders)
+        .set({ status: ORDER_STATUSES.CANCELLED })
+        .where(and(eq(orders.id, order.id), eq(orders.status, order.status)))
+        .returning();
+
+      if (!cancelled) {
+        throw new BadRequestException('Order status changed concurrently; please refresh');
+      }
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        fromStatus: order.status,
+        toStatus: ORDER_STATUSES.CANCELLED,
+        changedByUserId: identity.userId,
+        reason: body?.reason ?? 'Cancelled by customer',
+      });
+
+      const wasCaptured = order.paymentStatus === 'captured';
+      await restockOrReleaseOrderInventoryInTx(tx, order.id, wasCaptured);
+
+      if (wasCaptured) {
+        const existingRefunds = await tx
+          .select({ amount: refunds.amount, status: refunds.status })
+          .from(refunds)
+          .where(eq(refunds.orderId, order.id));
+        const alreadyRefunded = existingRefunds
+          .filter((r) => r.status === 'processed' || r.status === 'pending')
+          .reduce((sum, r) => sum + Number.parseFloat(r.amount), 0);
+        const orderTotal = Number.parseFloat(order.totalAmount);
+        const remaining = roundMoney(Math.max(0, orderTotal - alreadyRefunded));
+
+        if (remaining > 0) {
+          const [payment] = await tx
+            .select()
+            .from(orderPayments)
+            .where(eq(orderPayments.orderId, order.id))
+            .limit(1);
+
+          const [refund] = await tx
+            .insert(refunds)
+            .values({
+              orderId: order.id,
+              orderPaymentId: payment?.id ?? null,
+              amount: toMoneyString(remaining),
+              reason: body?.reason ?? 'Customer cancelled order',
+              status: 'processed',
+              processedByUserId: identity.userId,
+            })
+            .returning();
+
+          await tx
+            .update(orders)
+            .set({ paymentStatus: 'refunded' })
+            .where(eq(orders.id, order.id));
+
+          if (payment) {
+            await tx.insert(paymentTransactions).values({
+              orderPaymentId: payment.id,
+              provider: payment.provider,
+              providerTransactionId: `ref_${refund.id}`,
+              transactionType: 'refund',
+              amount: toMoneyString(remaining),
+              status: 'refunded',
+            });
+          }
+        }
+      }
+
+      return cancelled;
+    });
+
+    try {
+      await this.realtime.notifyOrderParties({
+        orderId: updated.id,
+        eventType: 'order.cancelled',
+        merchantTitle: `Order ${updated.orderNumber} Cancelled`,
+        merchantBody: `Customer cancelled order ${updated.orderNumber}.`,
+        payload: { status: updated.status },
+      });
+    } catch {
+      // Post-commit notification failure must not fail cancellation.
+    }
+
+    return updated;
+  }
+
   @Patch('orders/:orderId/status')
   async transitionOrderStatus(
     @CurrentIdentity() identity: AuthenticatedIdentity,
@@ -1969,35 +2138,7 @@ export class PaymentsWebhookController {
             reason: `Payment failed (${body.providerTransactionId})`,
           });
 
-          const items = await tx
-            .select()
-            .from(orderItems)
-            .where(eq(orderItems.orderId, order.id));
-
-          for (const oi of items) {
-            if (!oi.catalogItemId) continue;
-            // oxlint-disable-next-line eslint/no-await-in-loop
-            const [inv] = await tx
-              .select()
-              .from(inventory)
-              .where(eq(inventory.catalogItemId, oi.catalogItemId))
-              .limit(1);
-            if (!inv) continue;
-            // oxlint-disable-next-line eslint/no-await-in-loop
-            await tx
-              .update(inventory)
-              .set({
-                reservedQuantity: sql`GREATEST(0, ${inventory.reservedQuantity} - ${oi.quantity})`,
-              })
-              .where(eq(inventory.id, inv.id));
-            // oxlint-disable-next-line eslint/no-await-in-loop
-            await tx.insert(inventoryMovements).values({
-              inventoryId: inv.id,
-              delta: oi.quantity,
-              reason: 'order_released',
-              referenceId: order.id,
-            });
-          }
+          await restockOrReleaseOrderInventoryInTx(tx, order.id, false);
         } else {
           await tx
             .update(orders)

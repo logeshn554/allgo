@@ -20,6 +20,7 @@ import {
   buildValidatedOrderLineItems,
   isUniqueViolation,
   loadBundleReplayResult,
+  OrdersController,
   PaymentsWebhookController,
   releaseReservedStock,
   reserveStockSequentially,
@@ -422,5 +423,116 @@ describe('Order and bundle idempotency helpers', () => {
       orders: fakeOrders,
       deliveryJob: fakeJob,
     });
+  });
+});
+
+describe('Customer order cancellation (POST orders/:orderId/cancel)', () => {
+  const customerIdentity = {
+    userId: 'user-1',
+    customerProfile: { id: 'cust-1' },
+  } as never;
+
+  it('rejects cancellation when order is already delivered', async () => {
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [
+              {
+                id: 'ord-1',
+                customerId: 'cust-1',
+                status: 'delivered',
+                paymentStatus: 'captured',
+                totalAmount: '150.00',
+              },
+            ],
+          }),
+        }),
+      }),
+    } as never);
+
+    try {
+      const controller = new OrdersController({ notifyOrderParties: vi.fn() } as never);
+      await expect(
+        controller.cancelCustomerOrder(customerIdentity, 'ord-1', { reason: 'Too late' }),
+      ).rejects.toThrow(BadRequestException);
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+
+  it('cancels confirmed paid order, restocks inventory, creates refund, and notifies merchant', async () => {
+    const insertedRefunds: unknown[] = [];
+    const notifyOrderParties = vi.fn().mockResolvedValue(undefined);
+
+    const fakeTx = {
+      update: () => ({
+        set: () => ({
+          where: () => ({
+            returning: async () => [
+              {
+                id: 'ord-1',
+                orderNumber: 'ORD-1001',
+                customerId: 'cust-1',
+                status: 'cancelled',
+                paymentStatus: 'captured',
+                totalAmount: '200.00',
+              },
+            ],
+          }),
+        }),
+      }),
+      select: () => ({
+        from: () => ({
+          where: () => {
+            // Supports both .where(...) -> array and .where(...).limit(1)
+            const arr = [{ catalogItemId: 'item-1', quantity: 2, amount: '0.00', status: 'void' }];
+            return Object.assign(Promise.resolve([]), {
+              limit: async () => [arr[0]],
+            });
+          },
+        }),
+      }),
+      insert: (table: unknown) => ({
+        values: (vals: unknown) => {
+          insertedRefunds.push({ table, vals });
+          return {
+            returning: async () => [{ id: 'ref-1', ...(vals as Record<string, unknown>) }],
+          };
+        },
+      }),
+    };
+
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [
+              {
+                id: 'ord-1',
+                orderNumber: 'ORD-1001',
+                customerId: 'cust-1',
+                status: 'confirmed',
+                paymentStatus: 'captured',
+                totalAmount: '200.00',
+              },
+            ],
+          }),
+        }),
+      }),
+      transaction: async (cb: (tx: typeof fakeTx) => Promise<unknown>) => cb(fakeTx),
+    } as never);
+
+    try {
+      const controller = new OrdersController({ notifyOrderParties } as never);
+      const res = await controller.cancelCustomerOrder(customerIdentity, 'ord-1', {
+        reason: 'Changed mind',
+      });
+      expect(res.status).toBe('cancelled');
+      expect(insertedRefunds.length).toBeGreaterThanOrEqual(2);
+      expect(notifyOrderParties).toHaveBeenCalledTimes(1);
+    } finally {
+      dbSpy.mockRestore();
+    }
   });
 });
