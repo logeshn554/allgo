@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Button, Card, Input } from 'heroui-native';
@@ -31,12 +31,33 @@ export default function CustomerRidesScreen() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [trips, setTrips] = useState<RideTripSummary[]>([]);
   const [dropoffAddress, setDropoffAddress] = useState('');
+  const [pickupAddress, setPickupAddress] = useState('Current Location');
+  const [rideEstimate, setRideEstimate] = useState<{ estimatedFare?: number; distanceKm?: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const bookingKeyRef = useRef(`ride-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
-  const pickupLat = identity?.customerProfile?.defaultLatitude ?? 11.0168;
-  const pickupLng = identity?.customerProfile?.defaultLongitude ?? 76.9558;
+  const rawLat = identity?.customerProfile?.defaultLatitude;
+  const rawLng = identity?.customerProfile?.defaultLongitude;
+  const pickupLat = rawLat != null && rawLat !== 0 ? rawLat : 12.9716;
+  const pickupLng = rawLng != null && rawLng !== 0 ? rawLng : 77.5946;
+
+  const geocodePlace = async (query: string): Promise<{ lat: number; lng: number } | null> => {
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
+        { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
+      );
+      if (!res.ok) return null;
+      const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
+      const lat = Number(rows[0]?.lat);
+      const lng = Number(rows[0]?.lon);
+      return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+    } catch {
+      return null;
+    }
+  };
 
   const loadData = useCallback(async () => {
     try {
@@ -77,7 +98,31 @@ export default function CustomerRidesScreen() {
 
     setSubmitting(true);
     try {
-      const idempotencyKey = `ride-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const dropoffCoords = await geocodePlace(dropoffAddress.trim());
+      if (!dropoffCoords) {
+        showToast({
+          title: 'Destination not found',
+          description: 'Please enter a more specific dropoff address.',
+          tone: 'warning',
+        });
+        return;
+      }
+
+      const est = await mobileCustomerApi
+        .request<{ estimatedFare?: number; distanceKm?: number }>('/rides/estimate', {
+          method: 'POST',
+          body: JSON.stringify({
+            categoryId: selectedCategoryId,
+            pickupLatitude: pickupLat,
+            pickupLongitude: pickupLng,
+            dropoffLatitude: dropoffCoords.lat,
+            dropoffLongitude: dropoffCoords.lng,
+          }),
+        })
+        .catch(() => null);
+      if (est) setRideEstimate(est);
+
+      const idempotencyKey = bookingKeyRef.current;
       if (deliveryJobId) {
         await mobileCustomerApi.request('/rides/handoff', {
           method: 'POST',
@@ -85,8 +130,8 @@ export default function CustomerRidesScreen() {
             deliveryJobId,
             categoryId: selectedCategoryId,
             dropoffAddress: dropoffAddress.trim(),
-            dropoffLatitude: pickupLat + 0.025,
-            dropoffLongitude: pickupLng + 0.02,
+            dropoffLatitude: dropoffCoords.lat,
+            dropoffLongitude: dropoffCoords.lng,
             paymentMethod: 'cash',
             idempotencyKey,
           }),
@@ -101,12 +146,12 @@ export default function CustomerRidesScreen() {
           method: 'POST',
           body: JSON.stringify({
             categoryId: selectedCategoryId,
-            pickupAddress: 'Current Location',
+            pickupAddress: pickupAddress.trim() || 'Current Location',
             pickupLatitude: pickupLat,
             pickupLongitude: pickupLng,
             dropoffAddress: dropoffAddress.trim(),
-            dropoffLatitude: pickupLat + 0.025,
-            dropoffLongitude: pickupLng + 0.02,
+            dropoffLatitude: dropoffCoords.lat,
+            dropoffLongitude: dropoffCoords.lng,
             paymentMethod: 'cash',
             idempotencyKey,
           }),
@@ -117,6 +162,7 @@ export default function CustomerRidesScreen() {
           tone: 'success',
         });
       }
+      bookingKeyRef.current = `ride-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       setDropoffAddress('');
       await loadData();
     } catch (err) {
@@ -167,10 +213,20 @@ export default function CustomerRidesScreen() {
             {deliveryJobId ? 'Book Ride with Same Delivery Partner' : 'Where are you headed?'}
           </Text>
           <Input
+            value={pickupAddress}
+            onChangeText={setPickupAddress}
+            placeholder="Pickup location"
+          />
+          <Input
             value={dropoffAddress}
             onChangeText={setDropoffAddress}
-            placeholder="Enter dropoff destination (e.g. Gandhipuram)"
+            placeholder="Enter dropoff destination"
           />
+          {rideEstimate?.estimatedFare != null ? (
+            <Text className="text-xs font-semibold text-accent">
+              Estimated Fare: ₹{rideEstimate.estimatedFare} ({rideEstimate.distanceKm ?? '—'} km)
+            </Text>
+          ) : null}
 
           {categories.length > 0 ? (
             <View className="flex-row flex-wrap gap-2">
