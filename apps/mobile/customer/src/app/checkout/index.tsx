@@ -16,7 +16,7 @@ function haversineDistanceKm(
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
-import { Button } from 'heroui-native';
+import { Button, Input } from 'heroui-native';
 interface CustomerAddressSummary {
   id: string;
   label: string;
@@ -44,6 +44,7 @@ export default function CustomerCheckoutScreen() {
   const [addresses, setAddresses] = useState<CustomerAddressSummary[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod>('online');
+  const [offerCode, setOfferCode] = useState('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const idempotencyKeyRef = useRef<string>(
@@ -130,6 +131,16 @@ export default function CustomerCheckoutScreen() {
         />
       </View>
 
+      <View className="gap-2">
+        <Text className="text-lg font-semibold text-foreground">Offer Code</Text>
+        <Input
+          value={offerCode}
+          onChangeText={setOfferCode}
+          placeholder="Enter promo code (optional)"
+          autoCapitalize="characters"
+        />
+      </View>
+
       <PriceSummary
         summary={{
           subtotal,
@@ -164,7 +175,7 @@ export default function CustomerCheckoutScreen() {
             }
 
             const created = await mobileCustomerApi.request<
-              { order: { id: string } } | { id: string }
+              { order: { id: string; status?: string } } | { id: string; status?: string }
             >('/orders', {
               method: 'POST',
               body: JSON.stringify({
@@ -172,10 +183,17 @@ export default function CustomerCheckoutScreen() {
                 addressId: selectedAddressId,
                 orderType: derivedOrderType,
                 paymentMethod,
+                ...(offerCode.trim() ? { offerCode: offerCode.trim() } : {}),
                 idempotencyKey: idempotencyKeyRef.current,
               }),
             });
             const orderId = 'order' in created ? created.order.id : created.id;
+            const createdStatus = 'order' in created ? created.order.status : created.status;
+            if (createdStatus === 'payment_pending' && paymentMethod === 'online') {
+              await mobileCustomerApi
+                .request(`/orders/${orderId}/payment/initiate`, { method: 'POST' })
+                .catch(() => null);
+            }
             clearCart();
             showToast({ title: 'Order placed', tone: 'success' });
             router.replace(`/orders/${orderId}`);

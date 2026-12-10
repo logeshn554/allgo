@@ -49,6 +49,7 @@ export default function CustomerAddressesScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const loadAddresses = useCallback(async () => {
     try {
@@ -98,7 +99,9 @@ export default function CustomerAddressesScreen() {
 
       <Card className="rounded-3xl border border-border bg-surface p-4">
         <View className="gap-3">
-          <Text className="text-base font-bold text-foreground">Add New Address</Text>
+          <Text className="text-base font-bold text-foreground">
+            {editingId ? 'Edit Address' : 'Add New Address'}
+          </Text>
           <Input value={label} onChangeText={setLabel} placeholder="Label (Home, Work, Other)" />
           <Input
             value={addressLine1}
@@ -178,19 +181,35 @@ export default function CustomerAddressesScreen() {
                   }
                 }
 
-                await mobileCustomerApi.request('/customers/addresses', {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    label: label.trim() || 'Home',
-                    addressLine1: addressLine1.trim(),
-                    city: city.trim(),
-                    state: stateName.trim(),
-                    postalCode: postalCode.trim(),
-                    latitude: lat,
-                    longitude: lng,
-                    isDefault: addresses.length === 0,
-                  }),
-                });
+                if (editingId) {
+                  await mobileCustomerApi.request(`/customers/addresses/${editingId}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({
+                      label: label.trim() || 'Home',
+                      addressLine1: addressLine1.trim(),
+                      city: city.trim(),
+                      state: stateName.trim(),
+                      postalCode: postalCode.trim(),
+                      latitude: lat,
+                      longitude: lng,
+                    }),
+                  });
+                  setEditingId(null);
+                } else {
+                  await mobileCustomerApi.request('/customers/addresses', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      label: label.trim() || 'Home',
+                      addressLine1: addressLine1.trim(),
+                      city: city.trim(),
+                      state: stateName.trim(),
+                      postalCode: postalCode.trim(),
+                      latitude: lat,
+                      longitude: lng,
+                      isDefault: addresses.length === 0,
+                    }),
+                  });
+                }
                 setAddressLine1('');
                 setCity('');
                 setStateName('');
@@ -222,7 +241,64 @@ export default function CustomerAddressesScreen() {
           description="Add a delivery address above for faster checkout."
         />
       ) : (
-        <AddressPicker addresses={addresses} selectedId={selectedId} onSelect={setSelectedId} />
+        <View className="gap-3">
+          <AddressPicker addresses={addresses} selectedId={selectedId} onSelect={setSelectedId} />
+          {addresses.map((addr) => (
+            <View
+              key={addr.id}
+              className="flex-row items-center justify-between rounded-2xl border border-border bg-surface px-3 py-2"
+            >
+              <Text className="text-xs font-medium text-foreground">
+                {addr.label} {addr.isDefault ? '(Default)' : ''}
+              </Text>
+              <View className="flex-row gap-2">
+                {!addr.isDefault ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={async () => {
+                      await mobileCustomerApi.request(`/customers/addresses/${addr.id}`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ isDefault: true }),
+                      });
+                      showToast({ title: 'Default address updated', tone: 'success' });
+                      await loadAddresses();
+                    }}
+                  >
+                    <Button.Label>Set Default</Button.Label>
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => {
+                    setEditingId(addr.id);
+                    setLabel(addr.label);
+                    setAddressLine1(addr.addressLine1);
+                    setCity(addr.city);
+                    setLatitude(String(addr.latitude));
+                    setLongitude(String(addr.longitude));
+                  }}
+                >
+                  <Button.Label>Edit</Button.Label>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onPress={async () => {
+                    await mobileCustomerApi.request(`/customers/addresses/${addr.id}`, {
+                      method: 'DELETE',
+                    });
+                    showToast({ title: 'Address deleted', tone: 'info' });
+                    await loadAddresses();
+                  }}
+                >
+                  <Button.Label>Delete</Button.Label>
+                </Button>
+              </View>
+            </View>
+          ))}
+        </View>
       )}
     </ScrollView>
   );

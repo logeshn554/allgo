@@ -66,6 +66,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         },
       });
       setIdentity(result.identity);
+      if (result.identity?.customerProfile) {
+        void mobileCustomerApi
+          .request('/devices/push-token', {
+            method: 'POST',
+            body: JSON.stringify({
+              provider: 'expo',
+              token: `expo_customer_${result.identity.userId}`,
+            }),
+          })
+          .catch(() => undefined);
+      }
       return result;
     } finally {
       setIsLoading(false);
