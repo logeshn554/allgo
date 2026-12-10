@@ -415,6 +415,22 @@ const parcelEstimateSchema = z.object({
 
 const MAX_PARCEL_DISTANCE_KM = 50;
 
+const quoteOrderSchema = z.object({
+  storeId: z.string().uuid(),
+  addressId: z.string().uuid(),
+  offerCode: z.string().trim().max(64).optional(),
+  items: z
+    .array(
+      z.object({
+        catalogItemId: z.string().uuid(),
+        variantId: z.string().uuid().optional(),
+        quantity: z.number().int().min(1).max(50),
+      }),
+    )
+    .min(1)
+    .optional(),
+});
+
 const createParcelSchema = parcelEstimateSchema.extend({
   pickupAddress: z.string().min(3).max(300),
   dropoffAddress: z.string().min(3).max(300),
@@ -457,6 +473,242 @@ function computeParcelFee(
 @UseGuards(AuthGuard)
 export class OrdersController {
   constructor(private readonly realtime: RealtimeService) {}
+
+  @Get('cart/mine')
+  async listMyCarts(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    if (!identity.customerProfile) {
+      return [];
+    }
+    const db = getDb();
+    const carts = await db
+      .select({
+        cartId: shoppingCarts.id,
+        storeId: shoppingCarts.storeId,
+        storeName: stores.name,
+      })
+      .from(shoppingCarts)
+      .innerJoin(stores, eq(shoppingCarts.storeId, stores.id))
+      .where(eq(shoppingCarts.customerId, identity.customerProfile.id));
+
+    const results = [];
+    for (const c of carts) {
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      const items = await db
+        .select({
+          id: cartItems.id,
+          catalogItemId: cartItems.catalogItemId,
+          quantity: cartItems.quantity,
+          unitPrice: cartItems.unitPrice,
+          notes: cartItems.notes,
+          itemName: catalogItems.name,
+          itemType: catalogItems.itemType,
+        })
+        .from(cartItems)
+        .innerJoin(catalogItems, eq(cartItems.catalogItemId, catalogItems.id))
+        .where(eq(cartItems.cartId, c.cartId));
+      if (items.length === 0) continue;
+      const subtotal = roundMoney(
+        items.reduce((sum, i) => sum + Number.parseFloat(i.unitPrice) * i.quantity, 0),
+      );
+      results.push({
+        cartId: c.cartId,
+        storeId: c.storeId,
+        storeName: c.storeName,
+        itemCount: items.reduce((sum, i) => sum + i.quantity, 0),
+        subtotal,
+        items,
+      });
+    }
+    return results;
+  }
+
+  @Delete('cart/:storeId')
+  async clearStoreCart(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
+  ) {
+    if (!identity.customerProfile) {
+      return { cleared: true };
+    }
+    const db = getDb();
+    const [cart] = await db
+      .select({ id: shoppingCarts.id })
+      .from(shoppingCarts)
+      .where(
+        and(
+          eq(shoppingCarts.customerId, identity.customerProfile.id),
+          eq(shoppingCarts.storeId, storeId),
+        ),
+      )
+      .limit(1);
+    if (cart) {
+      await db.delete(cartItems).where(eq(cartItems.cartId, cart.id));
+    }
+    return { cleared: true };
+  }
+
+  @Post('orders/quote')
+  async quoteOrder(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(quoteOrderSchema))
+    body: z.infer<typeof quoteOrderSchema>,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const customerId = identity.customerProfile.id;
+    const db = getDb();
+
+    const [store] = await db.select().from(stores).where(eq(stores.id, body.storeId)).limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+    const [storeLoc] = await db
+      .select()
+      .from(storeLocations)
+      .where(eq(storeLocations.storeId, store.id))
+      .limit(1);
+    const [address] = await db
+      .select()
+      .from(customerAddresses)
+      .where(
+        and(
+          eq(customerAddresses.id, body.addressId),
+          eq(customerAddresses.customerId, customerId),
+          isNull(customerAddresses.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (!address) {
+      throw new NotFoundException('Delivery address not found');
+    }
+
+    const distanceKm = validateStoreForOrder(store, storeLoc, address);
+
+    let subtotal = 0;
+    if (body.items && body.items.length > 0) {
+      for (const reqItem of body.items) {
+        // oxlint-disable-next-line eslint/no-await-in-loop
+        const [cat] = await db
+          .select()
+          .from(catalogItems)
+          .where(
+            and(
+              eq(catalogItems.id, reqItem.catalogItemId),
+              eq(catalogItems.storeId, store.id),
+              eq(catalogItems.isAvailable, true),
+            ),
+          )
+          .limit(1);
+        if (!cat) {
+          throw new BadRequestException('One or more items are unavailable in this store');
+        }
+        let unitPrice = Number.parseFloat(cat.basePrice);
+        if (reqItem.variantId) {
+          // oxlint-disable-next-line eslint/no-await-in-loop
+          const [variant] = await db
+            .select()
+            .from(productVariants)
+            .where(
+              and(
+                eq(productVariants.id, reqItem.variantId),
+                eq(productVariants.catalogItemId, cat.id),
+                eq(productVariants.isAvailable, true),
+              ),
+            )
+            .limit(1);
+          if (!variant) {
+            throw new BadRequestException('Selected product variant is unavailable');
+          }
+          unitPrice = Number.parseFloat(variant.price);
+        }
+        subtotal = roundMoney(subtotal + unitPrice * reqItem.quantity);
+      }
+    } else {
+      const [cart] = await db
+        .select()
+        .from(shoppingCarts)
+        .where(and(eq(shoppingCarts.customerId, customerId), eq(shoppingCarts.storeId, store.id)))
+        .limit(1);
+      if (!cart) {
+        throw new BadRequestException('Shopping cart is empty');
+      }
+      const itemsInCart = await db
+        .select({
+          id: cartItems.id,
+          catalogItemId: cartItems.catalogItemId,
+          variantId: cartItems.variantId,
+          quantity: cartItems.quantity,
+          itemName: catalogItems.name,
+          basePrice: catalogItems.basePrice,
+          itemStoreId: catalogItems.storeId,
+          itemIsAvailable: catalogItems.isAvailable,
+          variantCatalogItemId: productVariants.catalogItemId,
+          variantPrice: productVariants.price,
+          variantIsAvailable: productVariants.isAvailable,
+        })
+        .from(cartItems)
+        .innerJoin(catalogItems, eq(cartItems.catalogItemId, catalogItems.id))
+        .leftJoin(productVariants, eq(cartItems.variantId, productVariants.id))
+        .where(eq(cartItems.cartId, cart.id));
+      if (itemsInCart.length === 0) {
+        throw new BadRequestException('Shopping cart is empty');
+      }
+      subtotal = buildValidatedOrderLineItems(store.id, itemsInCart).subtotal;
+    }
+
+    const deliveryFee = roundMoney(Math.max(25, distanceKm * 8));
+    let discountAmount = 0;
+    let appliedOfferCode: string | null = null;
+    if (body.offerCode) {
+      const now = new Date();
+      const [offer] = await db
+        .select()
+        .from(offers)
+        .where(
+          and(
+            eq(offers.storeId, store.id),
+            eq(offers.code, body.offerCode),
+            eq(offers.isActive, true),
+            lte(offers.startsAt, now),
+            gte(offers.endsAt, now),
+          ),
+        )
+        .limit(1);
+      if (!offer) {
+        throw new BadRequestException('Invalid or expired offer code');
+      }
+      const minOrder = offer.minOrderAmount ? Number.parseFloat(offer.minOrderAmount) : 0;
+      if (subtotal < minOrder) {
+        throw new BadRequestException(
+          `Minimum order amount of ${minOrder} required for this offer`,
+        );
+      }
+      await assertOfferRedemptionLimits(db, offer, customerId);
+      const discountVal = Number.parseFloat(offer.discountValue);
+      discountAmount =
+        offer.discountType === 'percentage'
+          ? roundMoney(subtotal * (discountVal / 100))
+          : roundMoney(Math.min(subtotal, discountVal));
+      appliedOfferCode = offer.code;
+    }
+
+    const discountedSubtotal = roundMoney(Math.max(0, subtotal - discountAmount));
+    const taxAmount = roundMoney(discountedSubtotal * 0.05);
+    const totalAmount = roundMoney(discountedSubtotal + deliveryFee + taxAmount);
+
+    return {
+      storeId: store.id,
+      distanceKm: Math.round(distanceKm * 100) / 100,
+      subtotal,
+      deliveryFee,
+      discountAmount,
+      taxAmount,
+      totalAmount,
+      appliedOfferCode,
+      currency: 'INR',
+    };
+  }
 
   @Get('cart/:storeId')
   async getCart(
