@@ -3,6 +3,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
@@ -24,6 +25,7 @@ import {
 } from '@org/constants';
 import {
   and,
+  asc,
   customerProfiles,
   deliveryAssignments,
   deliveryJobs,
@@ -34,6 +36,7 @@ import {
   eq,
   getDb,
   mobilityPartnerProfiles,
+  ne,
   orderBundles,
   orders,
   orderStatusHistory,
@@ -46,6 +49,8 @@ import {
   partnerServiceCapabilities,
   partnerVehicles,
   rideTrips,
+  sql,
+  stores,
   userAppAccess,
 } from '@org/database';
 import { canTransitionDeliveryJob, isRideHandoffWindowActive } from '@org/domain';
@@ -118,6 +123,7 @@ export class PartnersController {
             city: body.city,
             serviceLatitude: body.serviceLatitude,
             serviceLongitude: body.serviceLongitude,
+            verificationStatus: sql`CASE WHEN ${mobilityPartnerProfiles.verificationStatus} = 'rejected' THEN 'pending' ELSE ${mobilityPartnerProfiles.verificationStatus} END`,
           },
         })
         .returning();
@@ -186,6 +192,20 @@ export class PartnersController {
       throw new BadRequestException('Complete partner onboarding first');
     }
     const db = getDb();
+    const [partnerRow] = await db
+      .select({
+        verificationStatus: mobilityPartnerProfiles.verificationStatus,
+        status: mobilityPartnerProfiles.status,
+      })
+      .from(mobilityPartnerProfiles)
+      .where(eq(mobilityPartnerProfiles.id, identity.mobilityPartner.id))
+      .limit(1);
+    if (!partnerRow || partnerRow.status !== 'active') {
+      throw new ForbiddenException('Partner account is not active');
+    }
+    if (body.isOnline && partnerRow.verificationStatus !== 'approved') {
+      throw new ForbiddenException('Partner account must be approved by admin before going online');
+    }
     const [updated] = await db
       .update(partnerAvailability)
       .set({
@@ -359,13 +379,87 @@ export class PartnersController {
     if (!identity.mobilityPartner) {
       return [];
     }
+    if (identity.mobilityPartner.verificationStatus !== 'approved') {
+      return [];
+    }
     const db = getDb();
-    return db
+    const [partnerRow] = await db
+      .select({ status: mobilityPartnerProfiles.status })
+      .from(mobilityPartnerProfiles)
+      .where(eq(mobilityPartnerProfiles.id, identity.mobilityPartner.id))
+      .limit(1);
+    if (!partnerRow || partnerRow.status !== 'active') {
+      return [];
+    }
+    const [deliveryCap] = await db
+      .select({ id: partnerServiceCapabilities.id })
+      .from(partnerServiceCapabilities)
+      .where(
+        and(
+          eq(partnerServiceCapabilities.partnerId, identity.mobilityPartner.id),
+          eq(partnerServiceCapabilities.capability, PARTNER_CAPABILITIES.DELIVERY),
+          eq(partnerServiceCapabilities.isEnabled, true),
+        ),
+      )
+      .limit(1);
+    if (!deliveryCap) {
+      return [];
+    }
+
+    const declinedRows = await db
+      .select({ deliveryJobId: deliveryAssignments.deliveryJobId })
+      .from(deliveryAssignments)
+      .where(
+        and(
+          eq(deliveryAssignments.partnerId, identity.mobilityPartner.id),
+          eq(deliveryAssignments.status, 'declined'),
+        ),
+      );
+    const declinedIds = new Set(declinedRows.map((r) => r.deliveryJobId));
+
+    const openJobs = await db
       .select()
       .from(deliveryJobs)
       .where(eq(deliveryJobs.status, DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT))
       .orderBy(desc(deliveryJobs.createdAt))
-      .limit(25);
+      .limit(40);
+
+    return openJobs.filter((j) => !declinedIds.has(j.id)).slice(0, 25);
+  }
+
+  @Post('deliveries/:jobId/decline')
+  async declineDeliveryJob(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('jobId', ParseUUIDPipe) jobId: string,
+  ) {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const db = getDb();
+    const [job] = await db.select().from(deliveryJobs).where(eq(deliveryJobs.id, jobId)).limit(1);
+    if (!job) {
+      throw new NotFoundException('Delivery job not found');
+    }
+    const [existing] = await db
+      .select({ id: deliveryAssignments.id })
+      .from(deliveryAssignments)
+      .where(
+        and(
+          eq(deliveryAssignments.deliveryJobId, job.id),
+          eq(deliveryAssignments.partnerId, identity.mobilityPartner.id),
+          eq(deliveryAssignments.status, 'declined'),
+        ),
+      )
+      .limit(1);
+    if (!existing) {
+      await db.insert(deliveryAssignments).values({
+        deliveryJobId: job.id,
+        partnerId: identity.mobilityPartner.id,
+        status: 'declined',
+        respondedAt: new Date(),
+      });
+    }
+    return { declined: true, deliveryJobId: job.id };
   }
 
   @Post('deliveries/:jobId/accept')
@@ -381,6 +475,28 @@ export class PartnersController {
     }
     const partnerId = identity.mobilityPartner.id;
     const db = getDb();
+    const [partnerRow] = await db
+      .select({ status: mobilityPartnerProfiles.status })
+      .from(mobilityPartnerProfiles)
+      .where(eq(mobilityPartnerProfiles.id, partnerId))
+      .limit(1);
+    if (!partnerRow || partnerRow.status !== 'active') {
+      throw new ForbiddenException('Partner account is not active');
+    }
+    const [deliveryCap] = await db
+      .select({ id: partnerServiceCapabilities.id })
+      .from(partnerServiceCapabilities)
+      .where(
+        and(
+          eq(partnerServiceCapabilities.partnerId, partnerId),
+          eq(partnerServiceCapabilities.capability, PARTNER_CAPABILITIES.DELIVERY),
+          eq(partnerServiceCapabilities.isEnabled, true),
+        ),
+      )
+      .limit(1);
+    if (!deliveryCap) {
+      throw new ForbiddenException('Delivery capability is not enabled for this partner');
+    }
 
     return db
       .transaction(async (tx) => {
@@ -738,8 +854,12 @@ export class PartnersController {
             rideHandoffEligible,
             rideHandoffExpiresAt,
           })
-          .where(eq(deliveryJobs.id, job.id))
+          .where(and(eq(deliveryJobs.id, job.id), eq(deliveryJobs.status, job.status)))
           .returning();
+
+        if (!updated) {
+          throw new BadRequestException('Delivery job was already completed or updated');
+        }
 
         await tx.insert(deliveryProofs).values({
           deliveryJobId: job.id,
@@ -866,7 +986,22 @@ export class PartnersController {
     }
     assertPartnerOwnership(identity, job.partnerId);
 
-    return db.select().from(deliveryStops).where(eq(deliveryStops.deliveryJobId, job.id));
+    const rows = await db
+      .select({
+        stop: deliveryStops,
+        storeName: stores.name,
+      })
+      .from(deliveryStops)
+      .leftJoin(stores, eq(deliveryStops.storeId, stores.id))
+      .where(eq(deliveryStops.deliveryJobId, job.id))
+      .orderBy(asc(deliveryStops.sequence));
+
+    return rows.map(({ stop, storeName }) => ({
+      ...stop,
+      stopSequence: stop.sequence,
+      storeName: storeName ?? stop.addressLabel,
+      orderType: stop.stopType,
+    }));
   }
 
   @Post('deliveries/:jobId/stops/:stopId/complete')
@@ -933,11 +1068,15 @@ export class PartnersController {
         const allPickupsDone = remainingPickups.every(
           (s) => s.id === stop.id || s.status === DELIVERY_STOP_STATUSES.COMPLETED,
         );
-        if (allPickupsDone && job.status === DELIVERY_JOB_STATUSES.ACCEPTED) {
+        if (
+          allPickupsDone &&
+          (job.status === DELIVERY_JOB_STATUSES.ACCEPTED ||
+            job.status === DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT)
+        ) {
           await tx
             .update(deliveryJobs)
             .set({ status: DELIVERY_JOB_STATUSES.PICKED_UP, pickedUpAt: now })
-            .where(eq(deliveryJobs.id, job.id));
+            .where(and(eq(deliveryJobs.id, job.id), eq(deliveryJobs.status, job.status)));
         }
 
         return updatedStop;
@@ -1034,6 +1173,82 @@ export class PartnersController {
       .limit(50);
   }
 
+  @Get('earnings/summary')
+  async getEarningsSummary(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    if (!identity.mobilityPartner) {
+      return {
+        todayTotal: '0.00',
+        weekTotal: '0.00',
+        totalEarnings: '0.00',
+        totalPayouts: '0.00',
+        availableBalance: '0.00',
+        currency: 'INR',
+        items: [],
+      };
+    }
+    const db = getDb();
+    const partnerId = identity.mobilityPartner.id;
+
+    const [items, allEarnings, allPayouts] = await Promise.all([
+      db
+        .select()
+        .from(partnerEarnings)
+        .where(eq(partnerEarnings.partnerId, partnerId))
+        .orderBy(desc(partnerEarnings.createdAt))
+        .limit(50),
+      db
+        .select({
+          netAmount: partnerEarnings.netAmount,
+          currency: partnerEarnings.currency,
+          createdAt: partnerEarnings.createdAt,
+        })
+        .from(partnerEarnings)
+        .where(eq(partnerEarnings.partnerId, partnerId)),
+      db
+        .select({
+          amount: partnerPayouts.amount,
+          status: partnerPayouts.status,
+        })
+        .from(partnerPayouts)
+        .where(
+          and(
+            eq(partnerPayouts.partnerId, partnerId),
+            ne(partnerPayouts.status, 'failed'),
+          ),
+        ),
+    ]);
+
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startOfWeek = new Date(startOfToday.getTime() - 6 * 24 * 60 * 60 * 1000);
+
+    let todaySum = 0;
+    let weekSum = 0;
+    let totalEarned = 0;
+    let currency = 'INR';
+
+    for (const row of allEarnings) {
+      const amt = Number.parseFloat(row.netAmount) || 0;
+      totalEarned += amt;
+      if (row.currency) currency = row.currency;
+      if (row.createdAt >= startOfToday) todaySum += amt;
+      if (row.createdAt >= startOfWeek) weekSum += amt;
+    }
+
+    const totalPayouts = allPayouts.reduce((sum, p) => sum + (Number.parseFloat(p.amount) || 0), 0);
+    const availableBalance = Math.max(0, totalEarned - totalPayouts);
+
+    return {
+      todayTotal: toMoneyString(todaySum),
+      weekTotal: toMoneyString(weekSum),
+      totalEarnings: toMoneyString(totalEarned),
+      totalPayouts: toMoneyString(totalPayouts),
+      availableBalance: toMoneyString(availableBalance),
+      currency,
+      items,
+    };
+  }
+
   @Post('documents')
   async uploadDocument(
     @CurrentIdentity() identity: AuthenticatedIdentity,
@@ -1108,16 +1323,62 @@ export class PartnersController {
     if (identity.mobilityPartner.verificationStatus !== 'approved') {
       throw new BadRequestException('Partner account must be approved by admin');
     }
+    const partnerId = identity.mobilityPartner.id;
     const db = getDb();
-    const [payout] = await db
-      .insert(partnerPayouts)
-      .values({
-        partnerId: identity.mobilityPartner.id,
-        amount: toMoneyString(body.amount),
-        currency: body.currency ?? 'INR',
-        status: 'pending',
-      })
-      .returning();
+    const payout = await db.transaction(async (tx) => {
+      // Serialize concurrent payout requests per partner via advisory transaction lock
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${partnerId}))`);
+
+      const [partnerRow] = await tx
+        .select({ status: mobilityPartnerProfiles.status })
+        .from(mobilityPartnerProfiles)
+        .where(eq(mobilityPartnerProfiles.id, partnerId))
+        .limit(1);
+      if (!partnerRow || partnerRow.status !== 'active') {
+        throw new ForbiddenException('Partner account is not active');
+      }
+
+      const [earnedRow] = await tx
+        .select({
+          total: sql<string>`COALESCE(SUM(${partnerEarnings.netAmount}), 0)`,
+        })
+        .from(partnerEarnings)
+        .where(eq(partnerEarnings.partnerId, partnerId));
+
+      const [paidRow] = await tx
+        .select({
+          total: sql<string>`COALESCE(SUM(${partnerPayouts.amount}), 0)`,
+        })
+        .from(partnerPayouts)
+        .where(
+          and(
+            eq(partnerPayouts.partnerId, partnerId),
+            ne(partnerPayouts.status, 'failed'),
+          ),
+        );
+
+      const totalEarned = Number.parseFloat(earnedRow?.total ?? '0') || 0;
+      const totalCommitted = Number.parseFloat(paidRow?.total ?? '0') || 0;
+      const availableBalance = Math.max(0, Math.round((totalEarned - totalCommitted) * 100) / 100);
+
+      if (body.amount > availableBalance) {
+        throw new BadRequestException(
+          `Requested payout exceeds available balance (${toMoneyString(availableBalance)} ${body.currency ?? 'INR'})`,
+        );
+      }
+
+      const [created] = await tx
+        .insert(partnerPayouts)
+        .values({
+          partnerId,
+          amount: toMoneyString(body.amount),
+          currency: body.currency ?? 'INR',
+          status: 'pending',
+        })
+        .returning();
+
+      return created;
+    });
 
     return {
       id: payout.id,
