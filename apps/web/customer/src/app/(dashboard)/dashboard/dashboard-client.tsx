@@ -94,11 +94,13 @@ export default function CustomerPage() {
   // Onboarding state
   const [displayName, setDisplayName] = useState('');
   const [addressLine1, setAddressLine1] = useState('');
-  const [city, setCity] = useState('Bengaluru');
+  const [city, setCity] = useState('');
+  const [stateName, setStateName] = useState('');
+  const [postalCode, setPostalCode] = useState('');
 
   // Discovery & ordering state
-  const [lat, setLat] = useState(12.9716);
-  const [lon, setLon] = useState(77.5946);
+  const [lat, setLat] = useState<number | null>(null);
+  const [lon, setLon] = useState<number | null>(null);
   const [businessFilter, setBusinessFilter] = useState('');
   const [nearbyStores, setNearbyStores] = useState<NearbyStore[]>([]);
   const [selectedStore, setSelectedStore] = useState<NearbyStore | null>(null);
@@ -109,8 +111,11 @@ export default function CustomerPage() {
   const [sessions, setSessions] = useState<SessionRow[]>([]);
 
   // Ride booking state
-  const [pickupAddress, setPickupAddress] = useState('MG Road Metro');
-  const [dropoffAddress, setDropoffAddress] = useState('Indiranagar 100ft Road');
+  const [pickupAddress, setPickupAddress] = useState('');
+  const [dropoffAddress, setDropoffAddress] = useState('');
+  const [dropoffCoords, setDropoffCoords] = useState<{ latitude: number; longitude: number } | null>(
+    null,
+  );
   const [fareEstimates, setFareEstimates] = useState<FareEstimateResult[]>([]);
   const orderKeyRef = useRef<{ itemId: string; key: string } | null>(null);
   const cartSyncedItemRef = useRef<string | null>(null);
@@ -160,6 +165,7 @@ export default function CustomerPage() {
   }, []);
 
   const loadNearby = useCallback(async () => {
+    if (lat === null || lon === null) return;
     try {
       const params = new URLSearchParams({
         latitude: String(lat),
@@ -181,25 +187,74 @@ export default function CustomerPage() {
   }, [lat, lon, businessFilter]);
 
   useEffect(() => {
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setLat(pos.coords.latitude);
+          setLon(pos.coords.longitude);
+        },
+        () => {
+          // Leave null until user enters or grants location
+        },
+      );
+    }
+  }, []);
+
+  useEffect(() => {
     void loadData();
     void loadNearby();
   }, [loadData, loadNearby]);
+
+  async function geocodeAddress(query: string): Promise<{ latitude: number; longitude: number } | null> {
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
+      );
+      if (!res.ok) return null;
+      const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
+      const first = rows[0];
+      if (!first?.lat || !first?.lon) return null;
+      const parsedLat = Number.parseFloat(first.lat);
+      const parsedLon = Number.parseFloat(first.lon);
+      if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLon)) return null;
+      return { latitude: parsedLat, longitude: parsedLon };
+    } catch {
+      return null;
+    }
+  }
 
   async function handleOnboard(e: FormEvent) {
     e.preventDefault();
     setStatusMessage(null);
     setErrorMessage(null);
+    if (!stateName.trim() || !postalCode.trim()) {
+      setErrorMessage('State and postal code are required');
+      return;
+    }
     try {
+      let coords =
+        lat !== null && lon !== null && (lat !== 0 || lon !== 0)
+          ? { latitude: lat, longitude: lon }
+          : null;
+      if (!coords) {
+        coords = await geocodeAddress(`${addressLine1}, ${city}, ${stateName} ${postalCode}`);
+      }
+      if (!coords) {
+        setErrorMessage('Please allow location access or enter a geocodable address');
+        return;
+      }
+      setLat(coords.latitude);
+      setLon(coords.longitude);
       await customerApi.post('/customers/onboard', {
         displayName,
         defaultAddress: {
           label: 'Home',
           addressLine1,
           city,
-          state: 'KA',
-          postalCode: '560001',
-          latitude: lat,
-          longitude: lon,
+          state: stateName.trim(),
+          postalCode: postalCode.trim(),
+          latitude: coords.latitude,
+          longitude: coords.longitude,
         },
       });
       setStatusMessage('Welcome to AllGo!');
@@ -278,11 +333,23 @@ export default function CustomerPage() {
     setStatusMessage(null);
     setErrorMessage(null);
     try {
+      const pickup =
+        lat !== null && lon !== null
+          ? { latitude: lat, longitude: lon }
+          : await geocodeAddress(pickupAddress);
+      const dropoff = await geocodeAddress(dropoffAddress);
+      if (!pickup || !dropoff) {
+        setErrorMessage('Could not resolve pickup or dropoff coordinates; please enter specific addresses.');
+        return;
+      }
+      setLat(pickup.latitude);
+      setLon(pickup.longitude);
+      setDropoffCoords(dropoff);
       const estimates = await customerApi.post<FareEstimateResult[]>('/rides/estimate', {
-        pickupLatitude: lat,
-        pickupLongitude: lon,
-        dropoffLatitude: lat + 0.03,
-        dropoffLongitude: lon + 0.03,
+        pickupLatitude: pickup.latitude,
+        pickupLongitude: pickup.longitude,
+        dropoffLatitude: dropoff.latitude,
+        dropoffLongitude: dropoff.longitude,
       });
       setFareEstimates(estimates);
     } catch (err) {
@@ -293,6 +360,10 @@ export default function CustomerPage() {
   async function handleRequestRide(categoryId: string) {
     setStatusMessage(null);
     setErrorMessage(null);
+    if (lat === null || lon === null || !dropoffCoords) {
+      setErrorMessage('Please estimate the ride with valid pickup and dropoff addresses first');
+      return;
+    }
     try {
       if (!rideKeyRef.current || rideKeyRef.current.categoryId !== categoryId) {
         rideKeyRef.current = { categoryId, key: `ride_${crypto.randomUUID()}` };
@@ -303,8 +374,8 @@ export default function CustomerPage() {
         pickupLatitude: lat,
         pickupLongitude: lon,
         dropoffAddress,
-        dropoffLatitude: lat + 0.03,
-        dropoffLongitude: lon + 0.03,
+        dropoffLatitude: dropoffCoords.latitude,
+        dropoffLongitude: dropoffCoords.longitude,
         paymentMethod: 'cash',
         idempotencyKey: rideKeyRef.current.key,
       });
@@ -418,6 +489,24 @@ export default function CustomerPage() {
                 value={city}
                 onChange={setCity}
               />
+              <div className="grid grid-cols-2 gap-3">
+                <AppInput
+                  name="stateName"
+                  label="State"
+                  placeholder="State"
+                  isRequired
+                  value={stateName}
+                  onChange={setStateName}
+                />
+                <AppInput
+                  name="postalCode"
+                  label="Postal Code"
+                  placeholder="Postal code"
+                  isRequired
+                  value={postalCode}
+                  onChange={setPostalCode}
+                />
+              </div>
               <AppButton type="submit" variant="primary" className="mt-1 w-full">
                 Save &amp; Start Exploring
               </AppButton>
