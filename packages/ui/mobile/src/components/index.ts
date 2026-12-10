@@ -82,3 +82,5 @@ export * from './location/address-summary';
 export * from './brand/brand-header';
 export * from './delivery/bundle-delivery-card';
 export * from './rides/ride-handoff-banner';
+export * from './brand/service-category-grid';
+export * from './delivery/bundle-promo-banner';

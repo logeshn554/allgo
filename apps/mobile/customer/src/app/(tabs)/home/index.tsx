@@ -1,16 +1,26 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { Button, Card } from 'heroui-native';
 import type { NearbyStoreResult } from '@org/types';
-import { AppEmptyState, BrandHeader, SearchBar, StoreCard, useToast } from '@org/ui-mobile';
+import {
+  AppEmptyState,
+  BrandHeader,
+  BundlePromoBanner,
+  SearchBar,
+  ServiceCategoryGrid,
+  StoreCard,
+  useToast,
+} from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
+
+type CategoryFilter = 'all' | 'food' | 'grocery';
 
 export default function CustomerHomeScreen() {
   const { showToast } = useToast();
   const { identity } = useSession();
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
   const [stores, setStores] = useState<NearbyStoreResult[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -31,9 +41,17 @@ export default function CustomerHomeScreen() {
       .finally(() => setLoading(false));
   }, [lat, lon, showToast]);
 
-  const filtered = stores.filter((s) =>
-    s.storeName.toLowerCase().includes(search.trim().toLowerCase()),
-  );
+  const filtered = stores.filter((s) => {
+    const matchesSearch = s.storeName.toLowerCase().includes(search.trim().toLowerCase());
+    if (!matchesSearch) return false;
+    if (categoryFilter === 'food') {
+      return s.businessType === 'restaurant' || s.businessType === 'home_kitchen';
+    }
+    if (categoryFilter === 'grocery') {
+      return s.businessType !== 'restaurant' && s.businessType !== 'home_kitchen';
+    }
+    return true;
+  });
 
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4 pb-8">
@@ -45,27 +63,34 @@ export default function CustomerHomeScreen() {
         placeholder="Search food, groceries, rides..."
       />
 
-      <Card className="rounded-3xl border border-border bg-surface p-3.5">
-        <View className="flex-row flex-wrap gap-2">
-          <Button
-            size="sm"
-            className="flex-1 rounded-full"
-            onPress={() => router.push('/bundle')}
-          >
-            <Button.Label>Food + Grocery Bundle</Button.Label>
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="flex-1 rounded-full"
-            onPress={() => router.push('/rides')}
-          >
-            <Button.Label>Bike & Car Rides</Button.Label>
-          </Button>
-        </View>
-      </Card>
+      <ServiceCategoryGrid
+        onSelectFood={() => setCategoryFilter((prev) => (prev === 'food' ? 'all' : 'food'))}
+        onSelectGrocery={() =>
+          setCategoryFilter((prev) => (prev === 'grocery' ? 'all' : 'grocery'))
+        }
+        onSelectRides={() => router.push('/rides')}
+        onSelectBundle={() => router.push('/bundle')}
+      />
 
-      <Text className="text-lg font-bold text-foreground">Nearby Stores</Text>
+      <BundlePromoBanner onPress={() => router.push('/bundle')} />
+
+      <View className="flex-row items-center justify-between">
+        <Text className="text-lg font-bold text-foreground">
+          {categoryFilter === 'food'
+            ? 'Nearby Restaurants'
+            : categoryFilter === 'grocery'
+              ? 'Nearby Groceries'
+              : 'Nearby Stores'}
+        </Text>
+        {categoryFilter !== 'all' ? (
+          <Text
+            onPress={() => setCategoryFilter('all')}
+            className="text-xs font-semibold text-accent"
+          >
+            Show All
+          </Text>
+        ) : null}
+      </View>
 
       {loading ? (
         <View className="items-center py-8">
@@ -74,7 +99,7 @@ export default function CustomerHomeScreen() {
       ) : filtered.length === 0 ? (
         <AppEmptyState
           title="No stores found"
-          description="Try a different search or check back shortly."
+          description="Try a different search or filter, or check back shortly."
         />
       ) : (
         filtered.map((store) => (

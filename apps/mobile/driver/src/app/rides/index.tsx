@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
-import { Button, Card } from 'heroui-native';
+import { Button, Card, Input } from 'heroui-native';
 import {
   AppEmptyState,
   BrandHeader,
@@ -12,6 +12,7 @@ import { mobileDriverApi } from '../../lib/auth';
 
 interface AvailableRideRequest {
   id: string;
+  tripId?: string | null;
   status: string;
   pickupAddress?: string;
   dropoffAddress?: string;
@@ -22,6 +23,9 @@ interface AvailableRideRequest {
 export default function DriverRidesScreen() {
   const { showToast } = useToast();
   const [requests, setRequests] = useState<AvailableRideRequest[]>([]);
+  const [activeTripId, setActiveTripId] = useState<string | null>(null);
+  const [tripStarted, setTripStarted] = useState(false);
+  const [startPin, setStartPin] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -49,14 +53,21 @@ export default function DriverRidesScreen() {
   const respondHandoff = async (requestId: string, accept: boolean) => {
     setBusyId(requestId);
     try {
-      await mobileDriverApi.request(`/rides/${requestId}/handoff-respond`, {
-        method: 'POST',
-        body: JSON.stringify({ accept }),
-      });
+      const res = await mobileDriverApi.request<{ trip?: { id: string } }>(
+        `/rides/${requestId}/handoff-respond`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ accept }),
+        },
+      );
+      if (accept && res?.trip?.id) {
+        setActiveTripId(res.trip.id);
+        setTripStarted(false);
+      }
       showToast({
         title: accept ? 'Handoff ride accepted' : 'Handoff declined',
         description: accept
-          ? 'Head to the customer pickup point now.'
+          ? 'Enter the customer 4-digit PIN below to start the ride.'
           : 'Ride returned to the nearby partner pool.',
         tone: accept ? 'success' : 'info',
       });
@@ -75,13 +86,72 @@ export default function DriverRidesScreen() {
   const acceptStandardRide = async (requestId: string) => {
     setBusyId(requestId);
     try {
-      await mobileDriverApi.request(`/rides/${requestId}/accept`, { method: 'POST' });
+      const res = await mobileDriverApi.request<{ trip?: { id: string } }>(
+        `/rides/${requestId}/accept`,
+        { method: 'POST' },
+      );
+      if (res?.trip?.id) {
+        setActiveTripId(res.trip.id);
+        setTripStarted(false);
+      }
       showToast({ title: 'Ride accepted', tone: 'success' });
       await loadRides();
     } catch (err) {
       showToast({
         title: 'Accept failed',
         description: err instanceof Error ? err.message : 'Unable to accept ride',
+        tone: 'danger',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleStartTrip = async () => {
+    if (!activeTripId || startPin.trim().length !== 4) {
+      showToast({
+        title: '4-digit PIN required',
+        description: 'Ask the passenger for their 4-digit ride start PIN.',
+        tone: 'warning',
+      });
+      return;
+    }
+    setBusyId(activeTripId);
+    try {
+      await mobileDriverApi.request(`/rides/trips/${activeTripId}/start`, {
+        method: 'POST',
+        body: JSON.stringify({ startPin: startPin.trim() }),
+      });
+      setTripStarted(true);
+      setStartPin('');
+      showToast({ title: 'Ride started', tone: 'success' });
+    } catch (err) {
+      showToast({
+        title: 'Could not start ride',
+        description: err instanceof Error ? err.message : 'Invalid PIN or trip state',
+        tone: 'danger',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCompleteTrip = async () => {
+    if (!activeTripId) return;
+    setBusyId(activeTripId);
+    try {
+      await mobileDriverApi.request(`/rides/trips/${activeTripId}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      showToast({ title: 'Ride completed', tone: 'success' });
+      setActiveTripId(null);
+      setTripStarted(false);
+      await loadRides();
+    } catch (err) {
+      showToast({
+        title: 'Could not complete ride',
+        description: err instanceof Error ? err.message : 'Unable to complete trip',
         tone: 'danger',
       });
     } finally {
@@ -97,7 +167,6 @@ export default function DriverRidesScreen() {
     );
   }
 
-  // Only show handoff offers that have an authoritative backend-issued expiration timestamp
   const handoffOffers = requests.filter(
     (r) => r.status === 'handoff_offered' && Boolean(r.handoffExpiresAt),
   );
@@ -119,6 +188,42 @@ export default function DriverRidesScreen() {
       }
     >
       <BrandHeader roleLabel="PARTNER" subtitle="RIDES & 3-MIN HANDOFF OFFERS" />
+
+      {activeTripId ? (
+        <Card className="rounded-3xl border-2 border-accent bg-surface p-4">
+          <View className="gap-3">
+            <Text className="text-base font-bold text-foreground">
+              {tripStarted ? 'Trip In Progress' : 'Verify Passenger PIN to Start'}
+            </Text>
+            {!tripStarted ? (
+              <>
+                <Input
+                  value={startPin}
+                  onChangeText={setStartPin}
+                  keyboardType="numeric"
+                  maxLength={4}
+                  placeholder="Enter 4-digit start PIN"
+                />
+                <Button
+                  className="rounded-full"
+                  isDisabled={busyId === activeTripId}
+                  onPress={() => void handleStartTrip()}
+                >
+                  <Button.Label>Start Ride</Button.Label>
+                </Button>
+              </>
+            ) : (
+              <Button
+                className="rounded-full"
+                isDisabled={busyId === activeTripId}
+                onPress={() => void handleCompleteTrip()}
+              >
+                <Button.Label>Complete Ride</Button.Label>
+              </Button>
+            )}
+          </View>
+        </Card>
+      ) : null}
 
       {handoffOffers.map((offer) => (
         <RideHandoffBanner
