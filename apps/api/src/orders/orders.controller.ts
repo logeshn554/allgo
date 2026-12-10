@@ -43,6 +43,7 @@ import {
   isNull,
   lte,
   mobilityPartnerProfiles,
+  offerRedemptions,
   offers,
   orderBundles,
   orderItems,
@@ -87,6 +88,35 @@ import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { RealtimeService } from '../notifications/realtime.service';
+
+export async function assertOfferRedemptionLimits(
+  dbOrTx: Pick<ReturnType<typeof getDb>, 'select'>,
+  offer: {
+    id: string;
+    maxRedemptions: number | null;
+    maxRedemptionsPerCustomer: number | null;
+  },
+  customerId: string,
+): Promise<void> {
+  if (offer.maxRedemptions !== null) {
+    const allRedemptions = await dbOrTx
+      .select({ id: offerRedemptions.id })
+      .from(offerRedemptions)
+      .where(eq(offerRedemptions.offerId, offer.id));
+    if (allRedemptions.length >= offer.maxRedemptions) {
+      throw new BadRequestException('Offer redemption limit reached');
+    }
+  }
+  if (offer.maxRedemptionsPerCustomer !== null) {
+    const customerRedemptions = await dbOrTx
+      .select({ id: offerRedemptions.id })
+      .from(offerRedemptions)
+      .where(and(eq(offerRedemptions.offerId, offer.id), eq(offerRedemptions.customerId, customerId)));
+    if (customerRedemptions.length >= offer.maxRedemptionsPerCustomer) {
+      throw new BadRequestException('Per-customer offer redemption limit reached');
+    }
+  }
+}
 
 export function scopeIdempotencyKey(customerId: string, key: string): string {
   return `${customerId}:${key}`;
@@ -649,6 +679,7 @@ export class OrdersController {
     const deliveryFee = roundMoney(Math.max(25, distanceKm * 8));
 
     let discountAmount = 0;
+    let appliedOffer: typeof offers.$inferSelect | null = null;
     if (body.offerCode) {
       const now = new Date();
       const [offer] = await db
@@ -675,6 +706,9 @@ export class OrdersController {
           `Minimum order amount of ${minOrder} required for this offer`,
         );
       }
+
+      await assertOfferRedemptionLimits(db, offer, customerId);
+      appliedOffer = offer;
 
       const discountVal = Number.parseFloat(offer.discountValue);
       discountAmount =
@@ -776,6 +810,16 @@ export class OrdersController {
             paymentResult.status === 'captured',
           );
 
+          if (appliedOffer) {
+            await assertOfferRedemptionLimits(tx, appliedOffer, customerId);
+            await tx.insert(offerRedemptions).values({
+              offerId: appliedOffer.id,
+              customerId,
+              orderId: createdOrder.id,
+              discountAmount: toMoneyString(discountAmount),
+            });
+          }
+
         await tx.insert(orderStatusHistory).values({
           orderId: createdOrder.id,
           fromStatus: null,
@@ -855,6 +899,9 @@ export class OrdersController {
   ) {
     if (!identity.customerProfile) {
       throw new BadRequestException('Complete customer onboarding first');
+    }
+    if (body.offerCode) {
+      throw new BadRequestException('Offer codes are not supported for bundled orders');
     }
     const customerId = identity.customerProfile.id;
     const db = getDb();

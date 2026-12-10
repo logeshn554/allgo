@@ -17,6 +17,7 @@ import {
   updateCatalogItemSchema,
 } from '@org/validation';
 import {
+  assertOfferRedemptionLimits,
   buildValidatedOrderLineItems,
   isUniqueViolation,
   loadBundleReplayResult,
@@ -626,5 +627,65 @@ describe('Refund cap inside transaction (POST orders/:orderId/refund)', () => {
     } finally {
       dbSpy.mockRestore();
     }
+  });
+});
+
+describe('Offer redemption limits and bundle rejection', () => {
+  it('enforces maxRedemptions and maxRedemptionsPerCustomer', async () => {
+    let queryIdx = 0;
+    const mockDb = {
+      select: () => ({
+        from: () => ({
+          where: async () => {
+            return queryIdx++ === 0 ? [{ id: 'r1' }, { id: 'r2' }] : [{ id: 'r1' }];
+          },
+        }),
+      }),
+    };
+
+    await expect(
+      assertOfferRedemptionLimits(
+        mockDb as never,
+        { id: 'off-1', maxRedemptions: 2, maxRedemptionsPerCustomer: 1 },
+        'cust-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    queryIdx = 0;
+    await expect(
+      assertOfferRedemptionLimits(
+        mockDb as never,
+        { id: 'off-1', maxRedemptions: 5, maxRedemptionsPerCustomer: 1 },
+        'cust-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    queryIdx = 0;
+    await expect(
+      assertOfferRedemptionLimits(
+        mockDb as never,
+        { id: 'off-1', maxRedemptions: 5, maxRedemptionsPerCustomer: 2 },
+        'cust-1',
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('explicitly rejects offerCode on bundled orders', async () => {
+    const controller = new OrdersController({ notifyBundleParties: vi.fn() } as never);
+    await expect(
+      controller.createBundledOrder(
+        { userId: 'u1', customerProfile: { id: 'cust-1' } } as never,
+        {
+          stores: [
+            { storeId: '00000000-0000-0000-0000-000000000001', orderType: 'food' },
+            { storeId: '00000000-0000-0000-0000-000000000002', orderType: 'grocery' },
+          ],
+          addressId: '00000000-0000-0000-0000-000000000003',
+          paymentMethod: 'online',
+          offerCode: 'SAVE10',
+          idempotencyKey: 'bnd-key-123456',
+        },
+      ),
+    ).rejects.toThrow(BadRequestException);
   });
 });
