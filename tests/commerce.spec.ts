@@ -2,7 +2,12 @@ import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import * as database from '@org/database';
 import * as envModule from '@org/env';
-import { BadRequestException, ForbiddenException, ParseUUIDPipe, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  ParseUUIDPipe,
+  UnauthorizedException,
+} from '@nestjs/common';
 import {
   addProductImageSchema,
   createCatalogCategorySchema,
@@ -28,6 +33,7 @@ import {
   scopeIdempotencyKey,
   validateStoreForOrder,
 } from '../apps/api/src/orders/orders.controller';
+import { fetchUnreadNotificationSummary } from '../apps/api/src/notifications/notifications.controller';
 
 describe('Commerce validation schemas', () => {
   it('validates cart item update', () => {
@@ -387,9 +393,7 @@ describe('Order and bundle idempotency helpers', () => {
   it('scopes idempotency keys per customer and detects 23505 unique violations', () => {
     expect(scopeIdempotencyKey('cust-a', 'key-1')).toBe('cust-a:key-1');
     expect(scopeIdempotencyKey('cust-b', 'key-1')).toBe('cust-b:key-1');
-    expect(scopeIdempotencyKey('cust-a', 'key-1')).not.toBe(
-      scopeIdempotencyKey('cust-b', 'key-1'),
-    );
+    expect(scopeIdempotencyKey('cust-a', 'key-1')).not.toBe(scopeIdempotencyKey('cust-b', 'key-1'));
 
     expect(isUniqueViolation({ code: '23505' })).toBe(true);
     expect(isUniqueViolation({ cause: { code: '23505' } })).toBe(true);
@@ -673,19 +677,16 @@ describe('Offer redemption limits and bundle rejection', () => {
   it('explicitly rejects offerCode on bundled orders', async () => {
     const controller = new OrdersController({ notifyBundleParties: vi.fn() } as never);
     await expect(
-      controller.createBundledOrder(
-        { userId: 'u1', customerProfile: { id: 'cust-1' } } as never,
-        {
-          stores: [
-            { storeId: '00000000-0000-0000-0000-000000000001', orderType: 'food' },
-            { storeId: '00000000-0000-0000-0000-000000000002', orderType: 'grocery' },
-          ],
-          addressId: '00000000-0000-0000-0000-000000000003',
-          paymentMethod: 'online',
-          offerCode: 'SAVE10',
-          idempotencyKey: 'bnd-key-123456',
-        },
-      ),
+      controller.createBundledOrder({ userId: 'u1', customerProfile: { id: 'cust-1' } } as never, {
+        stores: [
+          { storeId: '00000000-0000-0000-0000-000000000001', orderType: 'food' },
+          { storeId: '00000000-0000-0000-0000-000000000002', orderType: 'grocery' },
+        ],
+        addressId: '00000000-0000-0000-0000-000000000003',
+        paymentMethod: 'online',
+        offerCode: 'SAVE10',
+        idempotencyKey: 'bnd-key-123456',
+      }),
     ).rejects.toThrow(BadRequestException);
   });
 });
@@ -832,7 +833,9 @@ describe('Parcel delivery endpoints', () => {
         select: () => ({
           from: () => ({
             where: () => ({
-              limit: async () => [{ id: 'parcel-1', customerId: 'other-cust', status: 'picked_up' }],
+              limit: async () => [
+                { id: 'parcel-1', customerId: 'other-cust', status: 'picked_up' },
+              ],
             }),
           }),
         }),
@@ -933,8 +936,30 @@ describe('Post-commit notification isolation', () => {
       BadRequestException,
     );
     const validUuid = '550e8400-e29b-41d4-a716-446655440000';
-    await expect(
-      pipe.transform(validUuid, { type: 'param', data: 'id' }),
-    ).resolves.toBe(validUuid);
+    await expect(pipe.transform(validUuid, { type: 'param', data: 'id' })).resolves.toBe(validUuid);
+  });
+
+  it('fetchUnreadNotificationSummary returns real unreadCount beyond 10-item slice', async () => {
+    const tenItems = Array.from({ length: 10 }, (_, i) => ({ id: `n-${i}` }));
+    const mockDb = {
+      select: (fields?: Record<string, unknown>) => ({
+        from: () => ({
+          where: () => {
+            if (fields && 'total' in fields) {
+              return Promise.resolve([{ total: 27 }]);
+            }
+            return {
+              orderBy: () => ({
+                limit: async () => tenItems,
+              }),
+            };
+          },
+        }),
+      }),
+    };
+
+    const summary = await fetchUnreadNotificationSummary(mockDb as never, 'user-1');
+    expect(summary.items).toHaveLength(10);
+    expect(summary.unreadCount).toBe(27);
   });
 });

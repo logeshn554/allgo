@@ -9,11 +9,34 @@ import {
   type MessageEvent,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
-import { and, desc, eq, getDb, inAppNotifications } from '@org/database';
+import { and, desc, eq, getDb, inAppNotifications, sql } from '@org/database';
 import type { AuthenticatedIdentity } from '@org/types';
 import { interval, map, merge, switchMap, type Observable } from 'rxjs';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { RealtimeService } from './realtime.service';
+
+export async function fetchUnreadNotificationSummary(db: ReturnType<typeof getDb>, userId: string) {
+  const whereClause = and(
+    eq(inAppNotifications.userId, userId),
+    eq(inAppNotifications.isRead, false),
+  );
+  const [items, countRows] = await Promise.all([
+    db
+      .select()
+      .from(inAppNotifications)
+      .where(whereClause)
+      .orderBy(desc(inAppNotifications.createdAt))
+      .limit(10),
+    db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(inAppNotifications)
+      .where(whereClause),
+  ]);
+  return {
+    unreadCount: countRows[0]?.total ?? items.length,
+    items,
+  };
+}
 
 @ApiTags('Notifications')
 @ApiBearerAuth()
@@ -35,7 +58,10 @@ export class NotificationsController {
   }
 
   @Patch(':id/read')
-  async markAsRead(@CurrentIdentity() identity: AuthenticatedIdentity, @Param('id', ParseUUIDPipe) id: string) {
+  async markAsRead(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
     const db = getDb();
     const [updated] = await db
       .update(inAppNotifications)
@@ -73,22 +99,10 @@ export class NotificationsController {
     );
 
     const sync$ = interval(heartbeatMs).pipe(
-      switchMap(() =>
-        db
-          .select()
-          .from(inAppNotifications)
-          .where(
-            and(
-              eq(inAppNotifications.userId, identity.userId),
-              eq(inAppNotifications.isRead, false),
-            ),
-          )
-          .orderBy(desc(inAppNotifications.createdAt))
-          .limit(10),
-      ),
-      map((items) => ({
+      switchMap(() => fetchUnreadNotificationSummary(db, identity.userId)),
+      map((summary) => ({
         type: 'notifications.sync',
-        data: { unreadCount: items.length, items },
+        data: summary,
       })),
     );
 
