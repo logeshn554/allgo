@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { resolveIdentityRoute } from '@org/auth/client';
-import { PhoneOtpForm, useToast } from '@org/ui-mobile';
+import { BrandHeader, PhoneOtpForm, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi, mobileMerchantAuthClient } from '../../lib/auth';
 
 export default function MerchantLoginScreen() {
@@ -11,7 +11,8 @@ export default function MerchantLoginScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   return (
-    <View className="flex-1 justify-center gap-4 bg-background p-6">
+    <View className="flex-1 justify-center gap-5 bg-background p-6">
+      <BrandHeader roleLabel="Merchant Partner" />
       <View className="gap-1">
         <Text className="text-2xl font-bold text-foreground">Merchant Sign In</Text>
         <Text className="text-sm text-muted">Enter your 10-digit mobile number to sign in.</Text>

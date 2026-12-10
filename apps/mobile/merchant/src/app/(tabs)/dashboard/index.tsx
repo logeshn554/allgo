@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { Button } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
-import { AppEmptyState, KpiGrid, OrderCard, useToast } from '@org/ui-mobile';
+import { AppEmptyState, BrandHeader, KpiGrid, OrderCard, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
 
@@ -81,6 +82,8 @@ export default function MerchantDashboardScreen() {
         />
       }
     >
+      <BrandHeader roleLabel="Merchant Partner" subtitle="LIVE STORE OPERATIONS" />
+
       <KpiGrid
         items={[
           { id: 'total-orders', label: 'Total Orders', value: String(orders.length) },
@@ -90,7 +93,26 @@ export default function MerchantDashboardScreen() {
         ]}
       />
 
-      <Text className="text-lg font-semibold text-foreground">Recent Orders</Text>
+      <View className="flex-row gap-2">
+        <Button
+          size="sm"
+          variant="secondary"
+          className="flex-1 rounded-full"
+          onPress={() => router.push('/offers')}
+        >
+          <Button.Label>Offers & Promos</Button.Label>
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          className="flex-1 rounded-full"
+          onPress={() => router.push('/inventory')}
+        >
+          <Button.Label>Inventory</Button.Label>
+        </Button>
+      </View>
+
+      <Text className="text-lg font-bold text-foreground">Recent Orders</Text>
       {orders.length === 0 ? (
         <AppEmptyState
           title="No recent orders"

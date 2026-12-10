@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { Button, Card } from 'heroui-native';
 import type { NearbyStoreResult } from '@org/types';
-import { AppEmptyState, SearchBar, StoreCard, useToast } from '@org/ui-mobile';
+import { AppEmptyState, BrandHeader, SearchBar, StoreCard, useToast } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
 
@@ -36,16 +37,38 @@ export default function CustomerHomeScreen() {
 
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4 pb-8">
+      <BrandHeader subtitle="YOUR EVERYDAY, DELIVERED" />
+
       <SearchBar
         value={search}
         onChangeText={setSearch}
-        placeholder="Search nearby stores..."
+        placeholder="Search food, groceries, rides..."
       />
 
-      <Text className="text-lg font-semibold text-foreground">Nearby Stores</Text>
+      <Card className="rounded-3xl border border-border bg-surface p-3.5">
+        <View className="flex-row flex-wrap gap-2">
+          <Button
+            size="sm"
+            className="flex-1 rounded-full"
+            onPress={() => router.push('/bundle')}
+          >
+            <Button.Label>Food + Grocery Bundle</Button.Label>
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="flex-1 rounded-full"
+            onPress={() => router.push('/rides')}
+          >
+            <Button.Label>Bike & Car Rides</Button.Label>
+          </Button>
+        </View>
+      </Card>
+
+      <Text className="text-lg font-bold text-foreground">Nearby Stores</Text>
 
       {loading ? (
-        <View className="py-8 items-center">
+        <View className="items-center py-8">
           <ActivityIndicator size="large" />
         </View>
       ) : filtered.length === 0 ? (

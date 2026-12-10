@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { Button } from 'heroui-native';
 import type { DeliveryJobSummary } from '@org/types';
-import { AppEmptyState, DutyToggle, JobOfferCard, useToast } from '@org/ui-mobile';
+import { AppEmptyState, BrandHeader, DutyToggle, JobOfferCard, useToast } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
 
@@ -58,6 +59,8 @@ export default function DriverHomeScreen() {
         />
       }
     >
+      <BrandHeader roleLabel="PARTNER" subtitle="DELIVERIES & INSTANT RIDES" />
+
       <DutyToggle
         isOnline={isOnline}
         onToggle={async (next) => {
@@ -81,11 +84,19 @@ export default function DriverHomeScreen() {
         }}
       />
 
-      <Text className="text-lg font-semibold text-foreground">Available Offers</Text>
+      <Button
+        variant="secondary"
+        className="rounded-full"
+        onPress={() => router.push('/rides')}
+      >
+        <Button.Label>Open Rides & 3-Min Handoff Offers</Button.Label>
+      </Button>
+
+      <Text className="text-lg font-bold text-foreground">Available Delivery Offers</Text>
       {!isOnline ? (
         <AppEmptyState
           title="You are offline"
-          description="Go online to start receiving delivery offers."
+          description="Go online to start receiving delivery and ride handoff offers."
         />
       ) : jobs.length === 0 ? (
         <AppEmptyState

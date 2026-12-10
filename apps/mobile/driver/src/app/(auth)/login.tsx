@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { PhoneOtpForm, useToast } from '@org/ui-mobile';
+import { BrandHeader, PhoneOtpForm, useToast } from '@org/ui-mobile';
 import { resolveIdentityRoute } from '@org/auth/client';
 import { mobileDriverApi, mobileDriverAuthClient } from '../../lib/auth';
 
@@ -11,7 +11,8 @@ export default function DriverLoginScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   return (
-    <View className="flex-1 justify-center gap-4 bg-background p-6">
+    <View className="flex-1 justify-center gap-5 bg-background p-6">
+      <BrandHeader roleLabel="PARTNER" />
       <View className="gap-1">
         <Text className="text-2xl font-bold text-foreground">Driver Sign In</Text>
         <Text className="text-sm text-muted">Enter your 10-digit mobile number to sign in.</Text>
