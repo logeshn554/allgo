@@ -9,6 +9,7 @@ interface MerchantCatalogItem {
   name: string;
   basePrice?: string | number;
   pricePaise?: number;
+  quantityOnHand?: number | null;
   stockQuantity?: number;
   isAvailable?: boolean;
 }
@@ -109,7 +110,7 @@ export default function MerchantProductsScreen() {
                 ? item.basePrice
                 : ((item.pricePaise ?? 0) / 100).toFixed(2)
             }
-            stock={item.stockQuantity ?? 0}
+            stock={item.quantityOnHand ?? item.stockQuantity ?? 0}
             isAvailable={item.isAvailable ?? true}
             onToggleAvailability={async (id, next) => {
               try {

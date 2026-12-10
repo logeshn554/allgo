@@ -24,8 +24,10 @@ interface MerchantStoreRecord {
 }
 
 interface MerchantAccountRecord {
-  id: string;
-  businessName: string;
+  id?: string;
+  merchantAccountId?: string;
+  businessName?: string;
+  merchantName?: string;
   verificationStatus?: VerificationStatus;
 }
 
@@ -47,6 +49,7 @@ export default function MerchantStoreScreen() {
       setAccount(primaryAccount);
 
       const merchantId =
+        primaryAccount?.merchantAccountId ??
         primaryAccount?.id ??
         (me?.merchantMemberships[0] as { merchantAccountId?: string } | undefined)
           ?.merchantAccountId;
@@ -118,7 +121,7 @@ export default function MerchantStoreScreen() {
             <Text className="text-xs font-semibold uppercase tracking-wide text-muted">
               Business Account
             </Text>
-            <Text className="text-base font-bold text-foreground">{account.businessName}</Text>
+            <Text className="text-base font-bold text-foreground">{account.businessName || account.merchantName || 'Merchant Account'}</Text>
           </View>
         </Card>
       ) : null}

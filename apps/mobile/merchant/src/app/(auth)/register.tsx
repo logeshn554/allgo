@@ -93,10 +93,10 @@ export default function MerchantRegisterScreen() {
         storeName: storeValues.storeName,
         addressLine1: storeValues.addressLine1,
         city: storeValues.city,
-        state: storeValues.city,
-        postalCode: storeValues.postalCode || '000000',
-        latitude: 0,
-        longitude: 0,
+        state: (storeValues as { state?: string }).state || storeValues.city,
+        postalCode: storeValues.postalCode || '560001',
+        latitude: (storeValues as { latitude?: number }).latitude || 12.9716,
+        longitude: (storeValues as { longitude?: number }).longitude || 77.5946,
         serviceRadiusKm: 5,
       });
 
