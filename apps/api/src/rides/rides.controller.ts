@@ -34,6 +34,8 @@ import {
   partnerAvailability,
   partnerEarnings,
   partnerLocationUpdates,
+  partnerVehicles,
+  platformStaffProfiles,
   rideAssignments,
   rideCancellations,
   rideCategories,
@@ -44,6 +46,7 @@ import {
   rideSafetyEvents,
   rideStatusHistory,
   rideTrips,
+  user,
 } from '@org/database';
 import {
   calculateRideFare,
@@ -307,6 +310,21 @@ export class RidesController {
       })
       .returning();
 
+    try {
+      await this.realtime.broadcastToOnlinePartners({
+        eventType: 'ride.available',
+        title: `New ${category.name} Ride Request`,
+        body: `${body.pickupAddress} → ${body.dropoffAddress} (Est. ₹${toMoneyString(fare.totalFare)})`,
+        payload: {
+          rideRequestId: request.id,
+          categoryId: category.id,
+          estimatedFare: toMoneyString(fare.totalFare),
+        },
+      });
+    } catch {
+      // Post-commit notification failure must not fail ride creation.
+    }
+
     return { request, fareEstimate: fare };
   }
 
@@ -448,13 +466,22 @@ export class RidesController {
       .returning();
 
     if (partner) {
-      await db.insert(inAppNotifications).values({
-        userId: partner.userId,
-        appId: 'driver',
-        title: 'Ride continuation offer',
-        body: `Customer wants a ride to ${body.dropoffAddress}. Accept within 3 minutes.`,
-        eventType: 'ride.handoff.offered',
-      });
+      try {
+        await this.realtime.notifyUser({
+          userId: partner.userId,
+          appId: APP_IDS.DRIVER,
+          eventType: 'ride.handoff.offered',
+          title: 'Ride continuation offer',
+          body: `Customer wants a ride to ${body.dropoffAddress}. Accept within 3 minutes.`,
+          payload: {
+            rideRequestId: request.id,
+            deliveryJobId: job.id,
+            estimatedFare: toMoneyString(fare.totalFare),
+          },
+        });
+      } catch {
+        // Post-commit notification failure must not fail handoff creation.
+      }
     }
 
     return { request, fareEstimate: fare };
@@ -1110,6 +1137,35 @@ export class RidesController {
         notes: body.notes ?? null,
       })
       .returning();
+
+    try {
+      const activeStaff = await db
+        .select({ userId: platformStaffProfiles.userId })
+        .from(platformStaffProfiles)
+        .where(eq(platformStaffProfiles.status, 'active'))
+        .limit(20);
+      await Promise.all(
+        activeStaff.map((staff) =>
+          this.realtime.notifyUser({
+            userId: staff.userId,
+            appId: APP_IDS.ADMIN,
+            eventType: 'ride.safety_event',
+            title: `URGENT Safety Alert (${body.eventType.toUpperCase()})`,
+            body: `Safety event reported on trip ${tripId}. Coordinates: ${body.latitude ?? 'N/A'}, ${body.longitude ?? 'N/A'}`,
+            payload: {
+              safetyEventId: event.id,
+              tripId,
+              eventType: body.eventType,
+              latitude: body.latitude ?? null,
+              longitude: body.longitude ?? null,
+            },
+          }),
+        ),
+      );
+    } catch {
+      // Do not fail SOS persistence if admin alert delivery fails.
+    }
+
     return event;
   }
 
@@ -1180,6 +1236,9 @@ export class RidesController {
 
         let driver: {
           name: string;
+          phone: string | null;
+          vehicleType: string | null;
+          vehicleNumber: string | null;
           latitude: number | null;
           longitude: number | null;
         } | null = null;
@@ -1188,19 +1247,32 @@ export class RidesController {
           const [partner] = await db
             .select({
               name: mobilityPartnerProfiles.fullName,
+              phone: user.phoneNumber,
               latitude: partnerAvailability.currentLatitude,
               longitude: partnerAvailability.currentLongitude,
             })
             .from(mobilityPartnerProfiles)
+            .innerJoin(user, eq(mobilityPartnerProfiles.userId, user.id))
             .leftJoin(
               partnerAvailability,
               eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id),
             )
             .where(eq(mobilityPartnerProfiles.id, trip.partnerId))
             .limit(1);
+          const [vehicle] = await db
+            .select({
+              vehicleType: partnerVehicles.vehicleType,
+              registrationNumber: partnerVehicles.registrationNumber,
+            })
+            .from(partnerVehicles)
+            .where(eq(partnerVehicles.partnerId, trip.partnerId))
+            .limit(1);
           if (partner) {
             driver = {
               name: partner.name,
+              phone: partner.phone ?? null,
+              vehicleType: vehicle?.vehicleType ?? null,
+              vehicleNumber: vehicle?.registrationNumber ?? null,
               latitude: partner.latitude ?? null,
               longitude: partner.longitude ?? null,
             };
