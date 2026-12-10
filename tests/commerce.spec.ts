@@ -862,3 +862,68 @@ describe('Parcel delivery endpoints', () => {
     }
   });
 });
+
+describe('Post-commit notification isolation', () => {
+  it('does not throw when realtime notification fails after a committed cancellation', async () => {
+    const fakeTx = {
+      update: () => ({
+        set: () => ({
+          where: () => ({
+            returning: async () => [
+              {
+                id: 'ord-1',
+                orderNumber: 'ORD-1001',
+                customerId: 'cust-1',
+                status: 'cancelled',
+                paymentStatus: 'pending',
+                totalAmount: '100.00',
+              },
+            ],
+          }),
+        }),
+      }),
+      select: () => ({
+        from: () => ({
+          where: () => Object.assign(Promise.resolve([]), { limit: async () => [] }),
+        }),
+      }),
+      insert: () => ({
+        values: async () => undefined,
+      }),
+    };
+
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [
+              {
+                id: 'ord-1',
+                orderNumber: 'ORD-1001',
+                customerId: 'cust-1',
+                status: 'confirmed',
+                paymentStatus: 'pending',
+                totalAmount: '100.00',
+              },
+            ],
+          }),
+        }),
+      }),
+      transaction: async (cb: (tx: typeof fakeTx) => Promise<unknown>) => cb(fakeTx),
+    } as never);
+
+    try {
+      const controller = new OrdersController({
+        notifyOrderParties: vi.fn().mockRejectedValue(new Error('Redis down')),
+      } as never);
+      const res = await controller.cancelCustomerOrder(
+        { userId: 'user-1', customerProfile: { id: 'cust-1' } } as never,
+        'ord-1',
+        {},
+      );
+      expect(res.status).toBe('cancelled');
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+});
