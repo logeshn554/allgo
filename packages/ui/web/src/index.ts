@@ -13,4 +13,8 @@ export {
   reverseGeocode,
   searchAddressSuggestions,
   type GeocodedLocation,
+  groupCartLinesByStore,
+  inferBundleOrderType,
+  type BundleOrderType,
+  type BundleStoreGroup,
 } from '@org/app-core';

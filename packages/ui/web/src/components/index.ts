@@ -8,6 +8,8 @@ export * from './buttons/app-button';
 export * from './cards/admin-ui-blocks';
 export * from './cards/app-card';
 export * from './commerce/commerce-components';
+export * from './commerce/multi-checkout-banner';
+export * from './commerce/star-rating-form';
 export * from './device-sessions-panel';
 export * from './errors/error-views';
 export * from './feedback/app-feedback';

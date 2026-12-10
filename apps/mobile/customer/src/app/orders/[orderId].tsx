@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Button, Card, Input } from 'heroui-native';
+import { Button } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
 import {
   AppEmptyState,
@@ -20,6 +20,7 @@ import {
   OrderDetailHeader,
   OrderItemsList,
   OrderStatusTimeline,
+  ReviewForm,
   RideHandoffBanner,
   useLivePolling,
   useToast,
@@ -77,8 +78,6 @@ export default function OrderDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
-  const [reviewRating, setReviewRating] = useState(5);
-  const [reviewComment, setReviewComment] = useState('');
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
 
   const loadOrder = useCallback(async () => {
@@ -167,57 +166,31 @@ export default function OrderDetailScreen() {
 
       {order.driver ? (
         {order.status === 'delivered' && !reviewSubmitted ? (
-        <Card className="rounded-3xl border border-border bg-surface p-4">
-          <View className="gap-3">
-            <Text className="text-base font-bold text-foreground">Rate Your Order</Text>
-            <View className="flex-row gap-2">
-              {[1, 2, 3, 4, 5].map((star) => (
-                <Button
-                  key={star}
-                  size="sm"
-                  variant={reviewRating >= star ? 'primary' : 'secondary'}
-                  className="rounded-full"
-                  onPress={() => setReviewRating(star)}
-                >
-                  <Button.Label>{star}★</Button.Label>
-                </Button>
-              ))}
-            </View>
-            <Input
-              value={reviewComment}
-              onChangeText={setReviewComment}
-              placeholder="Share feedback on food, packaging, or delivery (optional)"
-            />
-            <Button
-              className="rounded-full"
-              isDisabled={actionBusy}
-              onPress={async () => {
-                setActionBusy(true);
-                try {
-                  await mobileCustomerApi.request(`/orders/${order.id}/review`, {
-                    method: 'POST',
-                    body: JSON.stringify({
-                      rating: reviewRating,
-                      comment: reviewComment.trim() || undefined,
-                    }),
-                  });
-                  setReviewSubmitted(true);
-                  showToast({ title: 'Thank you for your review!', tone: 'success' });
-                } catch (err) {
-                  showToast({
-                    title: 'Review failed',
-                    description: err instanceof Error ? err.message : 'Unable to submit review',
-                    tone: 'danger',
-                  });
-                } finally {
-                  setActionBusy(false);
-                }
-              }}
-            >
-              <Button.Label>{actionBusy ? 'Submitting...' : 'Submit Review'}</Button.Label>
-            </Button>
-          </View>
-        </Card>
+        <ReviewForm
+          isSubmitting={actionBusy}
+          onSubmit={async (rating, comment) => {
+            setActionBusy(true);
+            try {
+              await mobileCustomerApi.request(`/orders/${order.id}/review`, {
+                method: 'POST',
+                body: JSON.stringify({
+                  rating,
+                  comment: comment.trim() || undefined,
+                }),
+              });
+              setReviewSubmitted(true);
+              showToast({ title: 'Thank you for your review!', tone: 'success' });
+            } catch (err) {
+              showToast({
+                title: 'Review failed',
+                description: err instanceof Error ? err.message : 'Unable to submit review',
+                tone: 'danger',
+              });
+            } finally {
+              setActionBusy(false);
+            }
+          }}
+        />
       ) : null}
 
       <View className="gap-2">

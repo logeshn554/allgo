@@ -14,6 +14,9 @@ import {
   AuthLayout,
   DeviceSessionsPanel,
   MapPreview,
+  MultiCheckoutBanner,
+  StarRatingForm,
+  groupCartLinesByStore,
   PhoneNumberForm,
   appToast,
   renderNextLink,
@@ -730,24 +733,13 @@ export default function CustomerPage() {
               </div>
 
               {webCart.length > 0 ? (() => {
-                const storeMap = new Map<string, { storeId: string; orderType: string; count: number }>();
-                for (const line of webCart) {
-                  const prevStore = storeMap.get(line.item.storeId);
-                  const normType =
-                    line.item.itemType === 'home_food'
-                      ? 'home_food'
-                      : line.item.itemType === 'grocery'
-                        ? 'grocery'
-                        : line.item.itemType === 'product'
-                          ? 'product'
-                          : 'food';
-                  storeMap.set(line.item.storeId, {
+                const distinctStores = groupCartLinesByStore(
+                  webCart.map((line) => ({
                     storeId: line.item.storeId,
-                    orderType: prevStore?.orderType ?? normType,
-                    count: (prevStore?.count ?? 0) + line.quantity,
-                  });
-                }
-                const distinctStores = Array.from(storeMap.values());
+                    quantity: line.quantity,
+                    itemType: line.item.itemType,
+                  })),
+                );
                 const isMultiCheckout = distinctStores.length >= 2;
                 return (
                 <div className="mt-6 rounded-xl border border-border bg-background p-4">
@@ -935,28 +927,25 @@ export default function CustomerPage() {
                         ? `Place ${distinctStores.length}-Store Multi-Checkout Bundle`
                         : 'Place Order'}
                     </Button>
-                    {!isMultiCheckout ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onPress={async () => {
-                          try {
-                            for (const line of webCart) {
-                              await customerApi.post('/cart/items', {
-                                storeId: line.item.storeId,
-                                catalogItemId: line.item.id,
-                                quantity: line.quantity,
-                              });
-                            }
-                            setActiveNav('bundle');
-                          } catch {
-                            setActiveNav('bundle');
+                  </div>
+                  <div className="mt-3">
+                    <MultiCheckoutBanner
+                      compact
+                      storeCount={distinctStores.length}
+                      onAddStore={async () => {
+                        try {
+                          for (const line of webCart) {
+                            await customerApi.post('/cart/items', {
+                              storeId: line.item.storeId,
+                              catalogItemId: line.item.id,
+                              quantity: line.quantity,
+                            });
                           }
-                        }}
-                      >
-                        + Add Grocery / Food (1 Fee Multi-Checkout)
-                      </Button>
-                    ) : null}
+                        } finally {
+                          setActiveNav('bundle');
+                        }
+                      }}
+                    />
                   </div>
                 </div>
                 );
@@ -1132,56 +1121,25 @@ export default function CustomerPage() {
           </div>
 
           {reviewOrderId ? (
-            <div className="rounded-2xl border border-accent/40 bg-surface p-5 shadow-surface">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-base font-semibold text-foreground">Rate Your Delivered Order</h3>
-                <Button size="sm" variant="ghost" onPress={() => setReviewOrderId(null)}>
-                  Close
-                </Button>
-              </div>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <Button
-                    key={star}
-                    size="sm"
-                    variant={reviewRating === star ? 'primary' : 'outline'}
-                    onPress={() => setReviewRating(star)}
-                  >
-                    {star} ★
-                  </Button>
-                ))}
-              </div>
-              <div className="mt-3 flex flex-wrap items-end gap-3">
-                <div className="min-w-[220px] flex-1">
-                  <AppInput
-                    name="reviewComment"
-                    label="Feedback (Optional)"
-                    placeholder="How was the food, packaging, and delivery?"
-                    value={reviewComment}
-                    onChange={setReviewComment}
-                  />
-                </div>
-                <AppButton
-                  variant="primary"
-                  onPress={async () => {
-                    try {
-                      await customerApi.post(`/orders/${reviewOrderId}/review`, {
-                        rating: reviewRating,
-                        comment: reviewComment.trim() || undefined,
-                      });
-                      setStatusMessage('Thank you! Your order review has been submitted.');
-                      setReviewOrderId(null);
-                    } catch (err) {
-                      setErrorMessage(
-                        err instanceof Error ? err.message : 'Unable to submit review',
-                      );
-                    }
-                  }}
-                >
-                  Submit Review
-                </AppButton>
-              </div>
-            </div>
+            <StarRatingForm
+              title="Rate Your Delivered Order"
+              placeholder="How was the food, packaging, and delivery?"
+              onCancel={() => setReviewOrderId(null)}
+              onSubmit={async (rating, comment) => {
+                try {
+                  await customerApi.post(`/orders/${reviewOrderId}/review`, {
+                    rating,
+                    comment: comment || undefined,
+                  });
+                  setStatusMessage('Thank you! Your order review has been submitted.');
+                  setReviewOrderId(null);
+                } catch (err) {
+                  setErrorMessage(
+                    err instanceof Error ? err.message : 'Unable to submit review',
+                  );
+                }
+              }}
+            />
           ) : null}
 
           {trackedOrder ? (

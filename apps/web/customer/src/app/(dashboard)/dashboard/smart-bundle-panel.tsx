@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, Chip } from '@heroui/react';
-import { AppButton, AppInput, AppSelect, appToast } from '@org/ui-web';
+import { AppButton, AppInput, AppSelect, MultiCheckoutBanner, appToast, inferBundleOrderType } from '@org/ui-web';
 import { formatCurrency } from '@org/utils';
 import { customerApi } from '../../../lib/auth';
 
@@ -46,12 +46,6 @@ interface AddressOption {
   city: string;
 }
 
-function inferOrderType(businessType: string | undefined, itemType: string | undefined): 'food' | 'grocery' | 'product' | 'home_food' {
-  if (itemType === 'grocery' || businessType === 'independent_store') return 'grocery';
-  if (itemType === 'home_food' || businessType === 'home_kitchen') return 'home_food';
-  if (itemType === 'product' || businessType === 'brand') return 'product';
-  return 'food';
-}
 
 export function SmartBundlePanel({
   nearbyStores,
@@ -154,7 +148,7 @@ export function SmartBundlePanel({
         const matched = nearbyStores.find((s) => s.id === cart.storeId);
         return {
           storeId: cart.storeId,
-          orderType: inferOrderType(matched?.businessType, cart.items[0]?.itemType),
+          orderType: inferBundleOrderType(matched?.businessType, cart.items[0]?.itemType),
         };
       });
 
@@ -198,14 +192,7 @@ export function SmartBundlePanel({
               Combine dinner from your favorite restaurant with fresh groceries or home-cooked meals
               from 2–3 nearby stores. One AllGo partner completes the multi-stop pickup in a single trip.
             </p>
-            <div className="flex flex-wrap items-center gap-3 pt-1 text-xs font-medium text-foreground">
-              <span className="rounded-full bg-surface-secondary px-3 py-1">
-                {carts.length}/3 Stores in Bundle
-              </span>
-              <span className="rounded-full bg-surface-secondary px-3 py-1">
-                {bundleEligible ? 'Single Delivery Fee Unlocked' : 'Add 2+ stores to unlock'}
-              </span>
-            </div>
+            <MultiCheckoutBanner storeCount={carts.length} />
           </div>
           <div className="relative min-h-[180px] md:col-span-5">
             <img
