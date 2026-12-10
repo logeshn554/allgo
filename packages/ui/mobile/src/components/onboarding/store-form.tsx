@@ -15,6 +15,7 @@ export interface StoreFormValues {
   postalCode: string;
   latitude?: number;
   longitude?: number;
+  serviceRadiusKm?: number;
 }
 
 export interface StoreFormProps {
@@ -29,6 +30,9 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
   const [city, setCity] = useState(initialValues?.city ?? '');
   const [stateName, setStateName] = useState(initialValues?.state ?? '');
   const [postalCode, setPostalCode] = useState(initialValues?.postalCode ?? '');
+  const [serviceRadiusKm, setServiceRadiusKm] = useState(
+    initialValues?.serviceRadiusKm ? String(initialValues.serviceRadiusKm) : '',
+  );
   const [coordinates, setCoordinates] = useState<{ latitude: number; longitude: number } | null>(
     initialValues?.latitude && initialValues?.longitude
       ? { latitude: initialValues.latitude, longitude: initialValues.longitude }
@@ -87,6 +91,7 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
       postalCode: postalCode.trim(),
       latitude: resolved.latitude,
       longitude: resolved.longitude,
+      serviceRadiusKm: Math.min(50, Math.max(1, Number(serviceRadiusKm) || 5)),
     });
   };
 
@@ -141,12 +146,21 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
           className="border-border min-h-11 flex-1 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
       </View>
-      <TextInput
-        value={postalCode}
-        onChangeText={setPostalCode}
-        placeholder="Postal code"
-        className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
-      />
+      <View className="flex-row gap-2">
+        <TextInput
+          value={postalCode}
+          onChangeText={setPostalCode}
+          placeholder="Postal code"
+          className="border-border min-h-11 flex-1 rounded-xl border bg-surface px-3 text-sm text-foreground"
+        />
+        <TextInput
+          value={serviceRadiusKm}
+          onChangeText={setServiceRadiusKm}
+          placeholder="Radius (km)"
+          keyboardType="numeric"
+          className="border-border min-h-11 w-32 rounded-xl border bg-surface px-3 text-sm text-foreground"
+        />
+      </View>
 
       {locationError ? <Text className="text-xs text-danger">{locationError}</Text> : null}
 

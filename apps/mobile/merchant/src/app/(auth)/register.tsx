@@ -120,7 +120,7 @@ export default function MerchantRegisterScreen() {
         postalCode: storeValues.postalCode || '',
         latitude,
         longitude,
-        serviceRadiusKm: 5,
+        serviceRadiusKm: storeValues.serviceRadiusKm ?? 5,
       });
 
       const createdId = res.merchantId ?? res.id ?? res.merchant?.id ?? null;
@@ -146,7 +146,7 @@ export default function MerchantRegisterScreen() {
     }
   };
 
-  const handleDocumentUpload = async () => {
+  const handleDocumentUpload = async (asset: unknown) => {
     if (!merchantId) {
       showToast({
         title: 'Merchant Not Found',
@@ -156,18 +156,30 @@ export default function MerchantRegisterScreen() {
       return;
     }
 
+    const picked =
+      asset && typeof asset === 'object'
+        ? (asset as { uri?: string; name?: string })
+        : null;
+    if (!picked?.uri) {
+      showToast({
+        title: 'No Document Selected',
+        description: 'Please select a valid GST or business registration file to upload.',
+        tone: 'warning',
+      });
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      const docUrl = `https://uploads.allgo.local/merchants/${merchantId}/gst-certificate.pdf`;
       await mobileMerchantApi.post(`/merchants/${merchantId}/documents`, {
         documentType: 'gst',
-        documentUrl: docUrl,
+        documentUrl: picked.uri,
       });
-      setUploadedDocName('gst-certificate.pdf');
+      setUploadedDocName(picked.name || picked.uri.split('/').pop() || 'Uploaded document');
       await refreshStatus();
       showToast({
         title: 'Document Uploaded',
-        description: 'GST document submitted for verification.',
+        description: 'Business verification document submitted.',
         tone: 'success',
       });
     } catch (err) {
@@ -253,8 +265,8 @@ export default function MerchantRegisterScreen() {
               value={uploadedDocName ?? null}
               status={verificationStatus}
               isUploading={isSubmitting}
-              onUpload={async () => {
-                await handleDocumentUpload();
+              onUpload={async (asset) => {
+                await handleDocumentUpload(asset);
               }}
             />
           </View>

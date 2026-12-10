@@ -38,6 +38,7 @@ export default function BusinessOnboardingPage() {
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
   const [postalCode, setPostalCode] = useState('');
+  const [serviceRadiusKm, setServiceRadiusKm] = useState('');
   const [coordinates, setCoordinates] = useState<{ latitude: number; longitude: number } | null>(
     null,
   );
@@ -122,7 +123,7 @@ export default function BusinessOnboardingPage() {
         postalCode: postalCode.trim(),
         latitude: resolved.latitude,
         longitude: resolved.longitude,
-        serviceRadiusKm: 8,
+        serviceRadiusKm: Math.min(50, Math.max(1, Number(serviceRadiusKm) || 8)),
       });
       appToast.success('Business submitted', 'Your business is now pending verification.');
       router.replace('/business-verification');
@@ -246,6 +247,15 @@ export default function BusinessOnboardingPage() {
               onChange={setPostalCode}
             />
           </div>
+          <AppInput
+            name="serviceRadiusKm"
+            type="number"
+            label="Delivery Service Radius (km)"
+            placeholder="e.g. 8"
+            isDisabled={loading}
+            value={serviceRadiusKm}
+            onChange={setServiceRadiusKm}
+          />
           {coordinates ? (
             <MapPreview
               point={coordinates}

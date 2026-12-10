@@ -91,7 +91,7 @@ export default function MerchantStudioPage() {
 
   // New item form
   const [itemName, setItemName] = useState('');
-  const [itemPrice, setItemPrice] = useState('199');
+  const [itemPrice, setItemPrice] = useState('');
   const [itemType, setItemType] = useState('food');
 
   const activeMembership = identity?.merchantMemberships[0] ?? null;
@@ -206,12 +206,17 @@ export default function MerchantStudioPage() {
   async function handleCreateItem(e: FormEvent) {
     e.preventDefault();
     if (!selectedStoreId) return;
+    const parsedPrice = Number.parseFloat(itemPrice);
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      appToast.danger('Invalid price', 'Enter a valid item price greater than 0.');
+      return;
+    }
     try {
       await merchantApi.post('/catalog/items', {
         storeId: selectedStoreId,
         name: itemName,
         itemType,
-        basePrice: Number.parseFloat(itemPrice),
+        basePrice: parsedPrice,
       });
       setItemName('');
       setStatusMessage('Catalog item added');

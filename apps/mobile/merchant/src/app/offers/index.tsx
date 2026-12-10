@@ -23,7 +23,7 @@ export default function MerchantOffersScreen() {
   const [offers, setOffers] = useState<StoreOffer[]>([]);
   const [title, setTitle] = useState('');
   const [code, setCode] = useState('');
-  const [discountPercent, setDiscountPercent] = useState('15');
+  const [discountPercent, setDiscountPercent] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
