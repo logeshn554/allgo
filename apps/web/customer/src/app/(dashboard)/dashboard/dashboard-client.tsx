@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { ApiClientError } from '@org/api-client';
 import { Button, Card, Form, Link } from '@heroui/react';
@@ -112,6 +112,9 @@ export default function CustomerPage() {
   const [pickupAddress, setPickupAddress] = useState('MG Road Metro');
   const [dropoffAddress, setDropoffAddress] = useState('Indiranagar 100ft Road');
   const [fareEstimates, setFareEstimates] = useState<FareEstimateResult[]>([]);
+  const orderKeyRef = useRef<{ itemId: string; key: string } | null>(null);
+  const cartSyncedItemRef = useRef<string | null>(null);
+  const rideKeyRef = useRef<{ categoryId: string; key: string } | null>(null);
 
   const loadData = useCallback(async () => {
     setAuthError(null);
@@ -228,18 +231,26 @@ export default function CustomerPage() {
       return;
     }
     try {
-      await customerApi.post('/cart/items', {
-        storeId: item.storeId,
-        catalogItemId: item.id,
-        quantity: 1,
-      });
+      if (cartSyncedItemRef.current !== item.id) {
+        await customerApi.post('/cart/items', {
+          storeId: item.storeId,
+          catalogItemId: item.id,
+          quantity: 1,
+        });
+        cartSyncedItemRef.current = item.id;
+      }
+      if (!orderKeyRef.current || orderKeyRef.current.itemId !== item.id) {
+        orderKeyRef.current = { itemId: item.id, key: `web_${crypto.randomUUID()}` };
+      }
       const order = await customerApi.post<CustomerOrder>('/orders', {
         storeId: item.storeId,
         addressId: addr.id,
         orderType: item.itemType === 'home_food' ? 'home_food' : item.itemType,
         paymentMethod: 'online',
-        idempotencyKey: `web_${item.id}_${Date.now()}`,
+        idempotencyKey: orderKeyRef.current.key,
       });
+      orderKeyRef.current = null;
+      cartSyncedItemRef.current = null;
       setStatusMessage(`Order ${order.orderNumber} placed!`);
       await loadData();
     } catch (err) {
@@ -283,6 +294,9 @@ export default function CustomerPage() {
     setStatusMessage(null);
     setErrorMessage(null);
     try {
+      if (!rideKeyRef.current || rideKeyRef.current.categoryId !== categoryId) {
+        rideKeyRef.current = { categoryId, key: `ride_${crypto.randomUUID()}` };
+      }
       await customerApi.post('/rides/request', {
         categoryId,
         pickupAddress,
@@ -292,8 +306,9 @@ export default function CustomerPage() {
         dropoffLatitude: lat + 0.03,
         dropoffLongitude: lon + 0.03,
         paymentMethod: 'cash',
-        idempotencyKey: `ride_${categoryId}_${Date.now()}`,
+        idempotencyKey: rideKeyRef.current.key,
       });
+      rideKeyRef.current = null;
       setStatusMessage('Ride requested! Searching for nearby mobility partner.');
       setFareEstimates([]);
     } catch (err) {
