@@ -1,3 +1,5 @@
+'use client';
+
 import { useCallback, useMemo, useState } from 'react';
 import type { CartLineItemData } from './props';
 import { calculateCartSummary } from './view-models';
