@@ -36,9 +36,9 @@ AllGo (`@org/source`) is a multi-sided hyperlocal commerce, food/home-kitchen de
 | Customer Web       | `web-customer`    | Next.js 16, HeroUI v3                     | `3101`       | `apps/web/customer`    |
 | Merchant Web       | `web-merchant`    | Next.js 16, HeroUI v3                     | `3102`       | `apps/web/merchant`    |
 | Driver/Partner Web | `web-driver`      | Next.js 16, HeroUI v3                     | `3103`       | `apps/web/driver`      |
-| Customer Mobile    | `mobile-customer` | Expo 56, React Native 0.85, HeroUI Native | Metro        | `apps/mobile/customer` |
-| Merchant Mobile    | `mobile-merchant` | Expo 56, React Native 0.85, HeroUI Native | Metro        | `apps/mobile/merchant` |
-| Driver Mobile      | `mobile-driver`   | Expo 56, React Native 0.85, HeroUI Native | Metro        | `apps/mobile/driver`   |
+| Customer Mobile    | `mobile-customer` | Expo 58, React Native 0.85, HeroUI Native | Metro        | `apps/mobile/customer` |
+| Merchant Mobile    | `mobile-merchant` | Expo 58, React Native 0.85, HeroUI Native | Metro        | `apps/mobile/merchant` |
+| Driver Mobile      | `mobile-driver`   | Expo 58, React Native 0.85, HeroUI Native | Metro        | `apps/mobile/driver`   |
 
 ## Common Commands
 
