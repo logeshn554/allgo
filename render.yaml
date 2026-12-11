@@ -10,7 +10,7 @@ services:
     runtime: node
     plan: starter
     healthCheckPath: /api/health
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm build:api
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm nx sync && pnpm build:api
     startCommand: pnpm start:api:prod
     envVars:
       - key: NODE_ENV
