@@ -15,8 +15,8 @@ export interface DeliveryTrackingCardProps {
 }
 
 const TRACKING_STEPS: Array<{ key: DeliveryJobStatus; label: string }> = [
-  { key: 'assigned', label: 'Assigned' },
-  { key: 'arrived_at_pickup', label: 'Pickup' },
+  { key: 'accepted', label: 'Assigned' },
+  { key: 'arrived_at_merchant', label: 'Pickup' },
   { key: 'picked_up', label: 'Picked Up' },
   { key: 'arrived_at_customer', label: 'Arriving' },
   { key: 'delivered', label: 'Delivered' },

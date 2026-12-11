@@ -138,9 +138,20 @@ export async function resolveCoordinatesFromAddress(parts: {
   return null;
 }
 
+interface BrowserGeolocation {
+  getCurrentPosition(
+    success: (pos: { coords: { latitude: number; longitude: number } }) => void,
+    error?: () => void,
+    options?: { enableHighAccuracy?: boolean; timeout?: number; maximumAge?: number },
+  ): void;
+}
+
 export function getCurrentDevicePosition(timeoutMs = 10_000): Promise<GeoPoint | null> {
   return new Promise((resolve) => {
-    const geo = typeof navigator !== 'undefined' ? navigator.geolocation : undefined;
+    const geo =
+      typeof navigator !== 'undefined'
+        ? (navigator as unknown as { geolocation?: BrowserGeolocation }).geolocation
+        : undefined;
     if (!geo || typeof geo.getCurrentPosition !== 'function') {
       resolve(null);
       return;

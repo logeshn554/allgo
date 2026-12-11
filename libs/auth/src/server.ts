@@ -22,7 +22,6 @@ import {
   platformStaffProfiles,
   user,
   userDevices,
-  verification,
 } from '@org/database';
 import { getBetterAuthTrustedOrigins, getServerEnv } from '@org/env';
 import { dispatchNotification, sendOtpSms } from '@org/notifications';

@@ -12,7 +12,7 @@ export function useLivePolling(
 ) {
   const savedCallback = useRef(callback);
   const inFlightRef = useRef(false);
-  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const appStateRef = useRef<AppStateStatus | string | null | undefined>(AppState.currentState);
   savedCallback.current = callback;
 
   useEffect(() => {

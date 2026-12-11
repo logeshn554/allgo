@@ -164,8 +164,7 @@ export default function OrderDetailScreen() {
 
       <OrderDetailHeader order={order} />
 
-      {order.driver ? (
-        {order.status === 'delivered' && !reviewSubmitted ? (
+      {order.status === 'delivered' && !reviewSubmitted ? (
         <ReviewForm
           isSubmitting={actionBusy}
           onSubmit={async (rating, comment) => {
@@ -193,7 +192,8 @@ export default function OrderDetailScreen() {
         />
       ) : null}
 
-      <View className="gap-2">
+      {order.driver ? (
+        <View className="gap-2">
           <DriverInfoCard
             name={order.driver.name}
             vehicleLabel={vehicleLabel || 'AllGo Delivery Partner'}
