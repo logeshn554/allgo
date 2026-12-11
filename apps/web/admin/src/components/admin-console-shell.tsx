@@ -26,11 +26,14 @@ const ADMIN_NAV_GROUPS: AdminSidebarNavGroup[] = [
       { href: '/merchants', label: 'Merchants & Chefs', icon: 'merchants' },
       { href: '/partners', label: 'Mobility Partners', icon: 'partners' },
       { href: '/orders', label: 'Orders & Rides', icon: 'orders' },
+      { href: '/payouts', label: 'Partner Payouts', icon: 'verified' },
+      { href: '/safety', label: 'Safety & SOS', icon: 'alert' },
     ],
   },
   {
     title: 'System',
     items: [
+      { href: '/audit-logs', label: 'Audit Logs', icon: 'shield' },
       { href: '/profile', label: 'My Profile', icon: 'customers' },
       { href: '/settings', label: 'Settings & Plans', icon: 'settings' },
       { href: '/devices', label: 'Devices & Sessions', icon: 'devices' },
@@ -64,6 +67,21 @@ const ROUTE_META: Array<{ match: (path: string) => boolean; title: string; descr
       match: (path) => path.startsWith('/orders'),
       title: 'Orders & Rides',
       description: 'Monitor live marketplace orders and ride requests across zones.',
+    },
+    {
+      match: (path) => path.startsWith('/payouts'),
+      title: 'Partner Payouts',
+      description: 'Review and settle mobility partner withdrawal requests.',
+    },
+    {
+      match: (path) => path.startsWith('/safety'),
+      title: 'Safety & SOS Alerts',
+      description: 'Triage and resolve live ride safety alerts and SOS escalations.',
+    },
+    {
+      match: (path) => path.startsWith('/audit-logs'),
+      title: 'Platform Audit Logs',
+      description: 'Inspect administrative actions, role updates, and system changes.',
     },
     {
       match: (path) => path.startsWith('/settings'),

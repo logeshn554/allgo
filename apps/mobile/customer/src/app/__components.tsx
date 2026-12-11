@@ -56,9 +56,6 @@ import {
  * Dev-only component gallery for light/dark and loading/empty/error verification.
  */
 export default function ComponentsGalleryScreen() {
-  if (!__DEV__) {
-    return null;
-  }
 
   const [search, setSearch] = useState('');
   const [seg, setSeg] = useState<'a' | 'b'>('a');
@@ -69,6 +66,10 @@ export default function ComponentsGalleryScreen() {
   const [phone, setPhone] = useState('9876543210');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+
+  if (!__DEV__) {
+    return null;
+  }
 
   return (
     <ScrollView className="flex-1 bg-background p-4">

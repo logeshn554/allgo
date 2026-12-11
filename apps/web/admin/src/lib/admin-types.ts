@@ -161,3 +161,27 @@ export interface AdminSettingsPayload {
   settings: PlatformSettingRow[];
   rideCategories: RideCategoryRow[];
 }
+
+export interface AdminPayoutRow {
+  id: string;
+  partnerId: string;
+  amount: string;
+  currency: string;
+  status: string;
+  referenceNumber: string | null;
+  processedBy: string | null;
+  processedAt: string | Date | null;
+  createdAt: string | Date;
+}
+
+export interface AdminSafetyEventRow {
+  id: string;
+  rideTripId: string;
+  reportedByUserId: string;
+  eventType: string;
+  latitude: number | null;
+  longitude: number | null;
+  notes: string | null;
+  status: string;
+  createdAt: string | Date;
+}

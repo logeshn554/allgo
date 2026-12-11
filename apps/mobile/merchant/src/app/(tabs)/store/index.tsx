@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Switch, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { Button, Card } from 'heroui-native';
+import { Button, Card, Input } from 'heroui-native';
 import type { VerificationStatus } from '@org/constants';
 import {
   AppEmptyState,
   BrandHeader,
   VerificationStatusBanner,
+  detectCurrentLocation,
+  geocodeAddress,
   useToast,
 } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
@@ -24,8 +26,10 @@ interface MerchantStoreRecord {
 }
 
 interface MerchantAccountRecord {
-  id: string;
-  businessName: string;
+  id?: string;
+  merchantAccountId?: string;
+  businessName?: string;
+  merchantName?: string;
   verificationStatus?: VerificationStatus;
 }
 
@@ -36,6 +40,18 @@ export default function MerchantStoreScreen() {
   const [stores, setStores] = useState<MerchantStoreRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [merchantId, setMerchantId] = useState<string | null>(null);
+  const [showAddBranch, setShowAddBranch] = useState(false);
+  const [branchName, setBranchName] = useState('');
+  const [branchAddress, setBranchAddress] = useState('');
+  const [branchCity, setBranchCity] = useState('');
+  const [branchState, setBranchState] = useState('');
+  const [branchPostal, setBranchPostal] = useState('');
+  const [branchRadius, setBranchRadius] = useState('5');
+  const [branchPrepMins, setBranchPrepMins] = useState('20');
+  const [branchLat, setBranchLat] = useState<number | null>(null);
+  const [branchLng, setBranchLng] = useState<number | null>(null);
+  const [creatingBranch, setCreatingBranch] = useState(false);
 
   const loadStoreProfile = useCallback(async () => {
     try {
@@ -46,14 +62,17 @@ export default function MerchantStoreScreen() {
       const primaryAccount = accounts[0] ?? null;
       setAccount(primaryAccount);
 
-      const merchantId =
+      const resolvedMerchantId =
+        primaryAccount?.merchantAccountId ??
         primaryAccount?.id ??
         (me?.merchantMemberships[0] as { merchantAccountId?: string } | undefined)
-          ?.merchantAccountId;
+          ?.merchantAccountId ??
+        null;
+      setMerchantId(resolvedMerchantId);
 
-      if (merchantId) {
+      if (resolvedMerchantId) {
         const list = await mobileMerchantApi
-          .request<MerchantStoreRecord[]>(`/merchants/${merchantId}/stores`)
+          .request<MerchantStoreRecord[]>(`/merchants/${resolvedMerchantId}/stores`)
           .catch(() => []);
         setStores(list);
       } else {
@@ -118,12 +137,136 @@ export default function MerchantStoreScreen() {
             <Text className="text-xs font-semibold uppercase tracking-wide text-muted">
               Business Account
             </Text>
-            <Text className="text-base font-bold text-foreground">{account.businessName}</Text>
+            <Text className="text-base font-bold text-foreground">{account.businessName || account.merchantName || 'Merchant Account'}</Text>
           </View>
         </Card>
       ) : null}
 
-      <Text className="text-base font-bold text-foreground">Your Storefronts</Text>
+      <View className="flex-row items-center justify-between">
+        <Text className="text-base font-bold text-foreground">Your Storefronts</Text>
+        {merchantId ? (
+          <Button
+            size="sm"
+            variant={showAddBranch ? 'secondary' : 'primary'}
+            className="rounded-full"
+            onPress={() => setShowAddBranch((prev) => !prev)}
+          >
+            <Button.Label>{showAddBranch ? 'Cancel' : '+ Add Branch'}</Button.Label>
+          </Button>
+        ) : null}
+      </View>
+
+      {showAddBranch && merchantId ? (
+        <Card className="rounded-3xl border border-accent/40 bg-surface p-4">
+          <View className="gap-3">
+            <View className="flex-row items-center justify-between">
+              <Text className="text-sm font-bold text-foreground">New Store Branch</Text>
+              <Button
+                size="sm"
+                variant="ghost"
+                onPress={async () => {
+                  const loc = await detectCurrentLocation();
+                  if (loc) {
+                    setBranchLat(loc.latitude);
+                    setBranchLng(loc.longitude);
+                    if (loc.displayName && !branchAddress) setBranchAddress(loc.displayName);
+                    if (loc.city && !branchCity) setBranchCity(loc.city);
+                    if (loc.state && !branchState) setBranchState(loc.state);
+                    if (loc.postalCode && !branchPostal) setBranchPostal(loc.postalCode);
+                    showToast({ title: 'Branch GPS captured', tone: 'success' });
+                  } else {
+                    showToast({ title: 'GPS unavailable', description: 'Enter address to geocode.', tone: 'warning' });
+                  }
+                }}
+              >
+                <Button.Label>Detect GPS</Button.Label>
+              </Button>
+            </View>
+            <Input value={branchName} onChangeText={setBranchName} placeholder="Branch name" />
+            <Input value={branchAddress} onChangeText={setBranchAddress} placeholder="Street address" />
+            <View className="flex-row gap-2">
+              <View className="flex-1">
+                <Input value={branchCity} onChangeText={setBranchCity} placeholder="City" />
+              </View>
+              <View className="flex-1">
+                <Input value={branchState} onChangeText={setBranchState} placeholder="State" />
+              </View>
+            </View>
+            <View className="flex-row gap-2">
+              <View className="flex-1">
+                <Input value={branchPostal} onChangeText={setBranchPostal} placeholder="Postal code" />
+              </View>
+              <View className="flex-1">
+                <Input value={branchRadius} onChangeText={setBranchRadius} keyboardType="numeric" placeholder="Radius (km)" />
+              </View>
+              <View className="flex-1">
+                <Input value={branchPrepMins} onChangeText={setBranchPrepMins} keyboardType="numeric" placeholder="Prep (min)" />
+              </View>
+            </View>
+            <Button
+              className="rounded-full"
+              isDisabled={creatingBranch || !branchName.trim() || !branchAddress.trim()}
+              onPress={async () => {
+                setCreatingBranch(true);
+                try {
+                  let lat = branchLat;
+                  let lng = branchLng;
+                  if (lat === null || lng === null) {
+                    const fullAddr = [branchAddress, branchCity, branchState, branchPostal].filter(Boolean).join(', ');
+                    const geo = await geocodeAddress(fullAddr);
+                    if (geo) {
+                      lat = geo.latitude;
+                      lng = geo.longitude;
+                    }
+                  }
+                  if (lat === null || lng === null) {
+                    showToast({
+                      title: 'Location required',
+                      description: 'Use Detect GPS or enter a more specific address.',
+                      tone: 'warning',
+                    });
+                    return;
+                  }
+                  await mobileMerchantApi.request(`/merchants/${merchantId}/stores`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      name: branchName.trim(),
+                      addressLine1: branchAddress.trim(),
+                      city: branchCity.trim() || undefined,
+                      state: branchState.trim() || undefined,
+                      postalCode: branchPostal.trim() || undefined,
+                      latitude: lat,
+                      longitude: lng,
+                      serviceRadiusKm: Math.max(1, Number(branchRadius) || 5),
+                      preparationTimeMinutes: Math.max(5, Number(branchPrepMins) || 20),
+                    }),
+                  });
+                  showToast({ title: 'Branch created!', tone: 'success' });
+                  setBranchName('');
+                  setBranchAddress('');
+                  setBranchCity('');
+                  setBranchState('');
+                  setBranchPostal('');
+                  setBranchLat(null);
+                  setBranchLng(null);
+                  setShowAddBranch(false);
+                  await loadStoreProfile();
+                } catch (err) {
+                  showToast({
+                    title: 'Branch creation failed',
+                    description: err instanceof Error ? err.message : 'Unable to create branch',
+                    tone: 'danger',
+                  });
+                } finally {
+                  setCreatingBranch(false);
+                }
+              }}
+            >
+              <Button.Label>{creatingBranch ? 'Creating...' : 'Save Branch'}</Button.Label>
+            </Button>
+          </View>
+        </Card>
+      ) : null}
       {stores.length === 0 ? (
         <AppEmptyState
           title="No storefronts registered"

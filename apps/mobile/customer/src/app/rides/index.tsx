@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Button, Card, Input } from 'heroui-native';
 import type { RideTripSummary } from '@org/types';
@@ -7,8 +7,12 @@ import {
   AppEmptyState,
   BrandHeader,
   DriverInfoCard,
+  RidePitStopCard,
   SosButton,
   TripStatusCard,
+  detectCurrentLocation,
+  geocodeAddress,
+  isValidGeoPoint,
   useLivePolling,
   useToast,
 } from '@org/ui-mobile';
@@ -31,12 +35,38 @@ export default function CustomerRidesScreen() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [trips, setTrips] = useState<RideTripSummary[]>([]);
   const [dropoffAddress, setDropoffAddress] = useState('');
+  const [pickupAddress, setPickupAddress] = useState('Current Location');
+  const [pitStopEnabled, setPitStopEnabled] = useState(false);
+  const [pitStopNote, setPitStopNote] = useState('');
+  const [rideEstimate, setRideEstimate] = useState<{
+    estimatedFare?: number;
+    distanceKm?: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const bookingKeyRef = useRef(`ride-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
-  const pickupLat = identity?.customerProfile?.defaultLatitude ?? 11.0168;
-  const pickupLng = identity?.customerProfile?.defaultLongitude ?? 76.9558;
+  const rawLat = identity?.customerProfile?.defaultLatitude;
+  const rawLng = identity?.customerProfile?.defaultLongitude;
+  const [gpsPickup, setGpsPickup] = useState<{ lat: number; lng: number } | null>(() =>
+    isValidGeoPoint(rawLat, rawLng) ? { lat: rawLat as number, lng: rawLng as number } : null,
+  );
+
+  useEffect(() => {
+    if (isValidGeoPoint(rawLat, rawLng)) {
+      setGpsPickup({ lat: rawLat as number, lng: rawLng as number });
+      return;
+    }
+    void detectCurrentLocation().then((detected) => {
+      if (detected) {
+        setGpsPickup({ lat: detected.latitude, lng: detected.longitude });
+        setPickupAddress((prev) =>
+          prev === 'Current Location' ? detected.displayName : prev,
+        );
+      }
+    });
+  }, [rawLat, rawLng]);
 
   const loadData = useCallback(async () => {
     try {
@@ -77,16 +107,77 @@ export default function CustomerRidesScreen() {
 
     setSubmitting(true);
     try {
-      const idempotencyKey = `ride-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const trimmedPickup = pickupAddress.trim();
+      let resolvedPickup: { lat: number; lng: number } | null = null;
+      if (!deliveryJobId && trimmedPickup && trimmedPickup.toLowerCase() !== 'current location') {
+        const g = await geocodeAddress(trimmedPickup);
+        if (g) resolvedPickup = { lat: g.latitude, lng: g.longitude };
+      } else if (gpsPickup) {
+        resolvedPickup = gpsPickup;
+      } else {
+        const detected = await detectCurrentLocation();
+        if (detected) {
+          resolvedPickup = { lat: detected.latitude, lng: detected.longitude };
+          setGpsPickup(resolvedPickup);
+        }
+      }
+      if (!resolvedPickup) {
+        showToast({
+          title: 'Pickup not found',
+          description: 'Please enter a more specific pickup address or use Current Location.',
+          tone: 'warning',
+        });
+        return;
+      }
+
+      const dropoffGeo = await geocodeAddress(dropoffAddress.trim());
+      const dropoffCoords = dropoffGeo ? { lat: dropoffGeo.latitude, lng: dropoffGeo.longitude } : null;
+      if (!dropoffCoords) {
+        showToast({
+          title: 'Destination not found',
+          description: 'Please enter a more specific dropoff address.',
+          tone: 'warning',
+        });
+        return;
+      }
+
+      const estimates = await mobileCustomerApi
+        .request<Array<{ categoryId: string; totalFare?: number; distanceKm?: number }>>(
+          '/rides/estimate',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              pickupLatitude: resolvedPickup.lat,
+              pickupLongitude: resolvedPickup.lng,
+              dropoffLatitude: dropoffCoords.lat,
+              dropoffLongitude: dropoffCoords.lng,
+            }),
+          },
+        )
+        .catch(() => []);
+      const matchedEst = Array.isArray(estimates)
+        ? estimates.find((e) => e.categoryId === selectedCategoryId) ?? estimates[0]
+        : null;
+      if (matchedEst) {
+        setRideEstimate({
+          estimatedFare: matchedEst.totalFare,
+          distanceKm: matchedEst.distanceKm,
+        });
+      }
+
+      const idempotencyKey = bookingKeyRef.current;
       if (deliveryJobId) {
         await mobileCustomerApi.request('/rides/handoff', {
           method: 'POST',
           body: JSON.stringify({
             deliveryJobId,
             categoryId: selectedCategoryId,
-            dropoffAddress: dropoffAddress.trim(),
-            dropoffLatitude: pickupLat + 0.025,
-            dropoffLongitude: pickupLng + 0.02,
+            dropoffAddress:
+              pitStopEnabled && pitStopNote.trim()
+                ? `${dropoffAddress.trim()} [Pit-Stop: ${pitStopNote.trim()}]`
+                : dropoffAddress.trim(),
+            dropoffLatitude: dropoffCoords.lat,
+            dropoffLongitude: dropoffCoords.lng,
             paymentMethod: 'cash',
             idempotencyKey,
           }),
@@ -101,12 +192,15 @@ export default function CustomerRidesScreen() {
           method: 'POST',
           body: JSON.stringify({
             categoryId: selectedCategoryId,
-            pickupAddress: 'Current Location',
-            pickupLatitude: pickupLat,
-            pickupLongitude: pickupLng,
-            dropoffAddress: dropoffAddress.trim(),
-            dropoffLatitude: pickupLat + 0.025,
-            dropoffLongitude: pickupLng + 0.02,
+            pickupAddress: pickupAddress.trim() || 'Current Location',
+            pickupLatitude: resolvedPickup.lat,
+            pickupLongitude: resolvedPickup.lng,
+            dropoffAddress:
+              pitStopEnabled && pitStopNote.trim()
+                ? `${dropoffAddress.trim()} [Pit-Stop: ${pitStopNote.trim()}]`
+                : dropoffAddress.trim(),
+            dropoffLatitude: dropoffCoords.lat,
+            dropoffLongitude: dropoffCoords.lng,
             paymentMethod: 'cash',
             idempotencyKey,
           }),
@@ -117,7 +211,10 @@ export default function CustomerRidesScreen() {
           tone: 'success',
         });
       }
+      bookingKeyRef.current = `ride-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       setDropoffAddress('');
+      setPitStopEnabled(false);
+      setPitStopNote('');
       await loadData();
     } catch (err) {
       showToast({
@@ -167,10 +264,20 @@ export default function CustomerRidesScreen() {
             {deliveryJobId ? 'Book Ride with Same Delivery Partner' : 'Where are you headed?'}
           </Text>
           <Input
+            value={pickupAddress}
+            onChangeText={setPickupAddress}
+            placeholder="Pickup location"
+          />
+          <Input
             value={dropoffAddress}
             onChangeText={setDropoffAddress}
-            placeholder="Enter dropoff destination (e.g. Gandhipuram)"
+            placeholder="Enter dropoff destination"
           />
+          {rideEstimate?.estimatedFare !== null && rideEstimate?.estimatedFare !== undefined ? (
+            <Text className="text-xs font-semibold text-accent">
+              Estimated Fare: ₹{rideEstimate.estimatedFare} ({rideEstimate.distanceKm ?? '—'} km)
+            </Text>
+          ) : null}
 
           {categories.length > 0 ? (
             <View className="flex-row flex-wrap gap-2">
@@ -190,6 +297,13 @@ export default function CustomerRidesScreen() {
               })}
             </View>
           ) : null}
+
+          <RidePitStopCard
+            enabled={pitStopEnabled}
+            onToggle={setPitStopEnabled}
+            pitStopNote={pitStopNote}
+            onChangeNote={setPitStopNote}
+          />
 
           <Button
             isDisabled={submitting || !selectedCategoryId}
@@ -241,28 +355,77 @@ export default function CustomerRidesScreen() {
               </Text>
             </View>
           ) : null}
-          {(activeTrip as unknown as { driver?: { name: string; latitude?: number | null; longitude?: number | null } | null }).driver ? (
+          {(
+            activeTrip as unknown as {
+              driver?: { name: string; latitude?: number | null; longitude?: number | null } | null;
+            }
+          ).driver ? (
             <DriverInfoCard
               name={(activeTrip as unknown as { driver: { name: string } }).driver.name}
               vehicleLabel={
-                (activeTrip as unknown as { driver: { latitude?: number | null; longitude?: number | null } }).driver.latitude != null
+                (
+                  activeTrip as unknown as {
+                    driver: { latitude?: number | null; longitude?: number | null };
+                  }
+                ).driver.latitude !== null &&
+                (
+                  activeTrip as unknown as {
+                    driver: { latitude?: number | null; longitude?: number | null };
+                  }
+                ).driver.latitude !== undefined
                   ? `Live GPS: ${(activeTrip as unknown as { driver: { latitude: number } }).driver.latitude.toFixed(4)}, ${(activeTrip as unknown as { driver: { longitude: number } }).driver.longitude.toFixed(4)}`
                   : 'AllGo Ride Partner'
               }
             />
           ) : null}
           <SosButton
-            onPress={() => { void (async () => {
-              await mobileCustomerApi.request(`/rides/trips/${activeTrip.id}/safety-event`, {
-                method: 'POST',
-                body: JSON.stringify({
-                  eventType: 'sos',
-                  latitude: pickupLat,
-                  longitude: pickupLng,
-                }),
-              });
-              showToast({ title: 'Safety alert sent', tone: 'danger' });
-            })(); }}
+            onPress={() => {
+              const targetTripId = (activeTrip as unknown as { tripId?: string | null }).tripId;
+              if (!targetTripId) {
+                showToast({
+                  title: 'Trip not active yet',
+                  description: 'SOS is available once a driver is assigned to your trip.',
+                  tone: 'warning',
+                });
+                return;
+              }
+              Alert.alert(
+                'Send Emergency SOS?',
+                'This will immediately alert AllGo safety support with your location.',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Send SOS',
+                    style: 'destructive',
+                    onPress: () => {
+                      void (async () => {
+                        try {
+                          await mobileCustomerApi.request(
+                            `/rides/trips/${targetTripId}/safety-event`,
+                            {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                eventType: 'sos',
+                                latitude: gpsPickup?.lat,
+                                longitude: gpsPickup?.lng,
+                              }),
+                            },
+                          );
+                          showToast({ title: 'Safety alert sent', tone: 'danger' });
+                        } catch (err) {
+                          showToast({
+                            title: 'SOS failed',
+                            description:
+                              err instanceof Error ? err.message : 'Unable to send safety alert',
+                            tone: 'danger',
+                          });
+                        }
+                      })();
+                    },
+                  },
+                ],
+              );
+            }}
           />
         </View>
       ) : null}

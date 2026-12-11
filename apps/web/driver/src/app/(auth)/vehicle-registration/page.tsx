@@ -12,6 +12,9 @@ import {
   AuthErrorMessage,
   AuthHeader,
   appToast,
+  detectCurrentLocation,
+  isValidGeoPoint,
+  resolveCoordinatesFromAddress,
 } from '@org/ui-web';
 import { driverApi } from '../../../lib/auth';
 
@@ -48,13 +51,44 @@ export default function VehicleRegistrationPage() {
     try {
       const saved =
         typeof window !== 'undefined'
-          ? JSON.parse(sessionStorage.getItem('allgo_partner_onboarding') || '{}')
+          ? (JSON.parse(sessionStorage.getItem('allgo_partner_onboarding') || '{}') as {
+              fullName?: string;
+              city?: string;
+              serviceLatitude?: number;
+              serviceLongitude?: number;
+              capabilities?: string[];
+            })
           : {};
+
+      let city = saved.city?.trim() || '';
+      let serviceLatitude = saved.serviceLatitude;
+      let serviceLongitude = saved.serviceLongitude;
+
+      if (!isValidGeoPoint(serviceLatitude, serviceLongitude)) {
+        const resolved = city
+          ? await resolveCoordinatesFromAddress({ city })
+          : await detectCurrentLocation();
+        if (!resolved) {
+          setError('Service location could not be resolved. Please go back and set your service city.');
+          return;
+        }
+        serviceLatitude = resolved.latitude;
+        serviceLongitude = resolved.longitude;
+        if (!city && resolved.city) {
+          city = resolved.city;
+        }
+      }
+
+      if (!city) {
+        setError('Service city is missing. Please complete Step 2 first.');
+        return;
+      }
+
       await driverApi.post('/partners/onboard', {
         fullName: saved.fullName || 'Mobility Partner',
-        city: saved.city || 'Bengaluru',
-        serviceLatitude: 12.9716,
-        serviceLongitude: 77.5946,
+        city,
+        serviceLatitude,
+        serviceLongitude,
         capabilities: saved.capabilities || [
           PARTNER_CAPABILITIES.DELIVERY,
           PARTNER_CAPABILITIES.RIDE,
@@ -96,7 +130,7 @@ export default function VehicleRegistrationPage() {
           <AppInput
             name="registrationNumber"
             label="Registration Plate Number"
-            placeholder="KA01AB1234"
+            placeholder="Enter plate number"
             isRequired
             isDisabled={loading}
             value={registrationNumber}
@@ -106,7 +140,7 @@ export default function VehicleRegistrationPage() {
             <AppInput
               name="make"
               label="Vehicle Make"
-              placeholder="Maruti Suzuki"
+              placeholder="e.g. Honda"
               isRequired
               isDisabled={loading}
               value={make}
@@ -115,7 +149,7 @@ export default function VehicleRegistrationPage() {
             <AppInput
               name="model"
               label="Vehicle Model"
-              placeholder="Swift Dzire"
+              placeholder="e.g. Activa"
               isRequired
               isDisabled={loading}
               value={model}
@@ -124,7 +158,7 @@ export default function VehicleRegistrationPage() {
             <AppInput
               name="color"
               label="Color"
-              placeholder="White"
+              placeholder="e.g. White"
               isDisabled={loading}
               value={color}
               onChange={setColor}

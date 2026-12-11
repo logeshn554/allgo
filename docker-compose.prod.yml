@@ -1,0 +1,97 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-allgo_platform}
+      POSTGRES_USER: ${POSTGRES_USER:-allgo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - allgo_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-allgo} -d ${POSTGRES_DB:-allgo_platform}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=256
+      SWAGGER_ENABLED: "false"
+      DB_POOL_MAX: "5"
+    ports:
+      - "${API_PORT:-3000}:3000"
+    mem_limit: 320m
+
+  web-customer:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        APP_NAME: customer
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL is required}
+        NEXT_PUBLIC_APP_NAME: AllGo
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${CUSTOMER_PORT:-3101}:3000"
+    mem_limit: 320m
+
+  web-merchant:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        APP_NAME: merchant
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL is required}
+        NEXT_PUBLIC_APP_NAME: AllGo Merchant
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${MERCHANT_PORT:-3102}:3000"
+    mem_limit: 320m
+
+  web-driver:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        APP_NAME: driver
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL is required}
+        NEXT_PUBLIC_APP_NAME: AllGo Driver
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${DRIVER_PORT:-3103}:3000"
+    mem_limit: 320m
+
+  web-admin:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        APP_NAME: admin
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL is required}
+        NEXT_PUBLIC_APP_NAME: AllGo Admin
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${ADMIN_PORT:-3100}:3000"
+    mem_limit: 320m
+
+volumes:
+  allgo_pgdata:

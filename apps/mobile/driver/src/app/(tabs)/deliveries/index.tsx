@@ -1,22 +1,28 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { Button, Card } from 'heroui-native';
 import type { DeliveryJobSummary } from '@org/types';
-import { AppEmptyState, DeliveryJobCard, useToast } from '@org/ui-mobile';
+import { AppEmptyState, DeliveryJobCard, useLivePolling, useToast } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../lib/auth';
 
 export default function DriverDeliveriesScreen() {
   const { showToast } = useToast();
+  const [activeJobs, setActiveJobs] = useState<DeliveryJobSummary[]>([]);
   const [jobs, setJobs] = useState<DeliveryJobSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadDeliveries = useCallback(async () => {
     try {
-      const list = await mobileDriverApi.request<DeliveryJobSummary[]>(
-        '/partners/deliveries/available',
-      );
-      setJobs(list);
+      const [activeList, availableList] = await Promise.all([
+        mobileDriverApi
+          .request<DeliveryJobSummary[]>('/partners/deliveries/active')
+          .catch(() => []),
+        mobileDriverApi.request<DeliveryJobSummary[]>('/partners/deliveries/available'),
+      ]);
+      setActiveJobs(activeList);
+      setJobs(availableList);
     } catch (err) {
       showToast({
         title: 'Failed to load deliveries',
@@ -30,6 +36,8 @@ export default function DriverDeliveriesScreen() {
     setLoading(true);
     void loadDeliveries().finally(() => setLoading(false));
   }, [loadDeliveries]);
+
+  useLivePolling(loadDeliveries, 10_000, true);
 
   if (loading) {
     return (
@@ -54,7 +62,28 @@ export default function DriverDeliveriesScreen() {
         />
       }
     >
-      <Text className="text-lg font-semibold text-foreground">Deliveries</Text>
+      {activeJobs.length > 0 ? (
+        <View className="gap-3">
+          <Text className="text-lg font-semibold text-foreground">Active Deliveries</Text>
+          {activeJobs.map((job) => (
+            <Card key={job.id} className="rounded-3xl border-2 border-accent bg-surface p-4">
+              <View className="gap-2">
+                <Text className="text-sm font-bold text-foreground">
+                  Delivery #{job.id.slice(0, 8)} · {job.status.replace(/_/g, ' ').toUpperCase()}
+                </Text>
+                <Button
+                  className="rounded-full"
+                  onPress={() => router.push(`/delivery/${job.id}`)}
+                >
+                  <Button.Label>Open Active Delivery</Button.Label>
+                </Button>
+              </View>
+            </Card>
+          ))}
+        </View>
+      ) : null}
+
+      <Text className="text-lg font-semibold text-foreground">Available Deliveries</Text>
       {jobs.length === 0 ? (
         <AppEmptyState
           title="No deliveries available"

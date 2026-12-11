@@ -7,10 +7,17 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { APP_IDS, DELIVERY_JOB_STATUSES, PARTNER_CAPABILITIES, RIDE_STATUSES, type RideStatus } from '@org/constants';
+import {
+  APP_IDS,
+  DELIVERY_JOB_STATUSES,
+  PARTNER_CAPABILITIES,
+  RIDE_STATUSES,
+  type RideStatus,
+} from '@org/constants';
 import {
   and,
   asc,
@@ -19,13 +26,16 @@ import {
   desc,
   eq,
   getDb,
-  inAppNotifications,
+  inArray,
   mobilityPartnerProfiles,
   orderBundles,
   orders,
   partnerAvailability,
   partnerEarnings,
   partnerLocationUpdates,
+  partnerServiceCapabilities,
+  partnerVehicles,
+  platformStaffProfiles,
   rideAssignments,
   rideCancellations,
   rideCategories,
@@ -36,6 +46,7 @@ import {
   rideSafetyEvents,
   rideStatusHistory,
   rideTrips,
+  user,
 } from '@org/database';
 import {
   calculateRideFare,
@@ -45,11 +56,7 @@ import {
 } from '@org/domain';
 import { calculateRoadAdjustedDistanceKm, estimateTravelMinutes } from '@org/location';
 import { assertCustomerOwnership, assertPartnerOwnership } from '@org/permissions';
-import type {
-  AuthenticatedIdentity,
-  RideQuoteSummary,
-  RideTripSummary,
-} from '@org/types';
+import type { AuthenticatedIdentity, RideQuoteSummary, RideTripSummary } from '@org/types';
 import { toMoneyString } from '@org/utils';
 import {
   completeRideTripSchema,
@@ -71,6 +78,25 @@ const safetyEventSchema = z.object({
   longitude: z.number().min(-180).max(180).optional(),
   notes: z.string().max(500).optional(),
 });
+
+const ACTIVE_RIDE_STATUSES = [
+  RIDE_STATUSES.REQUESTED,
+  RIDE_STATUSES.HANDOFF_OFFERED,
+  RIDE_STATUSES.SEARCHING_PARTNER,
+  RIDE_STATUSES.PARTNER_ASSIGNED,
+  RIDE_STATUSES.PARTNER_ARRIVING,
+  RIDE_STATUSES.PARTNER_ARRIVED,
+  RIDE_STATUSES.IN_PROGRESS,
+] as const;
+
+export function computeRideCancellationFee(status: string, estimatedFare: string): number {
+  if (status === RIDE_STATUSES.PARTNER_ARRIVING || status === RIDE_STATUSES.PARTNER_ARRIVED) {
+    const fare = Number.parseFloat(estimatedFare);
+    const pct = Number.isFinite(fare) ? fare * 0.1 : 25;
+    return Math.round(Math.min(50, Math.max(20, pct)) * 100) / 100;
+  }
+  return 0;
+}
 
 const cancelRideSchema = z.object({
   reason: z.string().min(2).max(300),
@@ -208,15 +234,30 @@ export class RidesController {
     const customerId = identity.customerProfile.id;
     const db = getDb();
 
+    const scopedKey = `${customerId}:${body.idempotencyKey}`;
     const [existing] = await db
       .select()
       .from(rideRequests)
-      .where(eq(rideRequests.idempotencyKey, body.idempotencyKey))
+      .where(and(eq(rideRequests.customerId, customerId), eq(rideRequests.idempotencyKey, scopedKey)))
       .limit(1);
 
     if (existing) {
-      assertCustomerOwnership(identity, existing.customerId);
       return existing;
+    }
+
+    const [activeRequest] = await db
+      .select({ id: rideRequests.id, status: rideRequests.status })
+      .from(rideRequests)
+      .where(
+        and(
+          eq(rideRequests.customerId, customerId),
+          inArray(rideRequests.status, [...ACTIVE_RIDE_STATUSES]),
+        ),
+      )
+      .limit(1);
+
+    if (activeRequest) {
+      throw new BadRequestException('You already have an active ride request');
     }
 
     const [category] = await db
@@ -252,7 +293,7 @@ export class RidesController {
     const [request] = await db
       .insert(rideRequests)
       .values({
-        idempotencyKey: body.idempotencyKey,
+        idempotencyKey: scopedKey,
         customerId,
         categoryId: category.id,
         pickupAddress: body.pickupAddress,
@@ -268,6 +309,21 @@ export class RidesController {
         status: RIDE_STATUSES.SEARCHING_PARTNER,
       })
       .returning();
+
+    try {
+      await this.realtime.broadcastToOnlinePartners({
+        eventType: 'ride.available',
+        title: `New ${category.name} Ride Request`,
+        body: `${body.pickupAddress} → ${body.dropoffAddress} (Est. ₹${toMoneyString(fare.totalFare)})`,
+        payload: {
+          rideRequestId: request.id,
+          categoryId: category.id,
+          estimatedFare: toMoneyString(fare.totalFare),
+        },
+      });
+    } catch {
+      // Post-commit notification failure must not fail ride creation.
+    }
 
     return { request, fareEstimate: fare };
   }
@@ -287,15 +343,30 @@ export class RidesController {
     const customerId = identity.customerProfile.id;
     const db = getDb();
 
+    const scopedKey = `${customerId}:${body.idempotencyKey}`;
     const [existing] = await db
       .select()
       .from(rideRequests)
-      .where(eq(rideRequests.idempotencyKey, body.idempotencyKey))
+      .where(and(eq(rideRequests.customerId, customerId), eq(rideRequests.idempotencyKey, scopedKey)))
       .limit(1);
 
     if (existing) {
-      assertCustomerOwnership(identity, existing.customerId);
       return existing;
+    }
+
+    const [activeRequest] = await db
+      .select({ id: rideRequests.id, status: rideRequests.status })
+      .from(rideRequests)
+      .where(
+        and(
+          eq(rideRequests.customerId, customerId),
+          inArray(rideRequests.status, [...ACTIVE_RIDE_STATUSES]),
+        ),
+      )
+      .limit(1);
+
+    if (activeRequest) {
+      throw new BadRequestException('You already have an active ride request');
     }
 
     const [job] = await db
@@ -320,10 +391,18 @@ export class RidesController {
         .limit(1);
       if (!bnd) throw new NotFoundException('Order bundle not found');
       assertCustomerOwnership(identity, bnd.customerId);
+    } else if (job.customerId) {
+      assertCustomerOwnership(identity, job.customerId);
+    } else {
+      throw new ForbiddenException('Delivery job has no customer owner');
     }
 
     const now = new Date();
-    if (!job.rideHandoffEligible || !job.partnerId || !isRideHandoffWindowActive(job.rideHandoffExpiresAt, now)) {
+    if (
+      !job.rideHandoffEligible ||
+      !job.partnerId ||
+      !isRideHandoffWindowActive(job.rideHandoffExpiresAt, now)
+    ) {
       throw new BadRequestException('The 3-minute post-delivery ride handoff window has expired');
     }
 
@@ -366,7 +445,7 @@ export class RidesController {
     const [request] = await db
       .insert(rideRequests)
       .values({
-        idempotencyKey: body.idempotencyKey,
+        idempotencyKey: scopedKey,
         customerId,
         categoryId: category.id,
         sourceDeliveryJobId: job.id,
@@ -387,13 +466,22 @@ export class RidesController {
       .returning();
 
     if (partner) {
-      await db.insert(inAppNotifications).values({
-        userId: partner.userId,
-        appId: 'driver',
-        title: 'Ride continuation offer',
-        body: `Customer wants a ride to ${body.dropoffAddress}. Accept within 3 minutes.`,
-        eventType: 'ride.handoff.offered',
-      });
+      try {
+        await this.realtime.notifyUser({
+          userId: partner.userId,
+          appId: APP_IDS.DRIVER,
+          eventType: 'ride.handoff.offered',
+          title: 'Ride continuation offer',
+          body: `Customer wants a ride to ${body.dropoffAddress}. Accept within 3 minutes.`,
+          payload: {
+            rideRequestId: request.id,
+            deliveryJobId: job.id,
+            estimatedFare: toMoneyString(fare.totalFare),
+          },
+        });
+      } catch {
+        // Post-commit notification failure must not fail handoff creation.
+      }
     }
 
     return { request, fareEstimate: fare };
@@ -405,7 +493,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async respondToRideHandoff(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('requestId') requestId: string,
+    @Param('requestId', ParseUUIDPipe) requestId: string,
     @Body(new ZodValidationPipe(rideHandoffRespondSchema))
     body: z.infer<typeof rideHandoffRespondSchema>,
   ) {
@@ -504,6 +592,87 @@ export class RidesController {
     });
   }
 
+  @Get('partner/active')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async getPartnerActiveRide(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    if (!identity.mobilityPartner) {
+      return { activeTrip: null, handoffOffers: [] };
+    }
+    const partnerId = identity.mobilityPartner.id;
+    const db = getDb();
+
+    const activeStatuses = [
+      RIDE_STATUSES.PARTNER_ASSIGNED,
+      RIDE_STATUSES.PARTNER_ARRIVING,
+      RIDE_STATUSES.PARTNER_ARRIVED,
+      RIDE_STATUSES.IN_PROGRESS,
+    ];
+
+    const [trip] = await db
+      .select()
+      .from(rideTrips)
+      .where(and(eq(rideTrips.partnerId, partnerId), inArray(rideTrips.status, activeStatuses)))
+      .orderBy(desc(rideTrips.createdAt))
+      .limit(1);
+
+    let activeTrip: Record<string, unknown> | null = null;
+    if (trip) {
+      const [reqRow] = await db
+        .select()
+        .from(rideRequests)
+        .where(eq(rideRequests.id, trip.rideRequestId))
+        .limit(1);
+      const [cust] = await db
+        .select({
+          fullName: user.name,
+          phone: user.phoneNumber,
+        })
+        .from(customerProfiles)
+        .innerJoin(user, eq(customerProfiles.userId, user.id))
+        .where(eq(customerProfiles.id, trip.customerId))
+        .limit(1);
+
+      activeTrip = {
+        id: trip.id,
+        rideRequestId: trip.rideRequestId,
+        status: trip.status,
+        currency: trip.currency,
+        startedAt: trip.startedAt ? trip.startedAt.toISOString() : null,
+        createdAt: trip.createdAt.toISOString(),
+        pickupAddress: reqRow?.pickupAddress ?? '',
+        dropoffAddress: reqRow?.dropoffAddress ?? '',
+        pickupLatitude: reqRow?.pickupLatitude ?? null,
+        pickupLongitude: reqRow?.pickupLongitude ?? null,
+        dropoffLatitude: reqRow?.dropoffLatitude ?? null,
+        dropoffLongitude: reqRow?.dropoffLongitude ?? null,
+        estimatedDistanceKm: reqRow?.estimatedDistanceKm ?? 0,
+        estimatedDurationMin: reqRow?.estimatedDurationMin ?? 0,
+        estimatedFare: reqRow?.estimatedFare ?? '0.00',
+        paymentMethod: reqRow?.paymentMethod ?? 'cash',
+        passenger: cust ? { name: cust.fullName, phone: cust.phone ?? null } : null,
+      };
+    }
+
+    const now = new Date();
+    const rawOffers = await db
+      .select()
+      .from(rideRequests)
+      .where(
+        and(
+          eq(rideRequests.preferredPartnerId, partnerId),
+          eq(rideRequests.status, RIDE_STATUSES.HANDOFF_OFFERED),
+        ),
+      )
+      .orderBy(desc(rideRequests.createdAt))
+      .limit(5);
+
+    const handoffOffers = rawOffers.filter((r) => isRideHandoffWindowActive(r.handoffExpiresAt, now));
+
+    return { activeTrip, handoffOffers };
+  }
+
   @Get('available')
   @UseGuards(AuthGuard)
   @ApiBearerAuth()
@@ -512,7 +681,32 @@ export class RidesController {
     if (!identity.mobilityPartner) {
       return [];
     }
+    if (identity.mobilityPartner.verificationStatus !== 'approved') {
+      return [];
+    }
     const db = getDb();
+    const [partnerRow] = await db
+      .select({ status: mobilityPartnerProfiles.status })
+      .from(mobilityPartnerProfiles)
+      .where(eq(mobilityPartnerProfiles.id, identity.mobilityPartner.id))
+      .limit(1);
+    if (!partnerRow || partnerRow.status !== 'active') {
+      return [];
+    }
+    const [rideCap] = await db
+      .select({ id: partnerServiceCapabilities.id })
+      .from(partnerServiceCapabilities)
+      .where(
+        and(
+          eq(partnerServiceCapabilities.partnerId, identity.mobilityPartner.id),
+          eq(partnerServiceCapabilities.capability, PARTNER_CAPABILITIES.RIDE),
+          eq(partnerServiceCapabilities.isEnabled, true),
+        ),
+      )
+      .limit(1);
+    if (!rideCap) {
+      return [];
+    }
     return db
       .select()
       .from(rideRequests)
@@ -527,7 +721,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async acceptRideRequest(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('requestId') requestId: string,
+    @Param('requestId', ParseUUIDPipe) requestId: string,
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -537,71 +731,113 @@ export class RidesController {
     }
     const partnerId = identity.mobilityPartner.id;
     const db = getDb();
+    const [partnerRow] = await db
+      .select({ status: mobilityPartnerProfiles.status })
+      .from(mobilityPartnerProfiles)
+      .where(eq(mobilityPartnerProfiles.id, partnerId))
+      .limit(1);
+    if (!partnerRow || partnerRow.status !== 'active') {
+      throw new ForbiddenException('Partner account is not active');
+    }
+    const [rideCap] = await db
+      .select({ id: partnerServiceCapabilities.id })
+      .from(partnerServiceCapabilities)
+      .where(
+        and(
+          eq(partnerServiceCapabilities.partnerId, partnerId),
+          eq(partnerServiceCapabilities.capability, PARTNER_CAPABILITIES.RIDE),
+          eq(partnerServiceCapabilities.isEnabled, true),
+        ),
+      )
+      .limit(1);
+    if (!rideCap) {
+      throw new ForbiddenException('Ride capability is not enabled for this partner');
+    }
+    const [existingActive] = await db
+      .select({ id: rideTrips.id })
+      .from(rideTrips)
+      .where(
+        and(
+          eq(rideTrips.partnerId, partnerId),
+          inArray(rideTrips.status, [
+            RIDE_STATUSES.PARTNER_ASSIGNED,
+            RIDE_STATUSES.PARTNER_ARRIVING,
+            RIDE_STATUSES.PARTNER_ARRIVED,
+            RIDE_STATUSES.IN_PROGRESS,
+          ]),
+        ),
+      )
+      .limit(1);
+    if (existingActive) {
+      throw new BadRequestException('Complete or cancel your active ride before accepting another');
+    }
 
-    return db.transaction(async (tx) => {
-      const [reqRow] = await tx
-        .update(rideRequests)
-        .set({ status: RIDE_STATUSES.PARTNER_ASSIGNED })
-        .where(
-          and(
-            eq(rideRequests.id, requestId),
-            eq(rideRequests.status, RIDE_STATUSES.SEARCHING_PARTNER),
-          ),
-        )
-        .returning();
+    return db
+      .transaction(async (tx) => {
+        const [reqRow] = await tx
+          .update(rideRequests)
+          .set({ status: RIDE_STATUSES.PARTNER_ASSIGNED })
+          .where(
+            and(
+              eq(rideRequests.id, requestId),
+              eq(rideRequests.status, RIDE_STATUSES.SEARCHING_PARTNER),
+            ),
+          )
+          .returning();
 
-      if (!reqRow) {
-        throw new BadRequestException('Ride request is no longer available');
-      }
+        if (!reqRow) {
+          throw new BadRequestException('Ride request is no longer available');
+        }
 
-      await tx.insert(rideAssignments).values({
-        rideRequestId: reqRow.id,
-        partnerId,
-        status: 'accepted',
-        respondedAt: new Date(),
-      });
-
-      const startPin = String(Math.floor(1000 + Math.random() * 9000));
-      const [trip] = await tx
-        .insert(rideTrips)
-        .values({
+        await tx.insert(rideAssignments).values({
           rideRequestId: reqRow.id,
-          customerId: reqRow.customerId,
           partnerId,
-          categoryId: reqRow.categoryId,
-          status: RIDE_STATUSES.PARTNER_ASSIGNED,
-          startPin,
-          shareToken: randomBytes(16).toString('hex'),
-        })
-        .returning();
-
-      await tx.insert(rideStatusHistory).values({
-        rideTripId: trip.id,
-        fromStatus: RIDE_STATUSES.SEARCHING_PARTNER,
-        toStatus: RIDE_STATUSES.PARTNER_ASSIGNED,
-        changedByUserId: identity.userId,
-      });
-
-      return trip;
-    }).then(async (trip) => {
-      const [cust] = await db
-        .select({ userId: customerProfiles.userId })
-        .from(customerProfiles)
-        .where(eq(customerProfiles.id, trip.customerId))
-        .limit(1);
-      if (cust) {
-        const driverName = identity.mobilityPartner?.fullName ?? 'Your AllGo driver';
-        await this.realtime.notifyUser({
-          userId: cust.userId,
-          appId: APP_IDS.CUSTOMER,
-          eventType: 'ride.accepted',
-          title: 'Ride Confirmed!',
-          body: `${driverName} is on the way. Start PIN: ${trip.startPin}`,
-          payload: { tripId: trip.id, startPin: trip.startPin, status: trip.status },
+          status: 'accepted',
+          respondedAt: new Date(),
         });
-      }
-      return trip;
-    });
+
+        const startPin = String(Math.floor(1000 + Math.random() * 9000));
+        const [trip] = await tx
+          .insert(rideTrips)
+          .values({
+            rideRequestId: reqRow.id,
+            customerId: reqRow.customerId,
+            partnerId,
+            categoryId: reqRow.categoryId,
+            status: RIDE_STATUSES.PARTNER_ASSIGNED,
+            startPin,
+            shareToken: randomBytes(16).toString('hex'),
+          })
+          .returning();
+
+        await tx.insert(rideStatusHistory).values({
+          rideTripId: trip.id,
+          fromStatus: RIDE_STATUSES.SEARCHING_PARTNER,
+          toStatus: RIDE_STATUSES.PARTNER_ASSIGNED,
+          changedByUserId: identity.userId,
+        });
+
+        return trip;
+      })
+      .then(async (trip) => {
+        const [cust] = await db
+          .select({ userId: customerProfiles.userId })
+          .from(customerProfiles)
+          .where(eq(customerProfiles.id, trip.customerId))
+          .limit(1);
+        if (cust) {
+          const driverName = identity.mobilityPartner?.fullName ?? 'Your AllGo driver';
+          await this.realtime.notifyUser({
+            userId: cust.userId,
+            appId: APP_IDS.CUSTOMER,
+            eventType: 'ride.accepted',
+            title: 'Ride Confirmed!',
+            body: `${driverName} is on the way. Start PIN: ${trip.startPin}`,
+            payload: { tripId: trip.id, startPin: trip.startPin, status: trip.status },
+          });
+        }
+        return trip;
+      });
   }
 
   @Post('trips/:tripId/arrived')
@@ -610,7 +846,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async arriveAtPickup(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('tripId') tripId: string,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -622,22 +858,33 @@ export class RidesController {
     }
     assertPartnerOwnership(identity, trip.partnerId);
 
-    const [updated] = await db
-      .update(rideTrips)
-      .set({ status: RIDE_STATUSES.PARTNER_ARRIVED })
-      .where(eq(rideTrips.id, trip.id))
-      .returning();
+    if (!canTransitionRideStatus(trip.status as RideStatus, RIDE_STATUSES.PARTNER_ARRIVED)) {
+      throw new BadRequestException(`Cannot mark arrived from status "${trip.status}"`);
+    }
 
-    await db
-      .update(rideRequests)
-      .set({ status: RIDE_STATUSES.PARTNER_ARRIVED })
-      .where(eq(rideRequests.id, trip.rideRequestId));
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(rideTrips)
+        .set({ status: RIDE_STATUSES.PARTNER_ARRIVED })
+        .where(and(eq(rideTrips.id, trip.id), eq(rideTrips.status, trip.status)))
+        .returning();
+      if (!row) {
+        throw new BadRequestException('Trip status changed concurrently; please refresh');
+      }
 
-    await db.insert(rideStatusHistory).values({
-      rideTripId: trip.id,
-      fromStatus: trip.status,
-      toStatus: RIDE_STATUSES.PARTNER_ARRIVED,
-      changedByUserId: identity.userId,
+      await tx
+        .update(rideRequests)
+        .set({ status: RIDE_STATUSES.PARTNER_ARRIVED })
+        .where(eq(rideRequests.id, trip.rideRequestId));
+
+      await tx.insert(rideStatusHistory).values({
+        rideTripId: trip.id,
+        fromStatus: trip.status,
+        toStatus: RIDE_STATUSES.PARTNER_ARRIVED,
+        changedByUserId: identity.userId,
+      });
+
+      return row;
     });
 
     const [cust] = await db
@@ -665,7 +912,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async startTrip(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('tripId') tripId: string,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
     @Body(new ZodValidationPipe(startRideTripSchema))
     body: z.infer<typeof startRideTripSchema>,
   ) {
@@ -737,7 +984,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async completeTrip(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('tripId') tripId: string,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
     @Body(new ZodValidationPipe(completeRideTripSchema))
     body?: z.infer<typeof completeRideTripSchema>,
   ) {
@@ -784,7 +1031,8 @@ export class RidesController {
           eq(partnerLocationUpdates.activeJobId, trip.id),
         ),
       )
-      .orderBy(asc(partnerLocationUpdates.recordedAt));
+      .orderBy(asc(partnerLocationUpdates.recordedAt))
+      .limit(500);
 
     const trackedDistanceKm = calculateTrackedDistanceKm(locationPoints);
     const actualDistanceKm =
@@ -814,59 +1062,145 @@ export class RidesController {
       body?.waitingMinutes ?? 0,
     );
 
-    return db.transaction(async (tx) => {
-      const [updated] = await tx
+    return db
+      .transaction(async (tx) => {
+        const [updated] = await tx
+          .update(rideTrips)
+          .set({
+            status: RIDE_STATUSES.COMPLETED,
+            completedAt: new Date(),
+            actualDistanceKm,
+            actualDurationMin,
+            finalFare: toMoneyString(fare.totalFare),
+          })
+          .where(and(eq(rideTrips.id, trip.id), eq(rideTrips.status, RIDE_STATUSES.IN_PROGRESS)))
+          .returning();
+
+        if (!updated) {
+          throw new BadRequestException('Trip was already completed or status changed');
+        }
+
+        await tx
+          .update(rideRequests)
+          .set({ status: RIDE_STATUSES.COMPLETED })
+          .where(eq(rideRequests.id, reqRow.id));
+
+        await tx.insert(rideStatusHistory).values({
+          rideTripId: trip.id,
+          fromStatus: trip.status,
+          toStatus: RIDE_STATUSES.COMPLETED,
+          changedByUserId: identity.userId,
+        });
+
+        await tx.insert(rideFares).values({
+          rideTripId: trip.id,
+          baseFare: toMoneyString(fare.baseFare),
+          distanceFare: toMoneyString(fare.distanceFare),
+          timeFare: toMoneyString(fare.timeFare),
+          platformCommission: toMoneyString(fare.platformCommission),
+          partnerEarnings: toMoneyString(fare.partnerEarnings),
+          totalFare: toMoneyString(fare.totalFare),
+        });
+
+        await tx.insert(ridePayments).values({
+          rideTripId: trip.id,
+          paymentMethod: reqRow.paymentMethod,
+          amount: toMoneyString(fare.totalFare),
+          status: 'captured',
+        });
+
+        await tx.insert(partnerEarnings).values({
+          partnerId: trip.partnerId!,
+          sourceType: 'ride',
+          sourceId: trip.id,
+          grossAmount: toMoneyString(fare.totalFare),
+          platformCommission: toMoneyString(fare.platformCommission),
+          netAmount: toMoneyString(fare.partnerEarnings),
+        });
+
+        return { trip: updated, fare };
+      })
+      .then(async (result) => {
+        const [cust] = await db
+          .select({ userId: customerProfiles.userId })
+          .from(customerProfiles)
+          .where(eq(customerProfiles.id, trip.customerId))
+          .limit(1);
+        if (cust) {
+          await this.realtime.notifyUser({
+            userId: cust.userId,
+            appId: APP_IDS.CUSTOMER,
+            eventType: 'ride.completed',
+            title: 'Ride Completed',
+            body: `You have arrived! Final fare: ${toMoneyString(result.fare.totalFare)} ${trip.currency}.`,
+            payload: {
+              tripId: trip.id,
+              status: RIDE_STATUSES.COMPLETED,
+              finalFare: toMoneyString(result.fare.totalFare),
+            },
+          });
+        }
+        return result;
+      });
+  }
+
+  @Post('trips/:tripId/cancel')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async cancelTripByPartner(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
+    @Body(new ZodValidationPipe(cancelRideSchema))
+    body: z.infer<typeof cancelRideSchema>,
+  ) {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const db = getDb();
+    const [trip] = await db.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);
+    if (!trip || !trip.partnerId) {
+      throw new NotFoundException('Trip not found');
+    }
+    assertPartnerOwnership(identity, trip.partnerId);
+
+    if (!canTransitionRideStatus(trip.status as RideStatus, RIDE_STATUSES.CANCELLED_BY_PARTNER)) {
+      throw new BadRequestException(`Trip cannot be cancelled from status "${trip.status}"`);
+    }
+
+    const cancelled = await db.transaction(async (tx) => {
+      const [updatedTrip] = await tx
         .update(rideTrips)
-        .set({
-          status: RIDE_STATUSES.COMPLETED,
-          completedAt: new Date(),
-          actualDistanceKm,
-          actualDurationMin,
-          finalFare: toMoneyString(fare.totalFare),
-        })
-        .where(eq(rideTrips.id, trip.id))
+        .set({ status: RIDE_STATUSES.CANCELLED_BY_PARTNER })
+        .where(and(eq(rideTrips.id, trip.id), eq(rideTrips.status, trip.status)))
         .returning();
+      if (!updatedTrip) {
+        throw new BadRequestException('Trip status changed concurrently; please refresh');
+      }
 
       await tx
         .update(rideRequests)
-        .set({ status: RIDE_STATUSES.COMPLETED })
-        .where(eq(rideRequests.id, reqRow.id));
+        .set({ status: RIDE_STATUSES.CANCELLED_BY_PARTNER })
+        .where(eq(rideRequests.id, trip.rideRequestId));
 
       await tx.insert(rideStatusHistory).values({
         rideTripId: trip.id,
         fromStatus: trip.status,
-        toStatus: RIDE_STATUSES.COMPLETED,
+        toStatus: RIDE_STATUSES.CANCELLED_BY_PARTNER,
         changedByUserId: identity.userId,
       });
 
-      await tx.insert(rideFares).values({
-        rideTripId: trip.id,
-        baseFare: toMoneyString(fare.baseFare),
-        distanceFare: toMoneyString(fare.distanceFare),
-        timeFare: toMoneyString(fare.timeFare),
-        platformCommission: toMoneyString(fare.platformCommission),
-        partnerEarnings: toMoneyString(fare.partnerEarnings),
-        totalFare: toMoneyString(fare.totalFare),
+      await tx.insert(rideCancellations).values({
+        rideRequestId: trip.rideRequestId,
+        cancelledByRole: 'partner',
+        reason: body.reason,
+        cancellationFee: '0.00',
       });
 
-      await tx.insert(ridePayments).values({
-        rideTripId: trip.id,
-        paymentMethod: reqRow.paymentMethod,
-        amount: toMoneyString(fare.totalFare),
-        status: 'captured',
-      });
+      return updatedTrip;
+    });
 
-      await tx.insert(partnerEarnings).values({
-        partnerId: trip.partnerId!,
-        sourceType: 'ride',
-        sourceId: trip.id,
-        grossAmount: toMoneyString(fare.totalFare),
-        platformCommission: toMoneyString(fare.platformCommission),
-        netAmount: toMoneyString(fare.partnerEarnings),
-      });
-
-      return { trip: updated, fare };
-    }).then(async (result) => {
+    try {
       const [cust] = await db
         .select({ userId: customerProfiles.userId })
         .from(customerProfiles)
@@ -876,18 +1210,23 @@ export class RidesController {
         await this.realtime.notifyUser({
           userId: cust.userId,
           appId: APP_IDS.CUSTOMER,
-          eventType: 'ride.completed',
-          title: 'Ride Completed',
-          body: `You have arrived! Final fare: ${toMoneyString(result.fare.totalFare)} ${trip.currency}.`,
+          eventType: 'ride.cancelled',
+          title: 'Ride Cancelled by Driver',
+          body: body.reason
+            ? `Your driver cancelled the ride: ${body.reason}`
+            : 'Your driver had to cancel the ride. Please book another driver.',
           payload: {
+            rideRequestId: trip.rideRequestId,
             tripId: trip.id,
-            status: RIDE_STATUSES.COMPLETED,
-            finalFare: toMoneyString(result.fare.totalFare),
+            status: RIDE_STATUSES.CANCELLED_BY_PARTNER,
           },
         });
       }
-      return result;
-    });
+    } catch {
+      // Non-fatal notification failure
+    }
+
+    return cancelled;
   }
 
   @Post(':requestId/cancel')
@@ -896,7 +1235,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async cancelRide(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('requestId') requestId: string,
+    @Param('requestId', ParseUUIDPipe) requestId: string,
     @Body(new ZodValidationPipe(cancelRideSchema))
     body: z.infer<typeof cancelRideSchema>,
   ) {
@@ -912,22 +1251,105 @@ export class RidesController {
     }
     assertCustomerOwnership(identity, reqRow.customerId);
 
-    return db.transaction(async (tx) => {
-      const [updated] = await tx
+    if (
+      !canTransitionRideStatus(reqRow.status as RideStatus, RIDE_STATUSES.CANCELLED_BY_CUSTOMER)
+    ) {
+      throw new BadRequestException(`Ride cannot be cancelled from status "${reqRow.status}"`);
+    }
+
+    const cancellationFee = computeRideCancellationFee(reqRow.status, reqRow.estimatedFare);
+
+    const { updated, trip } = await db.transaction(async (tx) => {
+      const [existingCancel] = await tx
+        .select({ id: rideCancellations.id })
+        .from(rideCancellations)
+        .where(eq(rideCancellations.rideRequestId, reqRow.id))
+        .limit(1);
+
+      if (existingCancel) {
+        throw new BadRequestException('Ride request has already been cancelled');
+      }
+
+      const [cancelledReq] = await tx
         .update(rideRequests)
         .set({ status: RIDE_STATUSES.CANCELLED_BY_CUSTOMER })
-        .where(eq(rideRequests.id, reqRow.id))
+        .where(and(eq(rideRequests.id, reqRow.id), eq(rideRequests.status, reqRow.status)))
         .returning();
+
+      if (!cancelledReq) {
+        throw new BadRequestException('Ride status changed concurrently; please refresh');
+      }
+
+      const [tripRow] = await tx
+        .select()
+        .from(rideTrips)
+        .where(eq(rideTrips.rideRequestId, reqRow.id))
+        .limit(1);
+
+      if (tripRow) {
+        if (
+          !canTransitionRideStatus(
+            tripRow.status as RideStatus,
+            RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+          )
+        ) {
+          throw new BadRequestException(
+            `Ride trip cannot be cancelled from status "${tripRow.status}"`,
+          );
+        }
+        await tx
+          .update(rideTrips)
+          .set({ status: RIDE_STATUSES.CANCELLED_BY_CUSTOMER })
+          .where(eq(rideTrips.id, tripRow.id));
+
+        await tx.insert(rideStatusHistory).values({
+          rideTripId: tripRow.id,
+          fromStatus: tripRow.status,
+          toStatus: RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+          changedByUserId: identity.userId,
+        });
+      }
 
       await tx.insert(rideCancellations).values({
         rideRequestId: reqRow.id,
         cancelledByRole: 'customer',
         reason: body.reason,
-        cancellationFee: '0.00',
+        cancellationFee: toMoneyString(cancellationFee),
       });
 
-      return updated;
+      return { updated: cancelledReq, trip: tripRow ?? null };
     });
+
+    if (trip?.partnerId) {
+      try {
+        const [partner] = await db
+          .select({ userId: mobilityPartnerProfiles.userId })
+          .from(mobilityPartnerProfiles)
+          .where(eq(mobilityPartnerProfiles.id, trip.partnerId))
+          .limit(1);
+        if (partner) {
+          await this.realtime.notifyUser({
+            userId: partner.userId,
+            appId: APP_IDS.DRIVER,
+            eventType: 'ride.cancelled',
+            title: 'Ride Cancelled by Customer',
+            body: body.reason ? `Cancelled: ${body.reason}` : 'Customer cancelled the ride.',
+            payload: {
+              rideRequestId: updated.id,
+              tripId: trip.id,
+              cancellationFee: toMoneyString(cancellationFee),
+            },
+          });
+        }
+      } catch {
+        // Post-commit notification failure must not fail cancellation.
+      }
+    }
+
+    return {
+      ...updated,
+      cancellationFee: toMoneyString(cancellationFee),
+    };
   }
 
   @Post('trips/:tripId/safety-event')
@@ -936,7 +1358,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async reportSafetyEvent(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('tripId') tripId: string,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
     @Body(new ZodValidationPipe(safetyEventSchema))
     body: z.infer<typeof safetyEventSchema>,
   ) {
@@ -962,6 +1384,35 @@ export class RidesController {
         notes: body.notes ?? null,
       })
       .returning();
+
+    try {
+      const activeStaff = await db
+        .select({ userId: platformStaffProfiles.userId })
+        .from(platformStaffProfiles)
+        .where(eq(platformStaffProfiles.status, 'active'))
+        .limit(20);
+      await Promise.all(
+        activeStaff.map((staff) =>
+          this.realtime.notifyUser({
+            userId: staff.userId,
+            appId: APP_IDS.ADMIN,
+            eventType: 'ride.safety_event',
+            title: `URGENT Safety Alert (${body.eventType.toUpperCase()})`,
+            body: `Safety event reported on trip ${tripId}. Coordinates: ${body.latitude ?? 'N/A'}, ${body.longitude ?? 'N/A'}`,
+            payload: {
+              safetyEventId: event.id,
+              tripId,
+              eventType: body.eventType,
+              latitude: body.latitude ?? null,
+              longitude: body.longitude ?? null,
+            },
+          }),
+        ),
+      );
+    } catch {
+      // Do not fail SOS persistence if admin alert delivery fails.
+    }
+
     return event;
   }
 
@@ -971,7 +1422,7 @@ export class RidesController {
   @ApiCookieAuth('allgo.session_token')
   async getTrip(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('tripId') tripId: string,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
   ): Promise<RideTripSummary> {
     const db = getDb();
     const [trip] = await db.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);
@@ -1032,6 +1483,9 @@ export class RidesController {
 
         let driver: {
           name: string;
+          phone: string | null;
+          vehicleType: string | null;
+          vehicleNumber: string | null;
           latitude: number | null;
           longitude: number | null;
         } | null = null;
@@ -1040,19 +1494,32 @@ export class RidesController {
           const [partner] = await db
             .select({
               name: mobilityPartnerProfiles.fullName,
+              phone: user.phoneNumber,
               latitude: partnerAvailability.currentLatitude,
               longitude: partnerAvailability.currentLongitude,
             })
             .from(mobilityPartnerProfiles)
+            .innerJoin(user, eq(mobilityPartnerProfiles.userId, user.id))
             .leftJoin(
               partnerAvailability,
               eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id),
             )
             .where(eq(mobilityPartnerProfiles.id, trip.partnerId))
             .limit(1);
+          const [vehicle] = await db
+            .select({
+              vehicleType: partnerVehicles.vehicleType,
+              registrationNumber: partnerVehicles.registrationNumber,
+            })
+            .from(partnerVehicles)
+            .where(eq(partnerVehicles.partnerId, trip.partnerId))
+            .limit(1);
           if (partner) {
             driver = {
               name: partner.name,
+              phone: partner.phone ?? null,
+              vehicleType: vehicle?.vehicleType ?? null,
+              vehicleNumber: vehicle?.registrationNumber ?? null,
               latitude: partner.latitude ?? null,
               longitude: partner.longitude ?? null,
             };

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type {
   DeliveryJobCardProps,
   DutyToggleProps,
@@ -12,6 +12,11 @@ import type {
 } from '@org/app-core';
 import {
   DELIVERY_JOB_STATUSES,
+  detectCurrentLocation,
+  geocodeAddress,
+  reverseGeocode,
+  searchAddressSuggestions,
+  type GeocodedLocation,
   formatRideEstimateSummary,
   getDeliveryStatusLabel,
   getRideStatusLabel,
@@ -22,6 +27,7 @@ import { Chip, Input, Surface, Switch } from '@heroui/react';
 import { cn } from '../../utils';
 import { AppButton } from '../buttons/app-button';
 import { AppEmptyState } from '../feedback/app-feedback';
+import { MapPreview } from './map-preview';
 
 export function LocationPicker({
   value,
@@ -31,23 +37,90 @@ export function LocationPicker({
   isLocating = false,
 }: LocationPickerProps) {
   const [text, setText] = useState(address);
+  const [searching, setSearching] = useState(false);
+  const [suggestions, setSuggestions] = useState<GeocodedLocation[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (address && address !== text) {
+      setText(address);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address]);
+
+  const handleGeocode = async () => {
+    const trimmed = text.trim();
+    if (trimmed.length < 3) {
+      setSearchError('Enter at least 3 characters to search.');
+      return;
+    }
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const results = await searchAddressSuggestions(trimmed, 5);
+      if (results.length === 0) {
+        setSearchError('No matching address found. Try a nearby landmark or city.');
+        setSuggestions([]);
+        return;
+      }
+      setSuggestions(results);
+      const first = results[0];
+      setText(first.displayName);
+      onChange({ latitude: first.latitude, longitude: first.longitude }, first.displayName);
+    } catch {
+      setSearchError('Unable to reach geocoding service.');
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleSelectSuggestion = (item: GeocodedLocation) => {
+    setText(item.displayName);
+    setSuggestions([]);
+    setSearchError(null);
+    onChange({ latitude: item.latitude, longitude: item.longitude }, item.displayName);
+  };
+
+  const handleNudgePin = async (dLat: number, dLng: number) => {
+    if (!value) return;
+    const nextPoint = {
+      latitude: Number((value.latitude + dLat).toFixed(6)),
+      longitude: Number((value.longitude + dLng).toFixed(6)),
+    };
+    onChange(nextPoint, text || 'Pinned Location');
+    const rev = await reverseGeocode(nextPoint);
+    if (rev) {
+      setText(rev.displayName);
+      onChange(nextPoint, rev.displayName);
+    }
+  };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <Input
           value={text}
           onChange={(e) => {
             const next = e.target.value;
             setText(next);
+            setSearchError(null);
             if (value) {
               onChange(value, next);
             }
           }}
-          placeholder="Enter address or coordinates"
+          placeholder="Search street, landmark, or area..."
           aria-label="Location address"
           className="min-w-0 flex-1"
         />
+        <AppButton
+          size="sm"
+          variant="outline"
+          isLoading={searching}
+          isDisabled={text.trim().length < 3}
+          onPress={() => void handleGeocode()}
+        >
+          Find on Map
+        </AppButton>
         <AppButton
           size="sm"
           variant="secondary"
@@ -55,15 +128,48 @@ export function LocationPicker({
           loadingText="Locating..."
           onPress={onUseCurrentLocation}
         >
-          Use Current Location
+          Use Current GPS
         </AppButton>
       </div>
+      {suggestions.length > 1 ? (
+        <div className="divide-y divide-separator rounded-xl border border-border bg-surface shadow-sm">
+          {suggestions.map((item) => (
+            <button
+              key={`${item.latitude}-${item.longitude}`}
+              type="button"
+              onClick={() => handleSelectSuggestion(item)}
+              className="flex w-full items-start justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-surface-secondary"
+            >
+              <span className="line-clamp-2 font-medium text-foreground">{item.displayName}</span>
+              <span className="shrink-0 font-mono text-[10px] text-muted">Pin</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {searchError ? <p className="text-xs text-danger">{searchError}</p> : null}
       {value ? (
-        <p className="text-xs text-muted">
-          Selected: {value.latitude.toFixed(5)}, {value.longitude.toFixed(5)}
-        </p>
+        <div className="space-y-2">
+          <MapPreview point={value} label={text.trim() || 'Selected Location'} compact />
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-secondary px-3 py-1.5 text-[11px] text-muted">
+            <span>Fine-tune map pin:</span>
+            <div className="flex items-center gap-1">
+              <AppButton size="sm" variant="ghost" onPress={() => void handleNudgePin(0.0008, 0)}>
+                N
+              </AppButton>
+              <AppButton size="sm" variant="ghost" onPress={() => void handleNudgePin(-0.0008, 0)}>
+                S
+              </AppButton>
+              <AppButton size="sm" variant="ghost" onPress={() => void handleNudgePin(0, -0.0008)}>
+                W
+              </AppButton>
+              <AppButton size="sm" variant="ghost" onPress={() => void handleNudgePin(0, 0.0008)}>
+                E
+              </AppButton>
+            </div>
+          </div>
+        </div>
       ) : (
-        <p className="text-xs text-muted">No location selected yet.</p>
+        <p className="text-xs text-muted">No location pinned yet. Search or use GPS.</p>
       )}
     </div>
   );
@@ -80,17 +186,81 @@ export function RideRequestForm({
 }: RideRequestFormProps) {
   const [pickupAddress, setPickupAddress] = useState('');
   const [dropoffAddress, setDropoffAddress] = useState('');
+  const [locating, setLocating] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const handleUseGpsPickup = async () => {
+    setLocating(true);
+    setFormError(null);
+    try {
+      const detected = await detectCurrentLocation();
+      if (!detected) {
+        setFormError('Unable to detect GPS location. Enter pickup address manually.');
+        return;
+      }
+      setPickupAddress(detected.displayName);
+      onPickupChange(
+        { latitude: detected.latitude, longitude: detected.longitude },
+        detected.displayName,
+      );
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  const handleEstimateClick = async () => {
+    setFormError(null);
+    setResolving(true);
+    try {
+      let resolvedPickup = pickup;
+      if (!resolvedPickup && pickupAddress.trim().length >= 3) {
+        const g = await geocodeAddress(pickupAddress.trim());
+        if (g) {
+          resolvedPickup = { latitude: g.latitude, longitude: g.longitude };
+          onPickupChange(resolvedPickup, g.displayName);
+        }
+      }
+      let resolvedDropoff = dropoff;
+      if (!resolvedDropoff && dropoffAddress.trim().length >= 3) {
+        const g = await geocodeAddress(dropoffAddress.trim());
+        if (g) {
+          resolvedDropoff = { latitude: g.latitude, longitude: g.longitude };
+          onDropoffChange(resolvedDropoff, g.displayName);
+        }
+      }
+      if (!resolvedPickup || !resolvedDropoff) {
+        setFormError('Enter valid pickup and dropoff addresses or use GPS.');
+        return;
+      }
+      onEstimate();
+    } finally {
+      setResolving(false);
+    }
+  };
 
   return (
     <Surface variant="default" className="space-y-4 rounded-2xl border border-border p-4">
       <div className="space-y-3">
         <div>
-          <label className="mb-1 block text-xs font-medium text-muted">Pickup</label>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label className="block text-xs font-medium text-muted">Pickup</label>
+            <AppButton
+              size="sm"
+              variant="secondary"
+              isLoading={locating}
+              loadingText="Locating..."
+              onPress={() => void handleUseGpsPickup()}
+            >
+              Use Current GPS
+            </AppButton>
+          </div>
           <Input
             value={pickupAddress}
             onChange={(e) => {
               const next = e.target.value;
               setPickupAddress(next);
+              setFormError(null);
               if (pickup) {
                 onPickupChange(pickup, next);
               }
@@ -106,6 +276,7 @@ export function RideRequestForm({
             onChange={(e) => {
               const next = e.target.value;
               setDropoffAddress(next);
+              setFormError(null);
               if (dropoff) {
                 onDropoffChange(dropoff, next);
               }
@@ -115,6 +286,8 @@ export function RideRequestForm({
           />
         </div>
       </div>
+
+      {formError ? <p className="text-xs text-danger">{formError}</p> : null}
 
       {categories.length > 0 ? (
         <div className="flex flex-wrap gap-2">
@@ -129,10 +302,10 @@ export function RideRequestForm({
       <AppButton
         variant="primary"
         className="w-full"
-        isDisabled={!pickup || !dropoff}
-        isLoading={isEstimating}
-        loadingText="Calculating fare..."
-        onPress={onEstimate}
+        isDisabled={(!pickup && pickupAddress.trim().length < 3) || (!dropoff && dropoffAddress.trim().length < 3)}
+        isLoading={isEstimating || resolving}
+        loadingText={resolving ? 'Locating addresses...' : 'Calculating fare...'}
+        onPress={() => void handleEstimateClick()}
       >
         Get Fare Estimate
       </AppButton>

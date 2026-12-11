@@ -84,11 +84,22 @@ export function AdminMerchantsClient({
         keys === 'all' ? filtered.map((m) => m.id) : Array.from(keys).map((k) => String(k));
       if (targetIds.length === 0) return;
 
-      await Promise.all(
+      const results = await Promise.allSettled(
         targetIds.map((id) => adminApi.patch(`/admin/merchants/${id}/verify`, { status })),
       );
+      const succeeded = results.filter((r) => r.status === 'fulfilled').length;
+      const failed = results.length - succeeded;
       clearSelection();
-      appToast.success('Merchants updated', `Marked ${targetIds.length} merchant(s) as ${status}.`);
+      if (failed === 0) {
+        appToast.success('Merchants updated', `Marked ${succeeded} merchant(s) as ${status}.`);
+      } else if (succeeded > 0) {
+        appToast.danger(
+          'Partial update',
+          `Updated ${succeeded} merchant(s), but ${failed} failed.`,
+        );
+      } else {
+        appToast.danger('Update failed', 'Unable to update the selected merchants.');
+      }
       await loadMerchants();
     },
     [filtered, loadMerchants],

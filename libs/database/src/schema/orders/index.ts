@@ -11,7 +11,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { user } from '../auth/auth-schema.js';
-import { catalogItems, productVariants } from '../catalog/index.js';
+import { catalogItems, offers, productVariants } from '../catalog/index.js';
 import { merchantAccounts, stores } from '../merchants/index.js';
 import { customerAddresses, customerProfiles } from '../users/index.js';
 
@@ -50,6 +50,7 @@ export const cartItems = pgTable(
     quantity: integer('quantity').notNull().default(1),
     unitPrice: decimal('unit_price', { precision: 12, scale: 2 }).notNull(),
     notes: text('notes'),
+    version: integer('version').notNull().default(1),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [index('cart_items_cart_idx').on(t.cartId)],
@@ -165,6 +166,8 @@ export const orderItems = pgTable(
     variantId: uuid('variant_id').references(() => productVariants.id, {
       onDelete: 'set null',
     }),
+    sourceCartItemId: uuid('source_cart_item_id'),
+    sourceCartItemVersion: integer('source_cart_item_version'),
     itemNameSnapshot: text('item_name_snapshot').notNull(),
     variantNameSnapshot: text('variant_name_snapshot'),
     quantity: integer('quantity').notNull(),
@@ -249,6 +252,29 @@ export const refunds = pgTable(
   (t) => [index('refunds_order_idx').on(t.orderId)],
 );
 
+export const offerRedemptions = pgTable(
+  'offer_redemptions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    offerId: uuid('offer_id')
+      .notNull()
+      .references(() => offers.id, { onDelete: 'cascade' }),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customerProfiles.id, { onDelete: 'cascade' }),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    discountAmount: decimal('discount_amount', { precision: 12, scale: 2 }).notNull(),
+    redeemedAt: timestamp('redeemed_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('offer_redemptions_offer_idx').on(t.offerId),
+    index('offer_redemptions_customer_idx').on(t.offerId, t.customerId),
+    uniqueIndex('offer_redemptions_offer_order_uidx').on(t.offerId, t.orderId),
+  ],
+);
+
 export const customerReviews = pgTable(
   'customer_reviews',
   {
@@ -262,5 +288,8 @@ export const customerReviews = pgTable(
     comment: text('comment'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (t) => [index('customer_reviews_store_idx').on(t.storeId)],
+  (t) => [
+    index('customer_reviews_store_idx').on(t.storeId),
+    uniqueIndex('customer_reviews_order_uidx').on(t.orderId),
+  ],
 );

@@ -9,6 +9,8 @@ import {
   StoreForm,
   VerificationStatusBanner,
   WizardShell,
+  isValidGeoPoint,
+  resolveCoordinatesFromAddress,
   useToast,
   type BusinessFormValues,
   type StoreFormValues,
@@ -86,6 +88,27 @@ export default function MerchantRegisterScreen() {
     setStore(storeValues);
     setIsSubmitting(true);
     try {
+      let latitude = storeValues.latitude;
+      let longitude = storeValues.longitude;
+      if (!isValidGeoPoint(latitude, longitude)) {
+        const resolved = await resolveCoordinatesFromAddress({
+          addressLine1: storeValues.addressLine1,
+          city: storeValues.city,
+          state: storeValues.state,
+          postalCode: storeValues.postalCode,
+        });
+        if (!resolved) {
+          showToast({
+            title: 'Location Required',
+            description: 'Could not locate your store address. Tap Use Current GPS or refine your city.',
+            tone: 'warning',
+          });
+          return;
+        }
+        latitude = resolved.latitude;
+        longitude = resolved.longitude;
+      }
+
       const res = await mobileMerchantApi.post<OnboardResponse>('/merchants/onboard', {
         ownerName: business.ownerName,
         businessName: business.businessName,
@@ -93,11 +116,11 @@ export default function MerchantRegisterScreen() {
         storeName: storeValues.storeName,
         addressLine1: storeValues.addressLine1,
         city: storeValues.city,
-        state: storeValues.city,
-        postalCode: storeValues.postalCode || '000000',
-        latitude: 0,
-        longitude: 0,
-        serviceRadiusKm: 5,
+        state: storeValues.state || storeValues.city,
+        postalCode: storeValues.postalCode || '',
+        latitude,
+        longitude,
+        serviceRadiusKm: storeValues.serviceRadiusKm ?? 5,
       });
 
       const createdId = res.merchantId ?? res.id ?? res.merchant?.id ?? null;
@@ -123,7 +146,7 @@ export default function MerchantRegisterScreen() {
     }
   };
 
-  const handleDocumentUpload = async () => {
+  const handleDocumentUpload = async (asset: unknown) => {
     if (!merchantId) {
       showToast({
         title: 'Merchant Not Found',
@@ -133,18 +156,30 @@ export default function MerchantRegisterScreen() {
       return;
     }
 
+    const picked =
+      asset && typeof asset === 'object'
+        ? (asset as { uri?: string; name?: string })
+        : null;
+    if (!picked?.uri) {
+      showToast({
+        title: 'No Document Selected',
+        description: 'Please select a valid GST or business registration file to upload.',
+        tone: 'warning',
+      });
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      const docUrl = `https://uploads.allgo.local/merchants/${merchantId}/gst-certificate.pdf`;
       await mobileMerchantApi.post(`/merchants/${merchantId}/documents`, {
         documentType: 'gst',
-        documentUrl: docUrl,
+        documentUrl: picked.uri,
       });
-      setUploadedDocName('gst-certificate.pdf');
+      setUploadedDocName(picked.name || picked.uri.split('/').pop() || 'Uploaded document');
       await refreshStatus();
       showToast({
         title: 'Document Uploaded',
-        description: 'GST document submitted for verification.',
+        description: 'Business verification document submitted.',
         tone: 'success',
       });
     } catch (err) {
@@ -230,8 +265,8 @@ export default function MerchantRegisterScreen() {
               value={uploadedDocName ?? null}
               status={verificationStatus}
               isUploading={isSubmitting}
-              onUpload={async () => {
-                await handleDocumentUpload();
+              onUpload={async (asset) => {
+                await handleDocumentUpload(asset);
               }}
             />
           </View>

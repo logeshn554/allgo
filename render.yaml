@@ -1,0 +1,133 @@
+databases:
+  - name: allgo-db
+    plan: starter
+    databaseName: allgo_platform
+    user: allgo
+
+services:
+  - type: web
+    name: allgo-api
+    runtime: node
+    plan: starter
+    healthCheckPath: /api/health
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm build:api
+    startCommand: pnpm start:api:prod
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=256
+      - key: PORT
+        value: 3000
+      - key: SWAGGER_ENABLED
+        value: 'false'
+      - key: DB_POOL_MAX
+        value: '5'
+      - key: DATABASE_URL
+        fromDatabase:
+          name: allgo-db
+          property: connectionString
+      - key: BETTER_AUTH_SECRET
+        generateValue: true
+      - key: BETTER_AUTH_URL
+        sync: false
+      - key: BETTER_AUTH_COOKIE_DOMAIN
+        sync: false
+      - key: ADMIN_APP_URL
+        sync: false
+      - key: CUSTOMER_APP_URL
+        sync: false
+      - key: MERCHANT_APP_URL
+        sync: false
+      - key: DRIVER_APP_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: BETTER_AUTH_TRUSTED_ORIGINS
+        sync: false
+      - key: PAYMENT_PROVIDER
+        value: razorpay
+      - key: PAYMENT_WEBHOOK_SECRET
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: STORAGE_PROVIDER
+        value: s3
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: STORAGE_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_PUBLIC_URL
+        sync: false
+
+  - type: web
+    name: allgo-web-customer
+    runtime: node
+    plan: starter
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm nx build web-customer && node tools/scripts/prepare-standalone.mjs customer
+    startCommand: NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' HOSTNAME=0.0.0.0 node apps/web/customer/.next/standalone/apps/web/customer/server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=256
+      - key: NEXT_PUBLIC_API_URL
+        sync: false
+      - key: NEXT_PUBLIC_APP_NAME
+        value: AllGo
+
+  - type: web
+    name: allgo-web-merchant
+    runtime: node
+    plan: starter
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm nx build web-merchant && node tools/scripts/prepare-standalone.mjs merchant
+    startCommand: NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' HOSTNAME=0.0.0.0 node apps/web/merchant/.next/standalone/apps/web/merchant/server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=256
+      - key: NEXT_PUBLIC_API_URL
+        sync: false
+      - key: NEXT_PUBLIC_APP_NAME
+        value: AllGo Merchant
+
+  - type: web
+    name: allgo-web-driver
+    runtime: node
+    plan: starter
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm nx build web-driver && node tools/scripts/prepare-standalone.mjs driver
+    startCommand: NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' HOSTNAME=0.0.0.0 node apps/web/driver/.next/standalone/apps/web/driver/server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=256
+      - key: NEXT_PUBLIC_API_URL
+        sync: false
+      - key: NEXT_PUBLIC_APP_NAME
+        value: AllGo Driver
+
+  - type: web
+    name: allgo-web-admin
+    runtime: node
+    plan: starter
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm nx build web-admin && node tools/scripts/prepare-standalone.mjs admin
+    startCommand: NODE_ENV=production NODE_OPTIONS='--max-old-space-size=256' HOSTNAME=0.0.0.0 node apps/web/admin/.next/standalone/apps/web/admin/server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=256
+      - key: NEXT_PUBLIC_API_URL
+        sync: false
+      - key: NEXT_PUBLIC_APP_NAME
+        value: AllGo Admin

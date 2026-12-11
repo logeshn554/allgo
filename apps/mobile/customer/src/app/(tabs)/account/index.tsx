@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Alert, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { Button, Card, Input } from 'heroui-native';
 import type { DeviceSessionSummary } from '@org/types';
 import {
   DeviceSessionsList,
@@ -16,6 +17,16 @@ export default function CustomerAccountScreen() {
   const { showToast } = useToast();
   const { identity, refreshIdentity, signOut } = useSession();
   const [sessions, setSessions] = useState<DeviceSessionSummary[]>([]);
+  const [editName, setEditName] = useState(identity?.customerProfile?.displayName ?? '');
+  const [editEmail, setEditEmail] = useState(identity?.customerProfile?.contactEmail ?? '');
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    if (identity?.customerProfile) {
+      setEditName(identity.customerProfile.displayName);
+      setEditEmail(identity.customerProfile.contactEmail ?? '');
+    }
+  }, [identity]);
 
   useEffect(() => {
     if (!identity) {
@@ -29,8 +40,7 @@ export default function CustomerAccountScreen() {
       });
   }, [identity, refreshIdentity]);
 
-  const displayName =
-    identity?.customerProfile?.displayName || identity?.name || 'Customer';
+  const displayName = identity?.customerProfile?.displayName || identity?.name || 'Customer';
   const phone = identity?.phoneNumber || '';
 
   return (
@@ -40,6 +50,48 @@ export default function CustomerAccountScreen() {
         phone={phone}
         verificationStatus={identity?.phoneNumberVerified ? 'approved' : 'pending'}
       />
+
+      <Card className="rounded-3xl border border-border bg-surface p-4">
+        <View className="gap-3">
+          <Text className="text-sm font-semibold text-foreground">Edit Profile</Text>
+          <Input value={editName} onChangeText={setEditName} placeholder="Full name" />
+          <Input
+            value={editEmail}
+            onChangeText={setEditEmail}
+            placeholder="Contact email (optional)"
+            keyboardType="email-address"
+            autoCapitalize="none"
+          />
+          <Button
+            size="sm"
+            isDisabled={savingProfile || editName.trim().length < 2}
+            onPress={async () => {
+              setSavingProfile(true);
+              try {
+                await mobileCustomerApi.request('/customers/profile', {
+                  method: 'PATCH',
+                  body: JSON.stringify({
+                    displayName: editName.trim(),
+                    contactEmail: editEmail.trim(),
+                  }),
+                });
+                await refreshIdentity();
+                showToast({ title: 'Profile updated', tone: 'success' });
+              } catch (err) {
+                showToast({
+                  title: 'Update failed',
+                  description: err instanceof Error ? err.message : 'Unable to update profile',
+                  tone: 'danger',
+                });
+              } finally {
+                setSavingProfile(false);
+              }
+            }}
+          >
+            <Button.Label>{savingProfile ? 'Saving...' : 'Save Profile'}</Button.Label>
+          </Button>
+        </View>
+      </Card>
 
       <SettingsList
         title="Account & Preferences"
@@ -91,7 +143,7 @@ export default function CustomerAccountScreen() {
               await mobileCustomerApi.request(`/devices/sessions/${sessionId}`, {
                 method: 'DELETE',
               });
-              setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+              setSessions((prev) => prev.filter((s) => (s.sessionId || s.id) !== sessionId));
               showToast({ title: 'Session Revoked', tone: 'info' });
             } catch (err) {
               showToast({
@@ -111,6 +163,42 @@ export default function CustomerAccountScreen() {
           router.replace('/(auth)/login');
         }}
       />
+
+      <Button
+        variant="danger"
+        onPress={() => {
+          Alert.alert(
+            'Delete Account',
+            'This will deactivate your customer profile and sign you out. Historical order records remain archived.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Delete Account',
+                style: 'destructive',
+                onPress: () => {
+                  void mobileCustomerApi
+                    .request('/customers/account', { method: 'DELETE' })
+                    .then(async () => {
+                      await signOut();
+                      showToast({ title: 'Account deleted', tone: 'info' });
+                      router.replace('/(auth)/login');
+                    })
+                    .catch((err) => {
+                      showToast({
+                        title: 'Delete failed',
+                        description:
+                          err instanceof Error ? err.message : 'Unable to delete account',
+                        tone: 'danger',
+                      });
+                    });
+                },
+              },
+            ],
+          );
+        }}
+      >
+        <Button.Label>Delete Account</Button.Label>
+      </Button>
     </ScrollView>
   );
 }

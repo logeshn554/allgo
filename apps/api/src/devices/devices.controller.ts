@@ -1,5 +1,6 @@
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -61,7 +62,8 @@ export class DevicesController {
       .leftJoin(deviceSessions, eq(deviceSessions.sessionId, session.id))
       .leftJoin(userDevices, eq(userDevices.id, deviceSessions.deviceId))
       .where(eq(session.userId, identity.userId))
-      .orderBy(desc(session.createdAt));
+      .orderBy(desc(session.createdAt))
+      .limit(100);
 
     return rows.map((r) => ({
       sessionId: r.sessionId,
@@ -85,10 +87,14 @@ export class DevicesController {
     @CurrentIdentity() identity: AuthenticatedIdentity,
     @Param('sessionId') sessionId: string,
   ) {
+    const normalizedSessionId = sessionId?.trim();
+    if (!normalizedSessionId || normalizedSessionId.length > 128) {
+      throw new BadRequestException('Invalid sessionId');
+    }
     const db = getDb();
     const deleted = await db
       .delete(session)
-      .where(and(eq(session.id, sessionId), eq(session.userId, identity.userId)))
+      .where(and(eq(session.id, normalizedSessionId), eq(session.userId, identity.userId)))
       .returning({ id: session.id });
 
     if (deleted.length === 0) {
@@ -98,10 +104,10 @@ export class DevicesController {
     await db.insert(deviceSecurityEvents).values({
       userId: identity.userId,
       eventType: 'session_revoked',
-      metadata: JSON.stringify({ revokedSessionId: sessionId }),
+      metadata: JSON.stringify({ revokedSessionId: normalizedSessionId }),
     });
 
-    return { revoked: true, sessionId };
+    return { revoked: true, sessionId: normalizedSessionId };
   }
 
   @Post('sessions/revoke-others')

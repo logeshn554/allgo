@@ -32,7 +32,9 @@ vi.mock('@org/database', async () => {
   };
 });
 
-function makePartnerIdentity(overrides: Partial<AuthenticatedIdentity> = {}): AuthenticatedIdentity {
+function makePartnerIdentity(
+  overrides: Partial<AuthenticatedIdentity> = {},
+): AuthenticatedIdentity {
   return {
     userId: 'user-partner-1',
     email: 'partner@allgo.test',
@@ -52,7 +54,9 @@ function makePartnerIdentity(overrides: Partial<AuthenticatedIdentity> = {}): Au
   };
 }
 
-function makeCustomerIdentity(overrides: Partial<AuthenticatedIdentity> = {}): AuthenticatedIdentity {
+function makeCustomerIdentity(
+  overrides: Partial<AuthenticatedIdentity> = {},
+): AuthenticatedIdentity {
   return {
     userId: 'user-customer-1',
     email: 'customer@allgo.test',
@@ -96,23 +100,13 @@ describe('Domain helpers & validation schemas', () => {
 
   it('validates delivery and ride state transitions', () => {
     expect(
-      canTransitionDeliveryJob(
-        DELIVERY_JOB_STATUSES.PICKED_UP,
-        DELIVERY_JOB_STATUSES.DELIVERED,
-      ),
+      canTransitionDeliveryJob(DELIVERY_JOB_STATUSES.PICKED_UP, DELIVERY_JOB_STATUSES.DELIVERED),
     ).toBe(true);
     expect(
-      canTransitionDeliveryJob(
-        DELIVERY_JOB_STATUSES.ACCEPTED,
-        DELIVERY_JOB_STATUSES.DELIVERED,
-      ),
+      canTransitionDeliveryJob(DELIVERY_JOB_STATUSES.ACCEPTED, DELIVERY_JOB_STATUSES.DELIVERED),
     ).toBe(false);
-    expect(
-      canTransitionRideStatus(RIDE_STATUSES.IN_PROGRESS, RIDE_STATUSES.COMPLETED),
-    ).toBe(true);
-    expect(
-      canTransitionRideStatus(RIDE_STATUSES.COMPLETED, RIDE_STATUSES.IN_PROGRESS),
-    ).toBe(false);
+    expect(canTransitionRideStatus(RIDE_STATUSES.IN_PROGRESS, RIDE_STATUSES.COMPLETED)).toBe(true);
+    expect(canTransitionRideStatus(RIDE_STATUSES.COMPLETED, RIDE_STATUSES.IN_PROGRESS)).toBe(false);
   });
 
   it('validates mobility Zod schemas', () => {
@@ -162,9 +156,9 @@ describe('PartnersController', () => {
       },
     });
 
-    await expect(
-      controller.requestPayout(unapproved, { amount: 100 }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.requestPayout(unapproved, { amount: 100 })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
   });
 });
 
@@ -231,5 +225,165 @@ describe('RidesController', () => {
     await expect(controller.getTrip(outsider, 'missing-trip')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('rejects cancelRide on non-cancellable states and double cancels', async () => {
+    const controller = new RidesController();
+    const customer = makeCustomerIdentity();
+
+    mockSelectChain([
+      {
+        id: 'req-1',
+        customerId: 'customer-1',
+        status: RIDE_STATUSES.IN_PROGRESS,
+        estimatedFare: '150.00',
+      },
+    ]);
+
+    await expect(
+      controller.cancelRide(customer, 'req-1', { reason: 'Too late' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    mockSelectChain([
+      {
+        id: 'req-1',
+        customerId: 'customer-1',
+        status: RIDE_STATUSES.COMPLETED,
+        estimatedFare: '150.00',
+      },
+    ]);
+
+    await expect(
+      controller.cancelRide(customer, 'req-1', { reason: 'Already completed' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    mockSelectChain([
+      {
+        id: 'req-1',
+        customerId: 'customer-1',
+        status: RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+        estimatedFare: '150.00',
+      },
+    ]);
+
+    await expect(
+      controller.cancelRide(customer, 'req-1', { reason: 'Double cancel' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('cancels partner_arrived ride, updates trip, applies cancellation fee, and notifies driver', async () => {
+    const notifyUser = vi.fn().mockResolvedValue(undefined);
+    const controller = new RidesController({ notifyUser } as never);
+    const customer = makeCustomerIdentity();
+
+    let selectIdx = 0;
+    mockDb.select.mockImplementation(() => ({
+      from: () => ({
+        where: () => ({
+          limit: async () => {
+            // 0: reqRow on outer select, 1: partner userId lookup post-commit
+            if (selectIdx++ === 0) {
+              return [
+                {
+                  id: 'req-1',
+                  customerId: 'customer-1',
+                  status: RIDE_STATUSES.PARTNER_ARRIVED,
+                  estimatedFare: '300.00',
+                },
+              ];
+            }
+            return [{ userId: 'driver-user-1' }];
+          },
+        }),
+      }),
+    }));
+
+    const tripUpdates: unknown[] = [];
+    const cancellationsInserted: unknown[] = [];
+    let txSelectIdx = 0;
+    mockDb.transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => {
+      const tx = {
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: async () => {
+                // 0: existingCancel -> [], 1: rideTrips -> [tripRow]
+                if (txSelectIdx++ === 0) return [];
+                return [
+                  {
+                    id: 'trip-1',
+                    rideRequestId: 'req-1',
+                    partnerId: 'partner-1',
+                    status: RIDE_STATUSES.PARTNER_ARRIVED,
+                  },
+                ];
+              },
+            }),
+          }),
+        }),
+        update: () => ({
+          set: (vals: unknown) => ({
+            where: () => {
+              tripUpdates.push(vals);
+              return {
+                returning: async () => [
+                  {
+                    id: 'req-1',
+                    customerId: 'customer-1',
+                    status: RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+                    estimatedFare: '300.00',
+                  },
+                ],
+              };
+            },
+          }),
+        }),
+        insert: () => ({
+          values: async (vals: unknown) => {
+            cancellationsInserted.push(vals);
+          },
+        }),
+      };
+      return cb(tx);
+    });
+
+    const res = await controller.cancelRide(customer, 'req-1', { reason: 'Change of plans' });
+    expect(res.status).toBe(RIDE_STATUSES.CANCELLED_BY_CUSTOMER);
+    expect(res.cancellationFee).toBe('30.00');
+    expect(tripUpdates.length).toBeGreaterThanOrEqual(2);
+    expect(cancellationsInserted.length).toBeGreaterThanOrEqual(2);
+    expect(notifyUser).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects requestRide when customer already has an active ride request', async () => {
+    const controller = new RidesController();
+    const customer = makeCustomerIdentity();
+
+    let selectIdx = 0;
+    mockDb.select.mockImplementation(() => ({
+      from: () => ({
+        where: () => ({
+          limit: async () => {
+            // 0: idempotency check -> [], 1: activeRequest -> [{ id: 'req-active', status: 'searching_partner' }]
+            if (selectIdx++ === 0) return [];
+            return [{ id: 'req-active', status: RIDE_STATUSES.SEARCHING_PARTNER }];
+          },
+        }),
+      }),
+    }));
+
+    await expect(
+      controller.requestRide(customer, {
+        categoryId: '00000000-0000-0000-0000-000000000001',
+        pickupAddress: 'MG Road',
+        pickupLatitude: 12.9716,
+        pickupLongitude: 77.5946,
+        dropoffAddress: 'Indiranagar',
+        dropoffLatitude: 12.9784,
+        dropoffLongitude: 77.6408,
+        paymentMethod: 'cash',
+        idempotencyKey: 'ride-key-123456',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

@@ -9,6 +9,8 @@ interface StoreOffer {
   id: string;
   code?: string;
   title: string;
+  discountType?: 'percentage' | 'flat';
+  discountValue?: string | number;
   discountPercent?: number;
   discountAmount?: string | number;
   isActive?: boolean;
@@ -21,7 +23,7 @@ export default function MerchantOffersScreen() {
   const [offers, setOffers] = useState<StoreOffer[]>([]);
   const [title, setTitle] = useState('');
   const [code, setCode] = useState('');
-  const [discountPercent, setDiscountPercent] = useState('15');
+  const [discountPercent, setDiscountPercent] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -111,6 +113,9 @@ export default function MerchantOffersScreen() {
               if (!storeId || !title.trim()) return;
               setSubmitting(true);
               try {
+                const now = new Date();
+                const endsAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+                const pct = Math.min(100, Math.max(1, Number(discountPercent) || 10));
                 await mobileMerchantApi.request('/catalog/offers', {
                   method: 'POST',
                   body: JSON.stringify({
@@ -118,7 +123,10 @@ export default function MerchantOffersScreen() {
                     title: title.trim(),
                     code: code.trim().toUpperCase() || undefined,
                     discountType: 'percentage',
-                    discountValue: Number(discountPercent) || 10,
+                    discountValue: pct,
+                    startsAt: now.toISOString(),
+                    endsAt: endsAt.toISOString(),
+                    isActive: true,
                   }),
                 });
                 setTitle('');
@@ -155,17 +163,45 @@ export default function MerchantOffersScreen() {
                 <Text className="text-sm font-bold text-foreground">{offer.title}</Text>
                 {offer.code ? <Text className="text-xs text-muted">Code: {offer.code}</Text> : null}
               </View>
-              <OfferBadge
-                title={offer.title}
-                code={offer.code}
-                discountLabel={
-                  offer.discountPercent != null
-                    ? `${offer.discountPercent}% OFF`
-                    : offer.discountAmount != null
-                      ? `₹${offer.discountAmount} OFF`
-                      : 'PROMO'
-                }
-              />
+              <View className="items-end gap-2">
+                <OfferBadge
+                  title={offer.title}
+                  code={offer.code}
+                  discountLabel={
+                    offer.discountType === 'percentage' && offer.discountValue != null
+                      ? `${Number(offer.discountValue)}% OFF`
+                      : offer.discountType === 'flat' && offer.discountValue != null
+                        ? `₹${offer.discountValue} OFF`
+                        : offer.discountPercent != null
+                          ? `${offer.discountPercent}% OFF`
+                          : offer.discountAmount != null
+                            ? `₹${offer.discountAmount} OFF`
+                            : 'PROMO'
+                  }
+                />
+                <Button
+                  size="sm"
+                  variant="danger-soft"
+                  className="rounded-full"
+                  onPress={async () => {
+                    try {
+                      await mobileMerchantApi.request(`/catalog/offers/${offer.id}`, {
+                        method: 'DELETE',
+                      });
+                      setOffers((prev) => prev.filter((o) => o.id !== offer.id));
+                      showToast({ title: 'Offer deactivated', tone: 'info' });
+                    } catch (err) {
+                      showToast({
+                        title: 'Failed to deactivate',
+                        description: err instanceof Error ? err.message : 'Unable to deactivate offer',
+                        tone: 'danger',
+                      });
+                    }
+                  }}
+                >
+                  <Button.Label>Deactivate</Button.Label>
+                </Button>
+              </View>
             </View>
           </Card>
         ))

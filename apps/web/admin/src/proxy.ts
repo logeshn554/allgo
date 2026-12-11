@@ -37,7 +37,10 @@ async function checkAdminSession(request: NextRequest): Promise<SessionCheckStat
   const apiBase =
     process.env['API_INTERNAL_URL'] ||
     process.env['NEXT_PUBLIC_API_URL'] ||
-    'http://localhost:3000';
+    (process.env['NODE_ENV'] !== 'production' ? 'http://localhost:3000' : '');
+  if (!apiBase) {
+    throw new Error('API_INTERNAL_URL or NEXT_PUBLIC_API_URL must be configured in production');
+  }
 
   try {
     const res = await fetch(`${apiBase}/api/me`, {
@@ -120,6 +123,10 @@ export async function proxy(request: NextRequest) {
     return withSecurityHeaders(NextResponse.next());
   }
 
+  // Fail closed on 'unavailable' so transient API outages never bypass auth on protected routes
+  if (!isPublicRoute) {
+    return redirectToLogin(request, pathname);
+  }
   return withSecurityHeaders(NextResponse.next());
 }
 

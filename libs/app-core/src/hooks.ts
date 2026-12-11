@@ -2,6 +2,9 @@ import { useCallback, useMemo, useState } from 'react';
 import type { CartLineItemData } from './props';
 import { calculateCartSummary } from './view-models';
 
+/**
+ * @deprecated For customer commerce, use the canonical server-backed cart in `apps/mobile/customer/src/store/session.tsx` instead of local-only `useCartState`.
+ */
 export function useCartState(initialItems: CartLineItemData[] = []) {
   const [items, setItems] = useState<CartLineItemData[]>(initialItems);
 

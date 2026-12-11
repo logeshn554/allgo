@@ -188,6 +188,8 @@ export const offers = pgTable(
     discountType: text('discount_type').notNull(), // percentage | flat
     discountValue: decimal('discount_value', { precision: 12, scale: 2 }).notNull(),
     minOrderAmount: decimal('min_order_amount', { precision: 12, scale: 2 }),
+    maxRedemptions: integer('max_redemptions'),
+    maxRedemptionsPerCustomer: integer('max_redemptions_per_customer'),
     startsAt: timestamp('starts_at').notNull(),
     endsAt: timestamp('ends_at').notNull(),
     isActive: boolean('is_active').notNull().default(true),

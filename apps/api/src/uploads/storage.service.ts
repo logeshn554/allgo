@@ -1,8 +1,8 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getServerEnv } from '@org/env';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
 
 async function streamToBuffer(stream: Readable): Promise<Buffer> {
@@ -17,6 +17,15 @@ async function streamToBuffer(stream: Readable): Promise<Buffer> {
 export class StorageService {
   private readonly logger = new Logger(StorageService.name);
   private s3Client: S3Client | null = null;
+
+  private resolveLocalPath(key: string): string {
+    const baseDir = resolve(process.cwd(), 'uploads');
+    const target = resolve(baseDir, key);
+    if (target !== baseDir && !target.startsWith(`${baseDir}${sep}`)) {
+      throw new BadRequestException('Invalid storage key');
+    }
+    return target;
+  }
 
   private getS3Client(): S3Client {
     if (this.s3Client) {
@@ -73,7 +82,7 @@ export class StorageService {
       return { key: params.key, url, provider: 's3' };
     }
 
-    const localPath = join(process.cwd(), 'uploads', params.key);
+    const localPath = this.resolveLocalPath(params.key);
     await mkdir(dirname(localPath), { recursive: true });
     await writeFile(localPath, params.body);
 
@@ -108,7 +117,7 @@ export class StorageService {
     }
 
     try {
-      const localPath = join(process.cwd(), 'uploads', key);
+      const localPath = this.resolveLocalPath(key);
       const buffer = await readFile(localPath);
       const ext = key.split('.').pop()?.toLowerCase();
       const contentType =

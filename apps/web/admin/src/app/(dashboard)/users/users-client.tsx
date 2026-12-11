@@ -177,11 +177,22 @@ export function AdminUsersClient({ initialUsers }: { initialUsers: AdminUserRow[
         keys === 'all' ? filteredUsers.map((u) => u.id) : Array.from(keys).map((k) => String(k));
       if (targetIds.length === 0) return;
 
-      await Promise.all(
+      const results = await Promise.allSettled(
         targetIds.map((id) => adminApi.patch(`/admin/users/${id}/status`, { banned: false })),
       );
+      const succeeded = results.filter((r) => r.status === 'fulfilled').length;
+      const failed = results.length - succeeded;
       clearSelection();
-      appToast.success('Accounts reactivated', `Updated ${targetIds.length} user(s).`);
+      if (failed === 0) {
+        appToast.success('Accounts reactivated', `Updated ${succeeded} user(s).`);
+      } else if (succeeded > 0) {
+        appToast.danger(
+          'Partial update',
+          `Reactivated ${succeeded} user(s), but ${failed} failed.`,
+        );
+      } else {
+        appToast.danger('Update failed', 'Unable to reactivate the selected users.');
+      }
       await loadUsers();
     },
     [filteredUsers, loadUsers],

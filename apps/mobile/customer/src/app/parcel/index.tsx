@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { Button, Card, Input } from 'heroui-native';
 import { PARCEL_SIZES, type ParcelSize } from '@org/constants';
 import {
   AppEmptyState,
   BrandHeader,
   DriverInfoCard,
+  SegmentedControl,
+  detectCurrentLocation,
+  geocodeAddress,
   useLivePolling,
   useToast,
 } from '@org/ui-mobile';
@@ -41,58 +44,99 @@ const SIZE_OPTIONS: Array<{ key: ParcelSize; label: string }> = [
   { key: PARCEL_SIZES.LARGE, label: 'Large (<25 kg)' },
 ];
 
+async function geocodePlace(query: string): Promise<{ lat: number; lng: number } | null> {
+  const result = await geocodeAddress(query);
+  return result ? { lat: result.latitude, lng: result.longitude } : null;
+}
+
 export default function CustomerParcelScreen() {
   const { showToast } = useToast();
-  const [pickupAddress, setPickupAddress] = useState('RS Puram, Coimbatore');
-  const [dropoffAddress, setDropoffAddress] = useState('Gandhipuram, Coimbatore');
+  const [pickupAddress, setPickupAddress] = useState('');
+  const [dropoffAddress, setDropoffAddress] = useState('');
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   const [packageDescription, setPackageDescription] = useState('');
   const [packageSize, setPackageSize] = useState<ParcelSize>(PARCEL_SIZES.SMALL);
+  const [paymentMethod, setPaymentMethod] = useState<'online' | 'cod'>('online');
   const [estimate, setEstimate] = useState<ParcelEstimateResponse | null>(null);
+  const [estimating, setEstimating] = useState(false);
   const [parcels, setParcels] = useState<ParcelItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-
-  const pickupLat = 11.0168;
-  const pickupLng = 76.9558;
-  const dropoffLat = 11.0315;
-  const dropoffLng = 76.9682;
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const parcelKeyRef = useRef(`parcel-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   const loadParcels = useCallback(async () => {
     try {
-      const [est, list] = await Promise.all([
-        mobileCustomerApi
-          .request<ParcelEstimateResponse>('/parcels/estimate', {
-            method: 'POST',
-            body: JSON.stringify({
-              pickupLatitude: pickupLat,
-              pickupLongitude: pickupLng,
-              dropoffLatitude: dropoffLat,
-              dropoffLongitude: dropoffLng,
-              packageSize,
-            }),
-          })
-          .catch(() => null),
-        mobileCustomerApi.request<ParcelItem[]>('/parcels/mine').catch(() => []),
-      ]);
-      if (est) setEstimate(est);
+      const list = await mobileCustomerApi.request<ParcelItem[]>('/parcels/mine').catch(() => []);
       setParcels(list);
     } catch {
       // Non-fatal
     }
-  }, [packageSize]);
+  }, []);
 
   useEffect(() => {
     setLoading(true);
     void loadParcels().finally(() => setLoading(false));
   }, [loadParcels]);
 
-  useLivePolling(loadParcels, 6_000, true);
+  useLivePolling(
+    loadParcels,
+    15_000,
+    parcels.some((p) => p.status !== 'delivered' && p.status !== 'cancelled'),
+  );
+
+  const handleEstimateParcel = async () => {
+    if (!pickupAddress.trim() || !dropoffAddress.trim()) {
+      showToast({
+        title: 'Addresses required',
+        description: 'Enter both pickup and dropoff addresses to get a price estimate.',
+        tone: 'warning',
+      });
+      return;
+    }
+    setEstimating(true);
+    try {
+      const pickupCoords = await geocodePlace(pickupAddress.trim());
+      const dropoffCoords = await geocodePlace(dropoffAddress.trim());
+      if (!pickupCoords || !dropoffCoords) {
+        showToast({
+          title: 'Locations not found',
+          description: 'Enter more specific pickup and dropoff addresses.',
+          tone: 'warning',
+        });
+        return;
+      }
+      const est = await mobileCustomerApi.request<ParcelEstimateResponse>('/parcels/estimate', {
+        method: 'POST',
+        body: JSON.stringify({
+          pickupLatitude: pickupCoords.lat,
+          pickupLongitude: pickupCoords.lng,
+          dropoffLatitude: dropoffCoords.lat,
+          dropoffLongitude: dropoffCoords.lng,
+          packageSize,
+        }),
+      });
+      setEstimate(est);
+    } catch (err) {
+      showToast({
+        title: 'Estimate failed',
+        description: err instanceof Error ? err.message : 'Unable to estimate parcel fee',
+        tone: 'danger',
+      });
+    } finally {
+      setEstimating(false);
+    }
+  };
 
   const handleRequestParcel = async () => {
-    if (!pickupAddress.trim() || !dropoffAddress.trim() || !recipientName.trim() || recipientPhone.trim().length < 7) {
+    if (
+      !pickupAddress.trim() ||
+      !dropoffAddress.trim() ||
+      !recipientName.trim() ||
+      recipientPhone.trim().length < 7
+    ) {
       showToast({
         title: 'Recipient details required',
         description: 'Enter pickup, dropoff, recipient name, and a valid phone number.',
@@ -103,21 +147,51 @@ export default function CustomerParcelScreen() {
 
     setSubmitting(true);
     try {
+      const [pickupCoords, dropoffCoords] = await Promise.all([
+        geocodePlace(pickupAddress.trim()),
+        geocodePlace(dropoffAddress.trim()),
+      ]);
+      if (!pickupCoords || !dropoffCoords) {
+        showToast({
+          title: 'Locations not found',
+          description: 'Enter more specific pickup and dropoff addresses.',
+          tone: 'warning',
+        });
+        return;
+      }
+
+      const est = await mobileCustomerApi
+        .request<ParcelEstimateResponse>('/parcels/estimate', {
+          method: 'POST',
+          body: JSON.stringify({
+            pickupLatitude: pickupCoords.lat,
+            pickupLongitude: pickupCoords.lng,
+            dropoffLatitude: dropoffCoords.lat,
+            dropoffLongitude: dropoffCoords.lng,
+            packageSize,
+          }),
+        })
+        .catch(() => null);
+      if (est) setEstimate(est);
+
       await mobileCustomerApi.request('/parcels/request', {
         method: 'POST',
         body: JSON.stringify({
           pickupAddress: pickupAddress.trim(),
           dropoffAddress: dropoffAddress.trim(),
-          pickupLatitude: pickupLat,
-          pickupLongitude: pickupLng,
-          dropoffLatitude: dropoffLat,
-          dropoffLongitude: dropoffLng,
+          pickupLatitude: pickupCoords.lat,
+          pickupLongitude: pickupCoords.lng,
+          dropoffLatitude: dropoffCoords.lat,
+          dropoffLongitude: dropoffCoords.lng,
           recipientName: recipientName.trim(),
           recipientPhone: recipientPhone.trim(),
           packageSize,
+          paymentMethod,
           packageDescription: packageDescription.trim() || undefined,
+          idempotencyKey: parcelKeyRef.current,
         }),
       });
+      parcelKeyRef.current = `parcel-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       showToast({
         title: 'Parcel pickup requested',
         description: 'Nearby AllGo drivers have been notified.',
@@ -165,7 +239,24 @@ export default function CustomerParcelScreen() {
 
       <Card className="rounded-3xl border border-border bg-surface p-4">
         <View className="gap-3">
-          <Text className="text-base font-bold text-foreground">Send a Package</Text>
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="text-base font-bold text-foreground">Send a Package</Text>
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={async () => {
+                const loc = await detectCurrentLocation();
+                if (loc?.displayName) {
+                  setPickupAddress(loc.displayName);
+                  showToast({ title: 'Pickup GPS detected', tone: 'success' });
+                } else {
+                  showToast({ title: 'GPS unavailable', description: 'Enter pickup address manually.', tone: 'warning' });
+                }
+              }}
+            >
+              <Button.Label>Use GPS</Button.Label>
+            </Button>
+          </View>
           <Input
             value={pickupAddress}
             onChangeText={setPickupAddress}
@@ -215,21 +306,36 @@ export default function CustomerParcelScreen() {
               <Text className="text-xs font-medium text-muted">
                 Est. {estimate.distanceKm.toFixed(1)} km • ~{estimate.estimatedMinutes} mins
               </Text>
-              <Text className="text-base font-extrabold text-accent">
-                ₹{estimate.estimatedFee}
-              </Text>
+              <Text className="text-base font-extrabold text-accent">₹{estimate.estimatedFee}</Text>
             </View>
           ) : null}
 
-          <Button
-            className="rounded-full"
-            isDisabled={submitting}
-            onPress={() => void handleRequestParcel()}
-          >
-            <Button.Label>
-              {submitting ? 'Booking Pickup...' : 'Book Parcel Pickup →'}
-            </Button.Label>
-          </Button>
+          <SegmentedControl
+            value={paymentMethod}
+            onChange={(v) => setPaymentMethod(v as 'online' | 'cod')}
+            options={[
+              { value: 'online', label: 'Online' },
+              { value: 'cod', label: 'Cash (COD)' },
+            ]}
+          />
+
+          <View className="flex-row gap-2">
+            <Button
+              className="flex-1 rounded-full"
+              variant="secondary"
+              isDisabled={estimating || submitting}
+              onPress={() => void handleEstimateParcel()}
+            >
+              <Button.Label>{estimating ? 'Estimating...' : 'Get Price'}</Button.Label>
+            </Button>
+            <Button
+              className="flex-1 rounded-full"
+              isDisabled={submitting}
+              onPress={() => void handleRequestParcel()}
+            >
+              <Button.Label>{submitting ? 'Booking...' : 'Book Pickup →'}</Button.Label>
+            </Button>
+          </View>
         </View>
       </Card>
 
@@ -266,11 +372,52 @@ export default function CustomerParcelScreen() {
                 <DriverInfoCard
                   name={parcel.driver.name}
                   vehicleLabel={
-                    parcel.driver.latitude != null && parcel.driver.longitude != null
+                    parcel.driver.latitude !== null &&
+                    parcel.driver.latitude !== undefined &&
+                    parcel.driver.longitude !== null &&
+                    parcel.driver.longitude !== undefined
                       ? `Live GPS: ${parcel.driver.latitude.toFixed(4)}, ${parcel.driver.longitude.toFixed(4)}`
                       : 'AllGo Courier Partner'
                   }
                 />
+              ) : null}
+              {['pending_assignment', 'offered', 'accepted'].includes(parcel.status) ? (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  isDisabled={cancellingId === parcel.id}
+                  onPress={() => {
+                    Alert.alert('Cancel Parcel', 'Are you sure you want to cancel this parcel pickup?', [
+                      { text: 'Keep', style: 'cancel' },
+                      {
+                        text: 'Cancel Parcel',
+                        style: 'destructive',
+                        onPress: () => {
+                          setCancellingId(parcel.id);
+                          void mobileCustomerApi
+                            .request(`/parcels/${parcel.id}/cancel`, { method: 'POST' })
+                            .then(async () => {
+                              showToast({ title: 'Parcel cancelled', tone: 'info' });
+                              await loadParcels();
+                            })
+                            .catch((err) => {
+                              showToast({
+                                title: 'Cancel failed',
+                                description:
+                                  err instanceof Error ? err.message : 'Unable to cancel parcel',
+                                tone: 'danger',
+                              });
+                            })
+                            .finally(() => setCancellingId(null));
+                        },
+                      },
+                    ]);
+                  }}
+                >
+                  <Button.Label>
+                    {cancellingId === parcel.id ? 'Cancelling...' : 'Cancel Parcel'}
+                  </Button.Label>
+                </Button>
               ) : null}
             </View>
           ))}

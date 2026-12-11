@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { ApiClientError } from '@org/api-client';
 import { Button, Card, Form, Link } from '@heroui/react';
 import {
   AppButton,
@@ -12,6 +13,10 @@ import {
   AuthHeader,
   AuthLayout,
   DeviceSessionsPanel,
+  MapPreview,
+  MultiCheckoutBanner,
+  StarRatingForm,
+  groupCartLinesByStore,
   PhoneNumberForm,
   appToast,
   renderNextLink,
@@ -20,6 +25,14 @@ import {
 import type { AuthenticatedIdentity, FareEstimateResult } from '@org/types';
 import { formatCurrency, formatDistanceKm } from '@org/utils';
 import { customerApi, customerAuthClient } from '../../../lib/auth';
+import {
+  CustomerAddressesPanel,
+  CustomerMyRidesPanel,
+  CustomerNotificationsPanel,
+} from './customer-extras-panel';
+import { ParcelPorterPanel } from './parcel-porter-panel';
+import { SmartBundlePanel } from './smart-bundle-panel';
+import { SuperAppHeroHub } from './superapp-hero-hub';
 
 interface NearbyStore {
   storeId: string;
@@ -60,6 +73,19 @@ interface CustomerOrder {
   currency: string;
 }
 
+interface WebOrderDetail extends CustomerOrder {
+  storeId?: string;
+  orderType?: string;
+  driver?: {
+    name: string;
+    phone?: string | null;
+    vehicleNumber?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+  } | null;
+  timeline?: Array<{ toStatus: string; createdAt: string; reason?: string | null }>;
+}
+
 interface SubscriptionRow {
   id: string;
   targetType: string;
@@ -68,9 +94,13 @@ interface SubscriptionRow {
 
 const NAV_ITEMS = [
   { id: 'discover', label: 'Discover' },
-  { id: 'subscriptions', label: 'Following' },
-  { id: 'orders', label: 'Orders' },
+  { id: 'bundle', label: 'Combo Bundle' },
+  { id: 'parcel', label: 'Send Parcel' },
   { id: 'rides', label: 'Book Ride' },
+  { id: 'orders', label: 'Orders' },
+  { id: 'addresses', label: 'Addresses' },
+  { id: 'notifications', label: 'Alerts' },
+  { id: 'subscriptions', label: 'Following' },
   { id: 'devices', label: 'Devices' },
 ];
 
@@ -80,53 +110,118 @@ export default function CustomerPage() {
   const [loading, setLoading] = useState(true);
   const [activeNav, setActiveNav] = useState('discover');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [sectionErrors, setSectionErrors] = useState<{
+    addresses?: string;
+    orders?: string;
+    subscriptions?: string;
+    sessions?: string;
+    nearby?: string;
+  }>({});
 
   // Onboarding state
   const [displayName, setDisplayName] = useState('');
   const [addressLine1, setAddressLine1] = useState('');
-  const [city, setCity] = useState('Bengaluru');
+  const [city, setCity] = useState('');
+  const [stateName, setStateName] = useState('');
+  const [postalCode, setPostalCode] = useState('');
 
   // Discovery & ordering state
-  const [lat, setLat] = useState(12.9716);
-  const [lon, setLon] = useState(77.5946);
+  const [lat, setLat] = useState<number | null>(null);
+  const [lon, setLon] = useState<number | null>(null);
   const [businessFilter, setBusinessFilter] = useState('');
   const [nearbyStores, setNearbyStores] = useState<NearbyStore[]>([]);
   const [selectedStore, setSelectedStore] = useState<NearbyStore | null>(null);
   const [storeItems, setStoreItems] = useState<CatalogItemRow[]>([]);
   const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string>('');
+  const [webCart, setWebCart] = useState<Array<{ item: CatalogItemRow; quantity: number }>>([]);
+  const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<'online' | 'cod' | 'wallet'>(
+    'online',
+  );
+  const [offerCode, setOfferCode] = useState('');
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [hasMoreOrders, setHasMoreOrders] = useState(false);
+  const [trackedOrder, setTrackedOrder] = useState<WebOrderDetail | null>(null);
   const [subscriptions, setSubscriptions] = useState<SubscriptionRow[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
 
   // Ride booking state
-  const [pickupAddress, setPickupAddress] = useState('MG Road Metro');
-  const [dropoffAddress, setDropoffAddress] = useState('Indiranagar 100ft Road');
+  const [pickupAddress, setPickupAddress] = useState('');
+  const [dropoffAddress, setDropoffAddress] = useState('');
+  const [dropoffCoords, setDropoffCoords] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
   const [fareEstimates, setFareEstimates] = useState<FareEstimateResult[]>([]);
+  const [pitStopStoreId, setPitStopStoreId] = useState<string>('');
+  const [ridesRefreshTick, setRidesRefreshTick] = useState(0);
+  const [reviewOrderId, setReviewOrderId] = useState<string | null>(null);
+  const orderKeyRef = useRef<{ itemId: string; key: string } | null>(null);
+  const rideKeyRef = useRef<{ categoryId: string; key: string } | null>(null);
 
   const loadData = useCallback(async () => {
+    setAuthError(null);
     try {
       const me = await customerApi.getMe();
       setIdentity(me);
       if (me.customerProfile) {
-        const [addrList, orderList, subList, sessList] = await Promise.all([
+        const [addrRes, orderRes, subRes, sessRes] = await Promise.allSettled([
           customerApi.get<CustomerAddress[]>('/customers/addresses'),
-          customerApi.get<CustomerOrder[]>('/orders/mine'),
+          customerApi.get<CustomerOrder[]>('/orders/mine?limit=20&offset=0'),
           customerApi.get<SubscriptionRow[]>('/subscriptions/customer/mine'),
           customerApi.get<SessionRow[]>('/devices/sessions'),
         ]);
-        setAddresses(addrList);
-        setOrders(orderList);
-        setSubscriptions(subList);
-        setSessions(sessList);
+        const nextErrors: {
+          addresses?: string;
+          orders?: string;
+          subscriptions?: string;
+          sessions?: string;
+        } = {};
+        if (addrRes.status === 'fulfilled') {
+          setAddresses(addrRes.value);
+          if (addrRes.value[0]) {
+            setSelectedAddressId((prev) => prev || addrRes.value[0].id);
+          }
+        } else {
+          nextErrors.addresses =
+            addrRes.reason instanceof Error ? addrRes.reason.message : 'Failed to load addresses';
+        }
+
+        if (orderRes.status === 'fulfilled') {
+          setOrders(orderRes.value);
+          setHasMoreOrders(orderRes.value.length === 20);
+        } else {
+          nextErrors.orders =
+            orderRes.reason instanceof Error ? orderRes.reason.message : 'Failed to load orders';
+        }
+
+        if (subRes.status === 'fulfilled') setSubscriptions(subRes.value);
+        else
+          nextErrors.subscriptions =
+            subRes.reason instanceof Error ? subRes.reason.message : 'Failed to load subscriptions';
+
+        if (sessRes.status === 'fulfilled') setSessions(sessRes.value);
+        else
+          nextErrors.sessions =
+            sessRes.reason instanceof Error ? sessRes.reason.message : 'Failed to load sessions';
+
+        setSectionErrors((prev) => ({ ...prev, ...nextErrors }));
       }
-    } catch {
-      setIdentity(null);
+    } catch (err) {
+      if (err instanceof ApiClientError && err.statusCode === 401) {
+        setIdentity(null);
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'Failed to load account status');
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
   const loadNearby = useCallback(async () => {
+    if (lat === null || lon === null) return;
     try {
       const params = new URLSearchParams({
         latitude: String(lat),
@@ -138,102 +233,212 @@ export default function CustomerPage() {
       }
       const list = await customerApi.get<NearbyStore[]>(`/discovery/nearby?${params.toString()}`);
       setNearbyStores(list);
-    } catch {
-      setNearbyStores([]);
+      setSectionErrors((prev) => ({ ...prev, nearby: undefined }));
+    } catch (err) {
+      setSectionErrors((prev) => ({
+        ...prev,
+        nearby: err instanceof Error ? err.message : 'Failed to load nearby stores',
+      }));
     }
   }, [lat, lon, businessFilter]);
+
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setLat(pos.coords.latitude);
+          setLon(pos.coords.longitude);
+        },
+        () => {
+          // Leave null until user enters or grants location
+        },
+      );
+    }
+  }, []);
 
   useEffect(() => {
     void loadData();
     void loadNearby();
   }, [loadData, loadNearby]);
 
+  async function geocodeAddress(
+    query: string,
+  ): Promise<{ latitude: number; longitude: number } | null> {
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
+      );
+      if (!res.ok) return null;
+      const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
+      const first = rows[0];
+      if (!first?.lat || !first?.lon) return null;
+      const parsedLat = Number.parseFloat(first.lat);
+      const parsedLon = Number.parseFloat(first.lon);
+      if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLon)) return null;
+      return { latitude: parsedLat, longitude: parsedLon };
+    } catch {
+      return null;
+    }
+  }
+
   async function handleOnboard(e: FormEvent) {
     e.preventDefault();
-    await customerApi.post('/customers/onboard', {
-      displayName,
-      defaultAddress: {
-        label: 'Home',
-        addressLine1,
-        city,
-        state: 'KA',
-        postalCode: '560001',
-        latitude: lat,
-        longitude: lon,
-      },
-    });
-    setStatusMessage('Welcome to AllGo!');
-    await loadData();
+    setStatusMessage(null);
+    setErrorMessage(null);
+    if (!stateName.trim() || !postalCode.trim()) {
+      setErrorMessage('State and postal code are required');
+      return;
+    }
+    try {
+      let coords =
+        lat !== null && lon !== null && (lat !== 0 || lon !== 0)
+          ? { latitude: lat, longitude: lon }
+          : null;
+      if (!coords) {
+        coords = await geocodeAddress(`${addressLine1}, ${city}, ${stateName} ${postalCode}`);
+      }
+      if (!coords) {
+        setErrorMessage('Please allow location access or enter a geocodable address');
+        return;
+      }
+      setLat(coords.latitude);
+      setLon(coords.longitude);
+      await customerApi.post('/customers/onboard', {
+        displayName,
+        defaultAddress: {
+          label: 'Home',
+          addressLine1,
+          city,
+          state: stateName.trim(),
+          postalCode: postalCode.trim(),
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+        },
+      });
+      setStatusMessage('Welcome to AllGo!');
+      await loadData();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to complete onboarding');
+    }
   }
 
   async function handleOpenStore(store: NearbyStore) {
+    setStatusMessage(null);
+    setErrorMessage(null);
     setSelectedStore(store);
-    const items = await customerApi.get<CatalogItemRow[]>(`/catalog/stores/${store.storeId}/items`);
-    setStoreItems(items);
-  }
-
-  async function handleAddAndCheckout(item: CatalogItemRow) {
-    const addr = addresses[0];
-    if (!addr) {
-      setStatusMessage('Please add a delivery address first');
-      return;
+    try {
+      const items = await customerApi.get<CatalogItemRow[]>(
+        `/catalog/stores/${store.storeId}/items`,
+      );
+      setStoreItems(items);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to load store catalog');
+      setStoreItems([]);
     }
-    await customerApi.post('/cart/items', {
-      storeId: item.storeId,
-      catalogItemId: item.id,
-      quantity: 1,
-    });
-    const order = await customerApi.post<CustomerOrder>('/orders', {
-      storeId: item.storeId,
-      addressId: addr.id,
-      orderType: item.itemType === 'home_food' ? 'home_food' : item.itemType,
-      paymentMethod: 'online',
-      idempotencyKey: `web_${item.id}_${Date.now()}`,
-    });
-    setStatusMessage(`Order ${order.orderNumber} placed!`);
-    await loadData();
   }
 
   async function handleFollowStore(store: NearbyStore) {
-    await customerApi.post('/subscriptions/customer/follow', {
-      targetType: store.businessType === 'home_kitchen' ? 'home_kitchen' : 'store',
-      targetId: store.storeId,
-    });
-    setStatusMessage(`Subscribed to ${store.storeName}`);
-    await loadData();
+    setStatusMessage(null);
+    setErrorMessage(null);
+    try {
+      await customerApi.post('/subscriptions/customer/follow', {
+        targetType: store.businessType === 'home_kitchen' ? 'home_kitchen' : 'store',
+        targetId: store.storeId,
+      });
+      setStatusMessage(`Subscribed to ${store.storeName}`);
+      await loadData();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to follow store');
+    }
   }
 
   async function handleEstimateRide(e: FormEvent) {
     e.preventDefault();
-    const estimates = await customerApi.post<FareEstimateResult[]>('/rides/estimate', {
-      pickupLatitude: lat,
-      pickupLongitude: lon,
-      dropoffLatitude: lat + 0.03,
-      dropoffLongitude: lon + 0.03,
-    });
-    setFareEstimates(estimates);
+    setStatusMessage(null);
+    setErrorMessage(null);
+    try {
+      const trimmedPickup = pickupAddress.trim();
+      const useSavedPickup =
+        (!trimmedPickup || trimmedPickup.toLowerCase() === 'current location') &&
+        lat !== null &&
+        lon !== null;
+      const pickup = useSavedPickup
+        ? { latitude: lat, longitude: lon }
+        : await geocodeAddress(trimmedPickup);
+      const dropoff = await geocodeAddress(dropoffAddress);
+      if (!pickup || !dropoff) {
+        setErrorMessage(
+          'Could not resolve pickup or dropoff coordinates; please enter specific addresses.',
+        );
+        return;
+      }
+      setLat(pickup.latitude);
+      setLon(pickup.longitude);
+      setDropoffCoords(dropoff);
+      const estimates = await customerApi.post<FareEstimateResult[]>('/rides/estimate', {
+        pickupLatitude: pickup.latitude,
+        pickupLongitude: pickup.longitude,
+        dropoffLatitude: dropoff.latitude,
+        dropoffLongitude: dropoff.longitude,
+      });
+      setFareEstimates(estimates);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to estimate ride');
+    }
   }
 
   async function handleRequestRide(categoryId: string) {
-    await customerApi.post('/rides/request', {
-      categoryId,
-      pickupAddress,
-      pickupLatitude: lat,
-      pickupLongitude: lon,
-      dropoffAddress,
-      dropoffLatitude: lat + 0.03,
-      dropoffLongitude: lon + 0.03,
-      paymentMethod: 'cash',
-      idempotencyKey: `ride_${categoryId}_${Date.now()}`,
-    });
-    setStatusMessage('Ride requested! Searching for nearby mobility partner.');
-    setFareEstimates([]);
+    setStatusMessage(null);
+    setErrorMessage(null);
+    if (lat === null || lon === null || !dropoffCoords) {
+      setErrorMessage('Please estimate the ride with valid pickup and dropoff addresses first');
+      return;
+    }
+    try {
+      if (!rideKeyRef.current || rideKeyRef.current.categoryId !== categoryId) {
+        rideKeyRef.current = { categoryId, key: `ride_${crypto.randomUUID()}` };
+      }
+      await customerApi.post('/rides/request', {
+        categoryId,
+        pickupAddress,
+        pickupLatitude: lat,
+        pickupLongitude: lon,
+        dropoffAddress,
+        dropoffLatitude: dropoffCoords.latitude,
+        dropoffLongitude: dropoffCoords.longitude,
+        paymentMethod: 'cash',
+        idempotencyKey: rideKeyRef.current.key,
+      });
+      rideKeyRef.current = null;
+      const pitStopStore = nearbyStores.find((s) => s.storeId === pitStopStoreId);
+      setStatusMessage(
+        pitStopStore
+          ? `Ride requested with 3-min Pit-Stop at ${pitStopStore.storeName} (₹0 extra delivery fee)!`
+          : 'Ride requested! Searching for nearby mobility partner.',
+      );
+      setPitStopStoreId('');
+      setFareEstimates([]);
+      setRidesRefreshTick((n) => n + 1);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to request ride');
+    }
   }
 
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background text-muted">
         Loading AllGo Customer...
+      </div>
+    );
+  }
+
+  if (!identity && authError) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background px-4 text-center">
+        <p className="text-sm text-danger">{authError}</p>
+        <AppButton size="sm" variant="primary" onPress={() => void loadData()}>
+          Retry
+        </AppButton>
       </div>
     );
   }
@@ -292,6 +497,11 @@ export default function CustomerPage() {
           </Card.Header>
           <Card.Content>
             <Form onSubmit={handleOnboard} className="flex flex-col gap-3">
+              {errorMessage ? (
+                <div className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+                  {errorMessage}
+                </div>
+              ) : null}
               <AppInput
                 name="displayName"
                 label="Your Name"
@@ -316,6 +526,24 @@ export default function CustomerPage() {
                 value={city}
                 onChange={setCity}
               />
+              <div className="grid grid-cols-2 gap-3">
+                <AppInput
+                  name="stateName"
+                  label="State"
+                  placeholder="State"
+                  isRequired
+                  value={stateName}
+                  onChange={setStateName}
+                />
+                <AppInput
+                  name="postalCode"
+                  label="Postal Code"
+                  placeholder="Postal code"
+                  isRequired
+                  value={postalCode}
+                  onChange={setPostalCode}
+                />
+              </div>
               <AppButton type="submit" variant="primary" className="mt-1 w-full">
                 Save &amp; Start Exploring
               </AppButton>
@@ -340,13 +568,52 @@ export default function CustomerPage() {
       }}
     >
       {statusMessage ? (
-        <div className="mb-4 rounded-xl border border-success/30 bg-success/10 px-4 py-2.5 text-sm text-success">
-          {statusMessage}
+        <div className="mb-4 flex items-center justify-between rounded-xl border border-success/30 bg-success/10 px-4 py-2.5 text-sm text-success">
+          <span>{statusMessage}</span>
+          <button
+            type="button"
+            className="text-xs underline"
+            onClick={() => setStatusMessage(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      {errorMessage ? (
+        <div className="mb-4 flex items-center justify-between rounded-xl border border-danger/30 bg-danger/10 px-4 py-2.5 text-sm text-danger">
+          <span>{errorMessage}</span>
+          <button type="button" className="text-xs underline" onClick={() => setErrorMessage(null)}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      {Object.values(sectionErrors).some(Boolean) ? (
+        <div className="mb-4 rounded-xl border border-danger/30 bg-danger/10 px-4 py-2.5 text-sm text-danger">
+          {Object.values(sectionErrors).filter(Boolean).join(' · ')}
         </div>
       ) : null}
 
       {activeNav === 'discover' ? (
         <div className="flex flex-col gap-6">
+          <SuperAppHeroHub
+            totalOrders={orders.length}
+            nearbyCount={nearbyStores.length}
+            onSelectService={(action) => {
+              if (action === 'food') {
+                setBusinessFilter('restaurant');
+              } else if (action === 'grocery') {
+                setBusinessFilter('independent_store');
+              } else if (action === 'rides' || action === 'pitstop') {
+                setActiveNav('rides');
+              } else if (action === 'parcel') {
+                setActiveNav('parcel');
+              } else if (action === 'bundle') {
+                setActiveNav('bundle');
+              }
+            }}
+          />
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-4">
             <div className="flex flex-wrap gap-2">
               {[
@@ -434,12 +701,253 @@ export default function CustomerPage() {
                         {formatCurrency(item.basePrice, item.currency)}
                       </p>
                     </div>
-                    <Button size="sm" variant="primary" onPress={() => handleAddAndCheckout(item)}>
-                      Order Now
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onPress={() => {
+                        setWebCart((prev) => {
+                          const existing = prev.find((line) => line.item.id === item.id);
+                          if (existing) {
+                            return prev.map((line) =>
+                              line.item.id === item.id
+                                ? { ...line, quantity: line.quantity + 1 }
+                                : line,
+                            );
+                          }
+                          const storeIds = new Set(prev.map((l) => l.item.storeId));
+                          if (!storeIds.has(item.storeId) && storeIds.size >= 3) {
+                            setErrorMessage('Multi-checkout supports up to 3 stores per bundle.');
+                            return prev;
+                          }
+                          return [...prev, { item, quantity: 1 }];
+                        });
+                        setStatusMessage(`Added ${item.name} to cart`);
+                      }}
+                    >
+                      Add to Cart
                     </Button>
                   </div>
                 ))}
               </div>
+
+              {webCart.length > 0 ? (() => {
+                const distinctStores = groupCartLinesByStore(
+                  webCart.map((line) => ({
+                    storeId: line.item.storeId,
+                    quantity: line.quantity,
+                    itemType: line.item.itemType,
+                  })),
+                );
+                const isMultiCheckout = distinctStores.length >= 2;
+                return (
+                <div className="mt-6 rounded-xl border border-border bg-background p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-semibold text-foreground">
+                        Cart &amp; Checkout ({webCart.reduce((s, l) => s + l.quantity, 0)} items)
+                      </h3>
+                      {isMultiCheckout ? (
+                        <span className="rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-semibold text-accent">
+                          Grocery + Food Multi-Checkout ({distinctStores.length} stores · 1 Delivery Fee)
+                        </span>
+                      ) : null}
+                    </div>
+                    <Button size="sm" variant="outline" onPress={() => setWebCart([])}>
+                      Clear
+                    </Button>
+                  </div>
+                  <div className="mt-3 flex flex-col gap-2">
+                    {webCart.map((line) => (
+                      <div key={line.item.id} className="flex items-center justify-between text-sm">
+                        <span className="flex items-center gap-2">
+                          <span>
+                            {line.item.name} × {line.quantity}
+                          </span>
+                          <span className="rounded bg-surface-secondary px-1.5 py-0.5 text-[10px] font-semibold uppercase text-muted">
+                            {line.item.itemType.replace(/_/g, ' ')}
+                          </span>
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onPress={() =>
+                              setWebCart((prev) =>
+                                prev
+                                  .map((l) =>
+                                    l.item.id === line.item.id
+                                      ? { ...l, quantity: l.quantity - 1 }
+                                      : l,
+                                  )
+                                  .filter((l) => l.quantity > 0),
+                              )
+                            }
+                          >
+                            -
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onPress={() =>
+                              setWebCart((prev) =>
+                                prev.map((l) =>
+                                  l.item.id === line.item.id
+                                    ? { ...l, quantity: l.quantity + 1 }
+                                    : l,
+                                ),
+                              )
+                            }
+                          >
+                            +
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                    <select
+                      aria-label="Delivery Address"
+                      className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+                      value={selectedAddressId}
+                      onChange={(e) => setSelectedAddressId(e.target.value)}
+                    >
+                      {addresses.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.label}: {a.addressLine1}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Payment Method"
+                      className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+                      value={checkoutPaymentMethod}
+                      onChange={(e) =>
+                        setCheckoutPaymentMethod(e.target.value as 'online' | 'cod' | 'wallet')
+                      }
+                    >
+                      <option value="online">Online</option>
+                      <option value="cod">Cash (COD)</option>
+                      <option value="wallet">Wallet</option>
+                    </select>
+                    {!isMultiCheckout ? (
+                      <AppInput
+                        name="offerCode"
+                        label="Offer Code"
+                        placeholder="Promo code (optional)"
+                        value={offerCode}
+                        onChange={setOfferCode}
+                      />
+                    ) : (
+                      <div className="flex items-center rounded-lg border border-accent/30 bg-accent/5 px-3 py-2 text-xs font-medium text-accent">
+                        Single shared delivery fee applied automatically
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onPress={async () => {
+                        setStatusMessage(null);
+                        setErrorMessage(null);
+                        const firstLine = webCart[0];
+                        if (!firstLine) return;
+                        const addrId = selectedAddressId || addresses[0]?.id;
+                        if (!addrId) {
+                          setErrorMessage('Please add a delivery address first');
+                          return;
+                        }
+                        try {
+                          for (const st of distinctStores) {
+                            await customerApi.delete(`/cart/${st.storeId}`).catch(() => null);
+                          }
+                          for (const line of webCart) {
+                            await customerApi.post('/cart/items', {
+                              storeId: line.item.storeId,
+                              catalogItemId: line.item.id,
+                              quantity: line.quantity,
+                            });
+                          }
+                          if (
+                            !orderKeyRef.current ||
+                            orderKeyRef.current.itemId !== firstLine.item.id
+                          ) {
+                            orderKeyRef.current = {
+                              itemId: firstLine.item.id,
+                              key: `web_${crypto.randomUUID()}`,
+                            };
+                          }
+                          if (isMultiCheckout) {
+                            await customerApi.post('/orders/bundle', {
+                              stores: distinctStores.slice(0, 3).map((s) => ({
+                                storeId: s.storeId,
+                                orderType: s.orderType,
+                              })),
+                              addressId: addrId,
+                              paymentMethod: checkoutPaymentMethod,
+                              idempotencyKey: orderKeyRef.current.key,
+                            });
+                            orderKeyRef.current = null;
+                            setWebCart([]);
+                            setOfferCode('');
+                            setStatusMessage(
+                              `Multi-Store Combo Bundle (${distinctStores.length} stores) placed with 1 delivery fee!`,
+                            );
+                            setActiveNav('orders');
+                            await loadData();
+                          } else {
+                            const created = await customerApi.post<CustomerOrder>('/orders', {
+                              storeId: firstLine.item.storeId,
+                              addressId: addrId,
+                              orderType:
+                                firstLine.item.itemType === 'home_food'
+                                  ? 'home_food'
+                                  : firstLine.item.itemType,
+                              paymentMethod: checkoutPaymentMethod,
+                              ...(offerCode.trim() ? { offerCode: offerCode.trim() } : {}),
+                              idempotencyKey: orderKeyRef.current.key,
+                            });
+                            orderKeyRef.current = null;
+                            setWebCart([]);
+                            setOfferCode('');
+                            setStatusMessage(`Order ${created.orderNumber} placed!`);
+                            setActiveNav('orders');
+                            await loadData();
+                          }
+                        } catch (err) {
+                          setErrorMessage(
+                            err instanceof Error ? err.message : 'Failed to place order',
+                          );
+                        }
+                      }}
+                    >
+                      {isMultiCheckout
+                        ? `Place ${distinctStores.length}-Store Multi-Checkout Bundle`
+                        : 'Place Order'}
+                    </Button>
+                  </div>
+                  <div className="mt-3">
+                    <MultiCheckoutBanner
+                      compact
+                      storeCount={distinctStores.length}
+                      onAddStore={async () => {
+                        try {
+                          for (const line of webCart) {
+                            await customerApi.post('/cart/items', {
+                              storeId: line.item.storeId,
+                              catalogItemId: line.item.id,
+                              quantity: line.quantity,
+                            });
+                          }
+                        } finally {
+                          setActiveNav('bundle');
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+                );
+              })() : null}
             </div>
           ) : null}
         </div>
@@ -463,8 +971,17 @@ export default function CustomerPage() {
                     size="sm"
                     variant="outline"
                     onPress={async () => {
-                      await customerApi.delete(`/subscriptions/customer/follow/${sub.id}`);
-                      await loadData();
+                      setStatusMessage(null);
+                      setErrorMessage(null);
+                      try {
+                        await customerApi.delete(`/subscriptions/customer/follow/${sub.id}`);
+                        setStatusMessage('Unsubscribed');
+                        await loadData();
+                      } catch (err) {
+                        setErrorMessage(
+                          err instanceof Error ? err.message : 'Failed to unsubscribe',
+                        );
+                      }
                     }}
                   >
                     Unsubscribe
@@ -477,41 +994,241 @@ export default function CustomerPage() {
       ) : null}
 
       {activeNav === 'orders' ? (
-        <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
-          <h2 className="text-lg font-semibold text-foreground">Your Orders</h2>
-          <div className="mt-4 divide-y divide-separator">
-            {orders.length === 0 ? (
-              <p className="py-4 text-sm text-muted">No orders yet.</p>
-            ) : (
-              orders.map((ord) => (
-                <div key={ord.id} className="flex items-center justify-between py-3">
-                  <div>
-                    <p className="text-sm font-medium text-foreground">
-                      {ord.orderNumber} · {ord.storeNameSnapshot}
-                    </p>
-                    <p className="text-xs text-muted">Status: {ord.status}</p>
+        <div className="flex flex-col gap-4">
+          <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
+            <h2 className="text-lg font-semibold text-foreground">Your Orders</h2>
+            <div className="mt-4 divide-y divide-separator">
+              {orders.length === 0 ? (
+                <p className="py-4 text-sm text-muted">No orders yet.</p>
+              ) : (
+                orders.map((ord) => (
+                  <div key={ord.id} className="flex items-center justify-between gap-3 py-3">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">
+                        {ord.orderNumber} · {ord.storeNameSnapshot}
+                      </p>
+                      <p className="text-xs text-muted">Status: {ord.status}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold tabular-nums">
+                        {formatCurrency(ord.totalAmount, ord.currency)}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onPress={async () => {
+                          setErrorMessage(null);
+                          try {
+                            const detail = await customerApi.get<WebOrderDetail>(
+                              `/orders/${ord.id}`,
+                            );
+                            setTrackedOrder(detail);
+                          } catch (err) {
+                            setErrorMessage(
+                              err instanceof Error ? err.message : 'Failed to load order details',
+                            );
+                          }
+                        }}
+                      >
+                        Track
+                      </Button>
+                      {ord.status === 'delivered' ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onPress={() => {
+                            setReviewOrderId(ord.id);
+                          }}
+                        >
+                          Rate ★
+                        </Button>
+                      ) : null}
+                      {['out_for_delivery', 'picked_up'].includes(ord.status) ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onPress={() => {
+                            setActiveNav('rides');
+                            setStatusMessage(
+                              'Delivery + Ride Handoff: Enter your destination to request a ride with your arriving delivery partner.',
+                            );
+                          }}
+                        >
+                          Ride Handoff
+                        </Button>
+                      ) : null}
+                      {[
+                        'created',
+                        'payment_pending',
+                        'confirmed',
+                        'merchant_accepted',
+                        'preparing',
+                      ].includes(ord.status) ? (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onPress={async () => {
+                            setStatusMessage(null);
+                            setErrorMessage(null);
+                            try {
+                              await customerApi.post(`/orders/${ord.id}/cancel`, {
+                                reason: 'Cancelled by customer',
+                              });
+                              setStatusMessage(`Order ${ord.orderNumber} cancelled`);
+                              await loadData();
+                            } catch (err) {
+                              setErrorMessage(
+                                err instanceof Error ? err.message : 'Failed to cancel order',
+                              );
+                            }
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
-                  <span className="text-sm font-semibold tabular-nums">
-                    {formatCurrency(ord.totalAmount, ord.currency)}
-                  </span>
-                </div>
-              ))
-            )}
+                ))
+              )}
+            </div>
+            {hasMoreOrders ? (
+              <div className="mt-4">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onPress={async () => {
+                    try {
+                      const more = await customerApi.get<CustomerOrder[]>(
+                        `/orders/mine?limit=20&offset=${orders.length}`,
+                      );
+                      setOrders((prev) => [...prev, ...more]);
+                      setHasMoreOrders(more.length === 20);
+                    } catch (err) {
+                      setErrorMessage(
+                        err instanceof Error ? err.message : 'Failed to load more orders',
+                      );
+                    }
+                  }}
+                >
+                  Load More
+                </Button>
+              </div>
+            ) : null}
           </div>
+
+          {reviewOrderId ? (
+            <StarRatingForm
+              title="Rate Your Delivered Order"
+              placeholder="How was the food, packaging, and delivery?"
+              onCancel={() => setReviewOrderId(null)}
+              onSubmit={async (rating, comment) => {
+                try {
+                  await customerApi.post(`/orders/${reviewOrderId}/review`, {
+                    rating,
+                    comment: comment || undefined,
+                  });
+                  setStatusMessage('Thank you! Your order review has been submitted.');
+                  setReviewOrderId(null);
+                } catch (err) {
+                  setErrorMessage(
+                    err instanceof Error ? err.message : 'Unable to submit review',
+                  );
+                }
+              }}
+            />
+          ) : null}
+
+          {trackedOrder ? (
+            <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-semibold text-foreground">
+                  Tracking {trackedOrder.orderNumber} ({trackedOrder.status})
+                </h3>
+                <Button size="sm" variant="outline" onPress={() => setTrackedOrder(null)}>
+                  Close
+                </Button>
+              </div>
+              {trackedOrder.driver ? (
+                <p className="mt-2 text-xs text-muted">
+                  Driver: {trackedOrder.driver.name}{' '}
+                  {trackedOrder.driver.latitude !== null &&
+                  trackedOrder.driver.latitude !== undefined &&
+                  trackedOrder.driver.longitude !== null &&
+                  trackedOrder.driver.longitude !== undefined
+                    ? `(${trackedOrder.driver.latitude.toFixed(4)}, ${trackedOrder.driver.longitude.toFixed(4)})`
+                    : ''}
+                </p>
+              ) : null}
+              {trackedOrder.status === 'payment_pending' ? (
+                <div className="mt-3">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onPress={async () => {
+                      try {
+                        await customerApi.post(`/orders/${trackedOrder.id}/payment/initiate`);
+                        setStatusMessage('Payment completed');
+                        const refreshed = await customerApi.get<WebOrderDetail>(
+                          `/orders/${trackedOrder.id}`,
+                        );
+                        setTrackedOrder(refreshed);
+                        await loadData();
+                      } catch (err) {
+                        setErrorMessage(
+                          err instanceof Error ? err.message : 'Payment initiation failed',
+                        );
+                      }
+                    }}
+                  >
+                    Complete Payment
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
+      {activeNav === 'bundle' ? (
+        <SmartBundlePanel
+          nearbyStores={nearbyStores.map((s) => ({
+            id: s.storeId,
+            name: s.storeName,
+            businessType: s.businessType,
+            city: '',
+            distanceKm: s.distanceKm ?? 0,
+          }))}
+          addresses={addresses}
+          onBundleCreated={async () => {
+            await loadData();
+            setActiveNav('orders');
+          }}
+        />
+      ) : null}
+
+      {activeNav === 'parcel' ? <ParcelPorterPanel /> : null}
+
       {activeNav === 'rides' ? (
-        <Card className="rounded-2xl border border-border bg-surface p-2 shadow-surface sm:p-3">
+        <Card className="rounded-3xl border border-border bg-surface p-2 shadow-surface sm:p-4">
           <Card.Header>
-            <Card.Title className="text-lg font-semibold">Book a Passenger Ride</Card.Title>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <Card.Title className="text-xl font-bold">
+                  Book a Ride (Uber / Rapido Style) + Pit-Stop
+                </Card.Title>
+                <p className="mt-1 text-xs text-muted">
+                  Compare Bike, Auto, Mini &amp; Sedan fares live on the map — or add a 3-min
+                  on-route store pit-stop with ₹0 delivery fee.
+                </p>
+              </div>
+            </div>
           </Card.Header>
-          <Card.Content>
+          <Card.Content className="space-y-4">
             <Form onSubmit={handleEstimateRide} className="grid items-end gap-3 sm:grid-cols-3">
               <AppInput
                 name="pickupAddress"
                 label="Pickup Location"
-                placeholder="Pickup location"
+                placeholder="Enter pickup or 'Current Location'"
                 isRequired
                 value={pickupAddress}
                 onChange={setPickupAddress}
@@ -519,7 +1236,7 @@ export default function CustomerPage() {
               <AppInput
                 name="dropoffAddress"
                 label="Dropoff Destination"
-                placeholder="Dropoff destination"
+                placeholder="Where are you heading?"
                 isRequired
                 value={dropoffAddress}
                 onChange={setDropoffAddress}
@@ -528,6 +1245,45 @@ export default function CustomerPage() {
                 Get Fare Estimates
               </AppButton>
             </Form>
+
+            {nearbyStores.length > 0 ? (
+              <div className="rounded-2xl border border-accent/30 bg-accent/5 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-foreground">
+                      AllGo Innovation: Add a 3-Minute Ride Pit-Stop (₹0 Delivery Fee)
+                    </p>
+                    <p className="text-[11px] text-muted">
+                      Pick a nearby store or cafe along your route so your order is ready when your
+                      ride pulls up.
+                    </p>
+                  </div>
+                  {pitStopStoreId ? (
+                    <Button size="sm" variant="ghost" onPress={() => setPitStopStoreId('')}>
+                      Clear Pit-Stop
+                    </Button>
+                  ) : null}
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {nearbyStores.slice(0, 5).map((store) => (
+                    <Button
+                      key={store.storeId}
+                      size="sm"
+                      variant={pitStopStoreId === store.storeId ? 'primary' : 'outline'}
+                      onPress={() =>
+                        setPitStopStoreId((prev) => (prev === store.storeId ? '' : store.storeId))
+                      }
+                    >
+                      {store.storeName} ({formatDistanceKm(store.distanceKm)})
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {lat !== null && lon !== null && dropoffCoords ? (
+              <MapPreview point={{ latitude: lat, longitude: lon }} label="Live Ride Route" />
+            ) : null}
 
             {fareEstimates.length > 0 ? (
               <div className="mt-5 grid gap-3 sm:grid-cols-3">
@@ -566,16 +1322,59 @@ export default function CustomerPage() {
         </Card>
       ) : null}
 
+      {activeNav === 'rides' ? (
+        <div className="mt-5">
+          <CustomerMyRidesPanel refreshSignal={ridesRefreshTick} />
+        </div>
+      ) : null}
+
+      {activeNav === 'addresses' ? (
+        <CustomerAddressesPanel
+          addresses={addresses.map((a) => {
+            const extra = a as unknown as {
+              latitude?: number;
+              longitude?: number;
+              isDefault?: boolean;
+            };
+            return {
+              ...a,
+              latitude: extra.latitude ?? 0,
+              longitude: extra.longitude ?? 0,
+              isDefault: extra.isDefault ?? false,
+            };
+          })}
+          onChanged={loadData}
+        />
+      ) : null}
+
+      {activeNav === 'notifications' ? <CustomerNotificationsPanel /> : null}
+
       {activeNav === 'devices' ? (
         <DeviceSessionsPanel
           sessions={sessions}
           onRevokeSession={async (sessionId) => {
-            await customerApi.delete(`/devices/sessions/${sessionId}`);
-            await loadData();
+            setStatusMessage(null);
+            setErrorMessage(null);
+            try {
+              await customerApi.delete(`/devices/sessions/${sessionId}`);
+              setStatusMessage('Device session revoked');
+              await loadData();
+            } catch (err) {
+              setErrorMessage(err instanceof Error ? err.message : 'Failed to revoke session');
+            }
           }}
           onRevokeOtherSessions={async () => {
-            await customerApi.post('/devices/sessions/revoke-others');
-            await loadData();
+            setStatusMessage(null);
+            setErrorMessage(null);
+            try {
+              await customerApi.post('/devices/sessions/revoke-others');
+              setStatusMessage('Other sessions revoked');
+              await loadData();
+            } catch (err) {
+              setErrorMessage(
+                err instanceof Error ? err.message : 'Failed to revoke other sessions',
+              );
+            }
           }}
         />
       ) : null}

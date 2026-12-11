@@ -20,6 +20,7 @@ export const createOrderSchema = z.object({
   ]),
   paymentMethod: z.enum(['online', 'cod', 'wallet']).default('online'),
   offerCode: z.string().trim().max(64).optional(),
+  expectedTotalAmount: z.number().nonnegative().optional(),
   notes: z.string().trim().max(500).optional(),
   idempotencyKey: z.string().trim().min(8).max(128),
 });
@@ -65,6 +66,14 @@ export const createBundleOrderSchema = z.object({
     .max(3),
   addressId: z.string().uuid(),
   paymentMethod: z.enum(['online', 'cod', 'wallet']).default('online'),
+  offerCode: z.string().trim().min(1).max(64).optional(),
+  expectedTotalAmount: z.number().nonnegative().optional(),
   notes: z.string().trim().max(500).optional(),
   idempotencyKey: z.string().trim().min(8).max(128),
+});
+
+export const quoteBundleOrderSchema = z.object({
+  stores: createBundleOrderSchema.shape.stores,
+  addressId: z.string().uuid(),
+  offerCode: z.string().trim().min(1).max(64).optional(),
 });

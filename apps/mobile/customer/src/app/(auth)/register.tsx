@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { ApiClientError } from '@org/api-client';
 import { resolveIdentityRoute, type IdentityRouteState } from '@org/auth/client';
 import { useToast, VerificationStatusBanner } from '@org/ui-mobile';
 import { Button } from 'heroui-native/button';
-import { mobileCustomerApi, mobileCustomerAuthClient } from '../../lib/auth';
+import { mobileCustomerApi } from '../../lib/auth';
+import { useSession } from '../../store/session';
 
 export default function CustomerRegisterScreen() {
   const router = useRouter();
   const { showToast } = useToast();
+  const { refreshIdentity, signOut } = useSession();
 
   const [isLoading, setIsLoading] = useState(true);
   const [routeState, setRouteState] = useState<IdentityRouteState>('onboarding');
@@ -61,7 +64,7 @@ export default function CustomerRegisterScreen() {
 
   const handleSignOut = async () => {
     try {
-      await mobileCustomerAuthClient.signOut();
+      await signOut();
     } finally {
       router.replace('/(auth)/login');
     }
@@ -69,8 +72,32 @@ export default function CustomerRegisterScreen() {
 
   const handleOnboard = async () => {
     const trimmedName = displayName.trim();
-    if (!trimmedName) {
-      showToast({ title: 'Name required', description: 'Please enter your display name.', tone: 'warning' });
+    if (trimmedName.length < 2) {
+      showToast({
+        title: 'Invalid Name',
+        description: 'Display name must be at least 2 characters.',
+        tone: 'warning',
+      });
+      return;
+    }
+
+    const trimmedEmail = contactEmail.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      showToast({
+        title: 'Invalid Email',
+        description: 'Please enter a valid email address or leave it blank.',
+        tone: 'warning',
+      });
+      return;
+    }
+
+    const trimmedAddress = addressLine1.trim();
+    if (trimmedAddress && trimmedAddress.length < 3) {
+      showToast({
+        title: 'Invalid Address',
+        description: 'Street address must be at least 3 characters (or leave blank).',
+        tone: 'warning',
+      });
       return;
     }
 
@@ -79,25 +106,67 @@ export default function CustomerRegisterScreen() {
       const payload: Record<string, unknown> = {
         displayName: trimmedName,
       };
-      const trimmedEmail = contactEmail.trim();
       if (trimmedEmail) {
         payload.contactEmail = trimmedEmail;
       }
-      const trimmedAddress = addressLine1.trim();
       if (trimmedAddress) {
+        if (city.trim().length < 2 || stateName.trim().length < 2 || postalCode.trim().length < 3) {
+          showToast({
+            title: 'Incomplete Address',
+            description: 'Enter city, state, and postal code for your default address.',
+            tone: 'warning',
+          });
+          setIsSubmitting(false);
+          return;
+        }
+        let lat = 0;
+        let lng = 0;
+        try {
+          const q = `${trimmedAddress}, ${city.trim()}, ${stateName.trim()}, ${postalCode.trim()}`;
+          const geoRes = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`,
+            { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
+          );
+          if (geoRes.ok) {
+            const rows = (await geoRes.json()) as Array<{ lat?: string; lon?: string }>;
+            const parsedLat = Number(rows[0]?.lat);
+            const parsedLng = Number(rows[0]?.lon);
+            if (
+              Number.isFinite(parsedLat) &&
+              Number.isFinite(parsedLng) &&
+              parsedLat !== 0 &&
+              parsedLng !== 0
+            ) {
+              lat = parsedLat;
+              lng = parsedLng;
+            }
+          }
+        } catch {
+          // fallback checked below
+        }
+        if (lat === 0 || lng === 0) {
+          showToast({
+            title: 'Location not resolved',
+            description:
+              'Could not geocode this address. Please check street, city, and postal code.',
+            tone: 'warning',
+          });
+          setIsSubmitting(false);
+          return;
+        }
         payload.defaultAddress = {
           label: 'Home',
           addressLine1: trimmedAddress,
-          city: city.trim() || 'Unknown',
-          state: stateName.trim() || 'Unknown',
-          postalCode: postalCode.trim() || '000000',
-          latitude: 0,
-          longitude: 0,
+          city: city.trim(),
+          state: stateName.trim(),
+          postalCode: postalCode.trim(),
+          latitude: lat,
+          longitude: lng,
         };
       }
 
       await mobileCustomerApi.post('/customers/onboard', payload);
-      const identity = await mobileCustomerApi.getMe();
+      const identity = await refreshIdentity();
       const nextRoute = resolveIdentityRoute(identity, 'customer');
 
       showToast({ title: 'Profile Completed', description: 'Welcome to Allgo', tone: 'success' });
@@ -107,9 +176,16 @@ export default function CustomerRegisterScreen() {
         setRouteState(nextRoute);
       }
     } catch (err) {
+      let description = err instanceof Error ? err.message : 'Could not complete onboarding';
+      if (err instanceof ApiClientError && Array.isArray(err.details) && err.details.length > 0) {
+        const first = err.details[0] as { path?: string; message?: string };
+        if (first?.message) {
+          description = first.path ? `${first.path}: ${first.message}` : first.message;
+        }
+      }
       showToast({
         title: 'Onboarding Failed',
-        description: err instanceof Error ? err.message : 'Could not complete onboarding',
+        description,
         tone: 'danger',
       });
     } finally {

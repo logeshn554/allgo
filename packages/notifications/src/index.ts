@@ -24,8 +24,9 @@ export async function sendOtpSms(
     const authHeader = Buffer.from(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`).toString(
       'base64',
     );
+    const toPhone = /^\d{10}$/.test(phoneNumber) ? `+91${phoneNumber}` : phoneNumber;
     const body = new URLSearchParams({
-      To: phoneNumber,
+      To: toPhone,
       Body: `Your AllGo verification code is ${code}. It expires in 5 minutes. Do not share this code.`,
     });
     if (env.TWILIO_MESSAGING_SERVICE_SID) {

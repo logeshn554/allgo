@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Button } from 'heroui-native';
 import {
@@ -7,9 +7,12 @@ import {
   BrandHeader,
   CatalogItemCard,
   PriceSummary,
+  paiseToRupees,
+  parseDecimalStringToPaise,
   useToast,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../lib/auth';
+import { normalizeCartOrderType } from '../../store/canonical-cart';
 import { useSession } from '../../store/session';
 
 interface ProductDetailResponse {
@@ -18,15 +21,24 @@ interface ProductDetailResponse {
   name: string;
   description?: string | null;
   itemType: string;
-  basePrice: string | number;
+  basePrice: string;
   isAvailable: boolean;
+  quantityOnHand?: number | null;
   imageUrl?: string | null;
 }
 
 export default function ProductDetailsScreen() {
   const { productId } = useLocalSearchParams<{ productId: string }>();
   const { showToast } = useToast();
-  const { cartItems, addToCart, updateCartQuantity } = useSession();
+  const {
+    cartsByStore,
+    activeCartStoreId,
+    loadStoreCart,
+    setActiveCartStore,
+    addItemToCart,
+    updateLineQuantity,
+    clearStoreCart,
+  } = useSession();
   const [item, setItem] = useState<ProductDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -40,14 +52,17 @@ export default function ProductDetailsScreen() {
     setErrorMessage(null);
     void mobileCustomerApi
       .request<ProductDetailResponse>(`/catalog/items/${productId}`)
-      .then(setItem)
+      .then((loaded) => {
+        setItem(loaded);
+        return loadStoreCart(loaded.storeId).catch(() => null);
+      })
       .catch((err) => {
         const message = err instanceof Error ? err.message : 'Unable to load product';
         setErrorMessage(message);
         showToast({ title: 'Product unavailable', description: message, tone: 'danger' });
       })
       .finally(() => setLoading(false));
-  }, [productId, showToast]);
+  }, [productId, loadStoreCart, showToast]);
 
   if (loading) {
     return (
@@ -73,9 +88,35 @@ export default function ProductDetailsScreen() {
     );
   }
 
-  const unitPrice = Number(item.basePrice) || 0;
-  const qty = cartItems.find((c) => c.id === item.id)?.quantity ?? 0;
-  const subtotal = cartItems.reduce((sum, c) => sum + c.price * c.quantity, 0);
+  const unitPricePaise = parseDecimalStringToPaise(item.basePrice);
+  const storeCart = cartsByStore[item.storeId];
+  const existingLine = storeCart?.items.find(
+    (c) => c.catalogItemId === item.id && c.variantId === null,
+  );
+  const qty = existingLine?.quantity ?? 0;
+  const subtotalPaise = storeCart?.subtotalPaise ?? 0;
+  const isOrderable =
+    item.isAvailable &&
+    (item.quantityOnHand === null || item.quantityOnHand === undefined || item.quantityOnHand > 0);
+
+  async function performAdd(product: ProductDetailResponse) {
+    try {
+      await addItemToCart({
+        storeId: product.storeId,
+        catalogItemId: product.id,
+        name: product.name,
+        itemType: normalizeCartOrderType(product.itemType) ?? 'food',
+        delta: 1,
+      });
+      showToast({ title: 'Added to cart', description: product.name, tone: 'success' });
+    } catch (err) {
+      showToast({
+        title: 'Failed to add item',
+        description: err instanceof Error ? err.message : 'Unable to update cart',
+        tone: 'danger',
+      });
+    }
+  }
 
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4 pb-8">
@@ -88,35 +129,84 @@ export default function ProductDetailsScreen() {
           itemType: item.itemType,
           name: item.name,
           description: item.description ?? undefined,
-          basePrice: unitPrice,
-          isAvailable: item.isAvailable,
+          basePrice: paiseToRupees(unitPricePaise),
+          isAvailable: isOrderable,
           imageUrl: item.imageUrl ?? undefined,
         }}
         quantityInCart={qty}
         onAdd={() => {
-          const ok = addToCart({ id: item.id, name: item.name, price: unitPrice }, item.storeId);
-          if (!ok) {
-            showToast({
-              title: 'Different store in cart',
-              description: 'Use Bundle Checkout to combine orders from multiple stores.',
-              tone: 'warning',
-            });
+          if (!isOrderable) {
+            showToast({ title: 'Item currently out of stock', tone: 'warning' });
             return;
           }
-          showToast({ title: 'Added to cart', description: item.name, tone: 'success' });
+          const otherStoreId =
+            activeCartStoreId &&
+            activeCartStoreId !== item.storeId &&
+            (cartsByStore[activeCartStoreId]?.items.length ?? 0) > 0
+              ? activeCartStoreId
+              : null;
+
+          if (otherStoreId && !storeCart) {
+            const otherName = cartsByStore[otherStoreId]?.storeName ?? 'another store';
+            Alert.alert(
+              'Cart from another store',
+              `You already have items from ${otherName}. Keep both for Multi-Store Bundle, or clear the previous cart?`,
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Keep Both & Add',
+                  onPress: () => {
+                    setActiveCartStore(item.storeId);
+                    void performAdd(item);
+                  },
+                },
+                {
+                  text: 'Clear Previous Cart',
+                  style: 'destructive',
+                  onPress: () => {
+                    void clearStoreCart(otherStoreId)
+                      .then(() => performAdd(item))
+                      .catch((err) =>
+                        showToast({
+                          title: 'Unable to clear previous cart',
+                          description: err instanceof Error ? err.message : 'Please try again',
+                          tone: 'danger',
+                        }),
+                      );
+                  },
+                },
+              ],
+            );
+            return;
+          }
+
+          void performAdd(item);
         }}
-        onUpdateQuantity={(_id, q) => updateCartQuantity(item.id, q)}
+        onUpdateQuantity={(_id, q) => {
+          if (!existingLine) return;
+          void updateLineQuantity({
+            storeId: item.storeId,
+            lineItemId: existingLine.lineItemId,
+            quantity: q,
+          }).catch((err) => {
+            showToast({
+              title: 'Update failed',
+              description: err instanceof Error ? err.message : 'Unable to update quantity',
+              tone: 'danger',
+            });
+          });
+        }}
       />
 
-      {cartItems.length > 0 ? (
+      {(storeCart?.items.length ?? 0) > 0 ? (
         <View className="gap-3">
           <PriceSummary
             summary={{
-              subtotal,
+              subtotal: paiseToRupees(subtotalPaise),
               deliveryFee: 0,
               taxAmount: 0,
               discountAmount: 0,
-              totalAmount: subtotal,
+              totalAmount: paiseToRupees(subtotalPaise),
             }}
             currency="INR"
           />

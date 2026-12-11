@@ -4,9 +4,11 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
@@ -27,12 +29,14 @@ import {
   eq,
   getDb,
   ilike,
+  inArray,
   merchantAccounts,
   merchantMembers,
   merchantPlans,
   mobilityPartnerProfiles,
   orders,
   or,
+  partnerAvailability,
   partnerPayouts,
   partnerServiceCapabilities,
   partnerVehicles,
@@ -40,6 +44,7 @@ import {
   platformStaffProfiles,
   rideCategories,
   rideRequests,
+  rideSafetyEvents,
   session,
   stores,
   user,
@@ -102,12 +107,30 @@ const upsertSettingSchema = z.object({
   value: z.record(z.string(), z.unknown()),
 });
 
+const updateSafetyEventSchema = z.object({
+  status: z.enum(['open', 'acknowledged', 'resolved', 'false_alarm']),
+  notes: z.string().trim().max(500).optional(),
+});
+
+const PAYOUT_ALLOWED_FROM: Record<'processing' | 'paid' | 'failed', string[]> = {
+  processing: ['pending'],
+  paid: ['pending', 'processing'],
+  failed: ['pending', 'processing'],
+};
+
 @ApiTags('Admin')
 @ApiBearerAuth()
 @ApiCookieAuth('allgo.session_token')
 @Controller('admin')
 @UseGuards(AuthGuard)
 export class AdminController {
+  private isSuperAdmin(identity: AuthenticatedIdentity): boolean {
+    return (
+      identity.platformStaff?.role === PLATFORM_ROLES.SUPER_ADMIN ||
+      identity.role === PLATFORM_ROLES.SUPER_ADMIN
+    );
+  }
+
   @Get('dashboard')
   @RequirePlatformPermission('admin:dashboard:read')
   async getDashboard() {
@@ -189,6 +212,10 @@ export class AdminController {
     @Body(new ZodValidationPipe(createUserSchema))
     body: z.infer<typeof createUserSchema>,
   ) {
+    if (body.role === PLATFORM_ROLES.SUPER_ADMIN && !this.isSuperAdmin(identity)) {
+      throw new ForbiddenException('Only a super_admin can create a super_admin account');
+    }
+
     const db = getDb();
     const auth = getAuthServer();
 
@@ -340,6 +367,22 @@ export class AdminController {
       throw new NotFoundException('User not found');
     }
 
+    if (existing.role === PLATFORM_ROLES.SUPER_ADMIN && !this.isSuperAdmin(identity)) {
+      throw new ForbiddenException('Only a super_admin can modify a super_admin account');
+    }
+
+    if (body.role !== undefined && body.role !== existing.role) {
+      if (userId === identity.userId) {
+        throw new ForbiddenException('You cannot change your own role');
+      }
+      if (
+        (PLATFORM_ROLE_SET.has(body.role) || PLATFORM_ROLE_SET.has(existing.role ?? '')) &&
+        !this.isSuperAdmin(identity)
+      ) {
+        throw new ForbiddenException('Only a super_admin can assign or change platform staff roles');
+      }
+    }
+
     const nextValues: Partial<typeof user.$inferInsert> = {};
     if (body.name !== undefined) nextValues.name = body.name.trim();
     if (body.email !== undefined) nextValues.email = body.email.trim().toLowerCase();
@@ -404,6 +447,14 @@ export class AdminController {
     body: z.infer<typeof setUserPasswordSchema>,
   ) {
     const db = getDb();
+    const [existing] = await db.select().from(user).where(eq(user.id, userId)).limit(1);
+    if (!existing) {
+      throw new NotFoundException('User not found');
+    }
+    if (existing.role === PLATFORM_ROLES.SUPER_ADMIN && !this.isSuperAdmin(identity)) {
+      throw new ForbiddenException('Only a super_admin can reset a super_admin password');
+    }
+
     const auth = getAuthServer();
     await auth.api.setUserPassword({
       body: {
@@ -459,6 +510,16 @@ export class AdminController {
     }
 
     const db = getDb();
+    const [existing] = await db.select().from(user).where(eq(user.id, userId)).limit(1);
+    if (!existing) {
+      throw new NotFoundException('User not found');
+    }
+    if (existing.role === PLATFORM_ROLES.SUPER_ADMIN && !this.isSuperAdmin(identity)) {
+      throw new ForbiddenException(
+        'Only a super_admin can suspend or reactivate a super_admin account',
+      );
+    }
+
     const banExpires =
       body.banned && body.banExpiresInSeconds
         ? new Date(Date.now() + body.banExpiresInSeconds * 1000)
@@ -508,6 +569,14 @@ export class AdminController {
     }
 
     const db = getDb();
+    const [existing] = await db.select().from(user).where(eq(user.id, userId)).limit(1);
+    if (!existing) {
+      throw new NotFoundException('User not found');
+    }
+    if (existing.role === PLATFORM_ROLES.SUPER_ADMIN && !this.isSuperAdmin(identity)) {
+      throw new ForbiddenException('Only a super_admin can delete a super_admin account');
+    }
+
     const auth = getAuthServer();
     await auth.api.removeUser({
       body: { userId },
@@ -532,7 +601,8 @@ export class AdminController {
       .select()
       .from(session)
       .where(eq(session.userId, userId))
-      .orderBy(desc(session.createdAt));
+      .orderBy(desc(session.createdAt))
+      .limit(100);
   }
 
   @Delete('users/:userId/sessions/:sessionId')
@@ -545,7 +615,7 @@ export class AdminController {
     const db = getDb();
     const deleted = await db
       .delete(session)
-      .where(eq(session.id, sessionId))
+      .where(and(eq(session.userId, userId), eq(session.id, sessionId)))
       .returning({ id: session.id });
 
     await db.insert(auditLogs).values({
@@ -566,6 +636,10 @@ export class AdminController {
     @Body(new ZodValidationPipe(adminInviteSchema))
     body: z.infer<typeof adminInviteSchema>,
   ) {
+    if (body.role === PLATFORM_ROLES.SUPER_ADMIN && !this.isSuperAdmin(identity)) {
+      throw new ForbiddenException('Only a super_admin can invite a super_admin');
+    }
+
     const db = getDb();
     const rawToken = randomBytes(24).toString('hex');
     const tokenHash = createHash('sha256').update(rawToken).digest('hex');
@@ -626,12 +700,7 @@ export class AdminController {
     const [inv] = await db
       .select()
       .from(adminInvitations)
-      .where(
-        and(
-          eq(adminInvitations.tokenHash, tokenHash),
-          eq(adminInvitations.status, 'pending'),
-        ),
-      )
+      .where(and(eq(adminInvitations.tokenHash, tokenHash), eq(adminInvitations.status, 'pending')))
       .limit(1);
 
     if (!inv) {
@@ -641,7 +710,33 @@ export class AdminController {
       throw new BadRequestException('Invitation has expired');
     }
 
+    const emailMatches = Boolean(
+      identity.email &&
+        !identity.isPlaceholderEmail &&
+        identity.email.trim().toLowerCase() === inv.email.trim().toLowerCase(),
+    );
+    const phoneMatches = Boolean(
+      inv.phoneNumber &&
+        identity.phoneNumber &&
+        identity.phoneNumber.trim() === inv.phoneNumber.trim(),
+    );
+    if (!emailMatches && !phoneMatches) {
+      throw new ForbiddenException(
+        'This invitation was issued for a different email or phone number',
+      );
+    }
+
     await db.transaction(async (tx) => {
+      const [claimed] = await tx
+        .update(adminInvitations)
+        .set({ status: 'accepted', acceptedAt: new Date() })
+        .where(and(eq(adminInvitations.id, inv.id), eq(adminInvitations.status, 'pending')))
+        .returning({ id: adminInvitations.id });
+
+      if (!claimed) {
+        throw new BadRequestException('Invitation has already been used');
+      }
+
       await tx.update(user).set({ role: inv.role }).where(eq(user.id, identity.userId));
 
       await tx
@@ -670,11 +765,6 @@ export class AdminController {
           set: { status: 'active', onboardingCompleted: true },
         });
 
-      await tx
-        .update(adminInvitations)
-        .set({ status: 'accepted', acceptedAt: new Date() })
-        .where(eq(adminInvitations.id, inv.id));
-
       await tx.insert(auditLogs).values({
         actorUserId: identity.userId,
         action: 'admin.invitation_accepted',
@@ -698,7 +788,7 @@ export class AdminController {
   @RequirePlatformPermission('merchants:verify')
   async verifyMerchant(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(verifyEntitySchema))
     body: z.infer<typeof verifyEntitySchema>,
   ) {
@@ -708,6 +798,7 @@ export class AdminController {
         .update(merchantAccounts)
         .set({
           verificationStatus: body.status,
+          status: body.status === 'suspended' ? 'suspended' : 'active',
           verifiedBy: identity.userId,
           verifiedAt: new Date(),
           rejectionReason: body.status === 'approved' ? null : (body.reason ?? null),
@@ -719,12 +810,13 @@ export class AdminController {
         throw new NotFoundException('Merchant not found');
       }
 
-      // Make stores discoverable upon approval
+      // Make stores discoverable upon approval; close and hide stores on reject/suspend
       await tx
         .update(stores)
         .set({
           verificationStatus: body.status,
           isDiscoverable: body.status === 'approved',
+          ...(body.status !== 'approved' ? { isOpen: false } : {}),
         })
         .where(eq(stores.merchantAccountId, merchantId));
 
@@ -733,6 +825,7 @@ export class AdminController {
         action: `merchant.${body.status}`,
         resourceType: 'merchant_account',
         resourceId: merchantId,
+        metadata: { reason: body.reason ?? null },
       });
 
       return updated;
@@ -754,7 +847,7 @@ export class AdminController {
   @RequirePlatformPermission('partners:verify')
   async verifyPartner(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('partnerId') partnerId: string,
+    @Param('partnerId', ParseUUIDPipe) partnerId: string,
     @Body(new ZodValidationPipe(verifyEntitySchema))
     body: z.infer<typeof verifyEntitySchema>,
   ) {
@@ -764,6 +857,7 @@ export class AdminController {
         .update(mobilityPartnerProfiles)
         .set({
           verificationStatus: body.status,
+          status: body.status === 'suspended' ? 'suspended' : 'active',
           verifiedBy: identity.userId,
           verifiedAt: new Date(),
         })
@@ -784,6 +878,16 @@ export class AdminController {
           .update(partnerVehicles)
           .set({ verificationStatus: 'approved' })
           .where(eq(partnerVehicles.partnerId, partnerId));
+      } else {
+        await tx
+          .update(partnerServiceCapabilities)
+          .set({ isApproved: false })
+          .where(eq(partnerServiceCapabilities.partnerId, partnerId));
+
+        await tx
+          .update(partnerAvailability)
+          .set({ isOnline: false, activeCapability: null })
+          .where(eq(partnerAvailability.partnerId, partnerId));
       }
 
       await tx.insert(auditLogs).values({
@@ -791,6 +895,7 @@ export class AdminController {
         action: `partner.${body.status}`,
         resourceType: 'mobility_partner',
         resourceId: partnerId,
+        metadata: { reason: body.reason ?? null },
       });
 
       return updated;
@@ -855,6 +960,15 @@ export class AdminController {
         },
       })
       .returning();
+
+    await db.insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'platform_setting.upserted',
+      resourceType: 'platform_setting',
+      resourceId: key,
+      metadata: { category: body.category },
+    });
+
     return setting;
   }
 
@@ -894,24 +1008,41 @@ export class AdminController {
   @RequirePlatformPermission('partners:payouts:manage')
   async processPayout(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('payoutId') payoutId: string,
+    @Param('payoutId', ParseUUIDPipe) payoutId: string,
     @Body(new ZodValidationPipe(processPayoutSchema))
     body: z.infer<typeof processPayoutSchema>,
   ) {
     const db = getDb();
+    const [existing] = await db
+      .select()
+      .from(partnerPayouts)
+      .where(eq(partnerPayouts.id, payoutId))
+      .limit(1);
+
+    if (!existing) {
+      throw new NotFoundException('Payout not found');
+    }
+
+    const allowedFrom = PAYOUT_ALLOWED_FROM[body.status];
+    if (!allowedFrom.includes(existing.status)) {
+      throw new BadRequestException(
+        `Cannot transition payout from '${existing.status}' to '${body.status}'`,
+      );
+    }
+
     const [updated] = await db
       .update(partnerPayouts)
       .set({
         status: body.status,
-        referenceNumber: body.referenceNumber ?? null,
+        referenceNumber: body.referenceNumber ?? existing.referenceNumber ?? null,
         processedBy: identity.userId,
         processedAt: new Date(),
       })
-      .where(eq(partnerPayouts.id, payoutId))
+      .where(and(eq(partnerPayouts.id, payoutId), inArray(partnerPayouts.status, allowedFrom)))
       .returning();
 
     if (!updated) {
-      throw new NotFoundException('Payout not found');
+      throw new BadRequestException('Payout status was already updated by another request');
     }
 
     await db.insert(auditLogs).values({
@@ -920,9 +1051,59 @@ export class AdminController {
       resourceType: 'partner_payout',
       resourceId: payoutId,
       metadata: {
+        previousStatus: existing.status,
         status: body.status,
-        referenceNumber: body.referenceNumber ?? null,
+        referenceNumber: updated.referenceNumber,
       },
+    });
+
+    return updated;
+  }
+
+  @Get('safety-events')
+  @RequirePlatformPermission('rides:read')
+  async listSafetyEvents(
+    @Query(new ZodValidationPipe(paginationQuerySchema))
+    query: z.infer<typeof paginationQuerySchema>,
+  ) {
+    const db = getDb();
+    const offset = (query.page - 1) * query.limit;
+    return db
+      .select()
+      .from(rideSafetyEvents)
+      .orderBy(desc(rideSafetyEvents.createdAt))
+      .limit(query.limit)
+      .offset(offset);
+  }
+
+  @Patch('safety-events/:eventId')
+  @RequirePlatformPermission('rides:read')
+  async updateSafetyEvent(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Body(new ZodValidationPipe(updateSafetyEventSchema))
+    body: z.infer<typeof updateSafetyEventSchema>,
+  ) {
+    const db = getDb();
+    const [updated] = await db
+      .update(rideSafetyEvents)
+      .set({
+        status: body.status,
+        ...(body.notes !== undefined ? { notes: body.notes } : {}),
+      })
+      .where(eq(rideSafetyEvents.id, eventId))
+      .returning();
+
+    if (!updated) {
+      throw new NotFoundException('Safety event not found');
+    }
+
+    await db.insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'ride_safety_event.updated',
+      resourceType: 'ride_safety_event',
+      resourceId: eventId,
+      metadata: { status: body.status },
     });
 
     return updated;

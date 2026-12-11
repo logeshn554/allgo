@@ -1,10 +1,43 @@
-import { Controller, Get, Param, Patch, Sse, UseGuards, type MessageEvent } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Sse,
+  UseGuards,
+  type MessageEvent,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
-import { and, desc, eq, getDb, inAppNotifications } from '@org/database';
+import { and, desc, eq, getDb, inAppNotifications, sql } from '@org/database';
 import type { AuthenticatedIdentity } from '@org/types';
-import { interval, map, merge, switchMap, type Observable } from 'rxjs';
+import { EMPTY, catchError, from, interval, map, merge, type Observable } from 'rxjs';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { RealtimeService } from './realtime.service';
+
+export async function fetchUnreadNotificationSummary(db: ReturnType<typeof getDb>, userId: string) {
+  const whereClause = and(
+    eq(inAppNotifications.userId, userId),
+    eq(inAppNotifications.isRead, false),
+  );
+  const [items, countRows] = await Promise.all([
+    db
+      .select()
+      .from(inAppNotifications)
+      .where(whereClause)
+      .orderBy(desc(inAppNotifications.createdAt))
+      .limit(10),
+    db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(inAppNotifications)
+      .where(whereClause),
+  ]);
+  return {
+    unreadCount: countRows[0]?.total ?? items.length,
+    items,
+  };
+}
 
 @ApiTags('Notifications')
 @ApiBearerAuth()
@@ -26,13 +59,19 @@ export class NotificationsController {
   }
 
   @Patch(':id/read')
-  async markAsRead(@CurrentIdentity() identity: AuthenticatedIdentity, @Param('id') id: string) {
+  async markAsRead(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
     const db = getDb();
     const [updated] = await db
       .update(inAppNotifications)
       .set({ isRead: true })
       .where(and(eq(inAppNotifications.id, id), eq(inAppNotifications.userId, identity.userId)))
       .returning();
+    if (!updated) {
+      throw new NotFoundException('Notification not found');
+    }
     return updated;
   }
 
@@ -54,7 +93,15 @@ export class NotificationsController {
     @CurrentIdentity() identity: AuthenticatedIdentity,
   ): Observable<MessageEvent> {
     const db = getDb();
-    const heartbeatMs = Math.max(3000, Number(process.env.REALTIME_HEARTBEAT_MS || 15000));
+    const heartbeatMs = Math.max(10_000, Number(process.env['REALTIME_HEARTBEAT_MS'] || 30_000));
+
+    const initialSync$ = from(fetchUnreadNotificationSummary(db, identity.userId)).pipe(
+      map((summary) => ({
+        type: 'notifications.sync',
+        data: summary,
+      })),
+      catchError(() => EMPTY),
+    );
 
     const instant$ = this.realtime.streamForUser(identity.userId).pipe(
       map((event) => ({
@@ -63,26 +110,14 @@ export class NotificationsController {
       })),
     );
 
-    const sync$ = interval(heartbeatMs).pipe(
-      switchMap(() =>
-        db
-          .select()
-          .from(inAppNotifications)
-          .where(
-            and(
-              eq(inAppNotifications.userId, identity.userId),
-              eq(inAppNotifications.isRead, false),
-            ),
-          )
-          .orderBy(desc(inAppNotifications.createdAt))
-          .limit(10),
-      ),
-      map((items) => ({
-        type: 'notifications.sync',
-        data: { unreadCount: items.length, items },
+    // Lightweight zero-DB keepalive ping prevents proxy idle disconnects without polling PostgreSQL
+    const keepalive$ = interval(heartbeatMs).pipe(
+      map(() => ({
+        type: 'ping',
+        data: { ts: Date.now() },
       })),
     );
 
-    return merge(instant$, sync$);
+    return merge(initialSync$, instant$, keepalive$);
   }
 }

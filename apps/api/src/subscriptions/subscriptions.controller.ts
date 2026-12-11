@@ -7,6 +7,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -133,7 +134,7 @@ export class SubscriptionsController {
   @ApiCookieAuth('allgo.session_token')
   async unfollowBusiness(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('subscriptionId') subscriptionId: string,
+    @Param('subscriptionId', ParseUUIDPipe) subscriptionId: string,
   ) {
     if (!identity.customerProfile) {
       throw new BadRequestException('Customer profile required');
@@ -162,7 +163,7 @@ export class SubscriptionsController {
   @ApiCookieAuth('allgo.session_token')
   async subscribeMerchantPlan(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(merchantPlanSubscribeSchema))
     body: z.infer<typeof merchantPlanSubscribeSchema>,
   ) {
@@ -174,25 +175,38 @@ export class SubscriptionsController {
       .where(eq(merchantPlans.id, body.planId))
       .limit(1);
 
-    if (!plan) {
-      throw new NotFoundException('Merchant plan not found');
+    if (!plan || !plan.isActive) {
+      throw new NotFoundException('Active merchant plan not found');
     }
 
     const now = new Date();
     const periodEnd = new Date(now);
     periodEnd.setMonth(periodEnd.getMonth() + (body.billingCycle === 'annual' ? 12 : 1));
 
-    const [sub] = await db
-      .insert(merchantPlanSubscriptions)
-      .values({
-        merchantAccountId: merchantId,
-        planId: plan.id,
-        billingCycle: body.billingCycle,
-        status: 'active',
-        currentPeriodStart: now,
-        currentPeriodEnd: periodEnd,
-      })
-      .returning();
+    const sub = await db.transaction(async (tx) => {
+      await tx
+        .update(merchantPlanSubscriptions)
+        .set({ status: 'superseded' })
+        .where(
+          and(
+            eq(merchantPlanSubscriptions.merchantAccountId, merchantId),
+            eq(merchantPlanSubscriptions.status, 'active'),
+          ),
+        );
+
+      const [created] = await tx
+        .insert(merchantPlanSubscriptions)
+        .values({
+          merchantAccountId: merchantId,
+          planId: plan.id,
+          billingCycle: body.billingCycle,
+          status: 'active',
+          currentPeriodStart: now,
+          currentPeriodEnd: periodEnd,
+        })
+        .returning();
+      return created;
+    });
 
     return { subscription: sub, plan };
   }

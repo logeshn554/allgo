@@ -3,7 +3,7 @@ import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react
 import { router } from 'expo-router';
 import { Button } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
-import { AppEmptyState, BrandHeader, KpiGrid, OrderCard, useToast } from '@org/ui-mobile';
+import { AppEmptyState, BrandHeader, KpiGrid, OrderCard, useLivePolling, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
 
@@ -50,6 +50,8 @@ export default function MerchantDashboardScreen() {
     void loadDashboard().finally(() => setLoading(false));
   }, [loadDashboard]);
 
+  useLivePolling(loadDashboard, 10_000, true);
+
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
@@ -62,10 +64,9 @@ export default function MerchantDashboardScreen() {
     (o) => o.status === 'confirmed' || o.status === 'merchant_accepted',
   ).length;
   const preparingCount = orders.filter((o) => o.status === 'preparing').length;
-  const totalRevenue = orders.reduce(
-    (sum, o) => sum + (Number.parseFloat(o.totalAmount) || 0),
-    0,
-  );
+  const totalRevenue = orders
+    .filter((o) => o.status !== 'cancelled' && o.status !== 'payment_pending')
+    .reduce((sum, o) => sum + (Number.parseFloat(o.totalAmount) || 0), 0);
 
   return (
     <ScrollView

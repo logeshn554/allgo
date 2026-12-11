@@ -84,11 +84,22 @@ export function AdminPartnersClient({
         keys === 'all' ? filtered.map((p) => p.id) : Array.from(keys).map((k) => String(k));
       if (targetIds.length === 0) return;
 
-      await Promise.all(
+      const results = await Promise.allSettled(
         targetIds.map((id) => adminApi.patch(`/admin/partners/${id}/verify`, { status })),
       );
+      const succeeded = results.filter((r) => r.status === 'fulfilled').length;
+      const failed = results.length - succeeded;
       clearSelection();
-      appToast.success('Partners updated', `Marked ${targetIds.length} partner(s) as ${status}.`);
+      if (failed === 0) {
+        appToast.success('Partners updated', `Marked ${succeeded} partner(s) as ${status}.`);
+      } else if (succeeded > 0) {
+        appToast.danger(
+          'Partial update',
+          `Updated ${succeeded} partner(s), but ${failed} failed.`,
+        );
+      } else {
+        appToast.danger('Update failed', 'Unable to update the selected partners.');
+      }
       await loadPartners();
     },
     [filtered, loadPartners],

@@ -1,4 +1,16 @@
-import { BadRequestException, Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  NotFoundException,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { APP_IDS } from '@org/constants';
 import {
@@ -8,6 +20,7 @@ import {
   eq,
   getDb,
   isNull,
+  session,
   userAppAccess,
 } from '@org/database';
 import type { AuthenticatedIdentity } from '@org/types';
@@ -26,6 +39,13 @@ const createAddressSchema = z.object({
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
   isDefault: z.boolean().default(false),
+});
+
+const updateAddressSchema = createAddressSchema.partial();
+
+const updateCustomerProfileSchema = z.object({
+  displayName: z.string().trim().min(2).max(100),
+  contactEmail: z.string().trim().email().optional().or(z.literal('')),
 });
 
 @ApiTags('Users')
@@ -62,12 +82,27 @@ export class UsersController {
           set: {
             displayName: body.displayName,
             contactEmail: body.contactEmail || null,
+            ...(body.defaultAddress
+              ? {
+                  defaultLatitude: body.defaultAddress.latitude,
+                  defaultLongitude: body.defaultAddress.longitude,
+                }
+              : {}),
           },
         })
         .returning();
 
       let createdAddress = null;
       if (body.defaultAddress) {
+        await tx
+          .update(customerAddresses)
+          .set({ isDefault: false })
+          .where(
+            and(
+              eq(customerAddresses.customerId, profile.id),
+              eq(customerAddresses.isDefault, true),
+            ),
+          );
         const [addr] = await tx
           .insert(customerAddresses)
           .values({
@@ -161,7 +196,176 @@ export class UsersController {
           isDefault: body.isDefault,
         })
         .returning();
+      if (body.isDefault) {
+        await tx
+          .update(customerProfiles)
+          .set({
+            defaultLatitude: addr.latitude,
+            defaultLongitude: addr.longitude,
+          })
+          .where(eq(customerProfiles.id, customerId));
+      }
       return addr;
     });
+  }
+
+  @Patch('customers/addresses/:addressId')
+  async updateAddress(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('addressId', ParseUUIDPipe) addressId: string,
+    @Body(new ZodValidationPipe(updateAddressSchema))
+    body: z.infer<typeof updateAddressSchema>,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const customerId = identity.customerProfile.id;
+    const db = getDb();
+
+    return db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(customerAddresses)
+        .where(
+          and(
+            eq(customerAddresses.id, addressId),
+            eq(customerAddresses.customerId, customerId),
+            isNull(customerAddresses.deletedAt),
+          ),
+        )
+        .limit(1);
+
+      if (!existing) {
+        throw new NotFoundException('Address not found');
+      }
+
+      if (body.isDefault) {
+        await tx
+          .update(customerAddresses)
+          .set({ isDefault: false })
+          .where(
+            and(
+              eq(customerAddresses.customerId, customerId),
+              eq(customerAddresses.isDefault, true),
+            ),
+          );
+      }
+
+      const [updated] = await tx
+        .update(customerAddresses)
+        .set({
+          ...(body.label !== undefined ? { label: body.label } : {}),
+          ...(body.addressLine1 !== undefined ? { addressLine1: body.addressLine1 } : {}),
+          ...(body.addressLine2 !== undefined ? { addressLine2: body.addressLine2 ?? null } : {}),
+          ...(body.city !== undefined ? { city: body.city } : {}),
+          ...(body.state !== undefined ? { state: body.state } : {}),
+          ...(body.postalCode !== undefined ? { postalCode: body.postalCode } : {}),
+          ...(body.latitude !== undefined ? { latitude: body.latitude } : {}),
+          ...(body.longitude !== undefined ? { longitude: body.longitude } : {}),
+          ...(body.isDefault !== undefined ? { isDefault: body.isDefault } : {}),
+        })
+        .where(eq(customerAddresses.id, existing.id))
+        .returning();
+
+      if (updated && updated.isDefault) {
+        await tx
+          .update(customerProfiles)
+          .set({
+            defaultLatitude: updated.latitude,
+            defaultLongitude: updated.longitude,
+          })
+          .where(eq(customerProfiles.id, customerId));
+      }
+
+      return updated;
+    });
+  }
+
+  @Delete('customers/addresses/:addressId')
+  async deleteAddress(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('addressId', ParseUUIDPipe) addressId: string,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const db = getDb();
+    const [deleted] = await db
+      .update(customerAddresses)
+      .set({ deletedAt: new Date(), isDefault: false })
+      .where(
+        and(
+          eq(customerAddresses.id, addressId),
+          eq(customerAddresses.customerId, identity.customerProfile.id),
+          isNull(customerAddresses.deletedAt),
+        ),
+      )
+      .returning();
+
+    if (!deleted) {
+      throw new NotFoundException('Address not found');
+    }
+
+    return { deleted: true, id: deleted.id };
+  }
+
+  @Patch('customers/profile')
+  async updateProfile(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(updateCustomerProfileSchema))
+    body: z.infer<typeof updateCustomerProfileSchema>,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const db = getDb();
+    const [updated] = await db
+      .update(customerProfiles)
+      .set({
+        displayName: body.displayName,
+        contactEmail: body.contactEmail ? body.contactEmail : null,
+      })
+      .where(eq(customerProfiles.id, identity.customerProfile.id))
+      .returning();
+
+    return updated;
+  }
+
+  @Delete('customers/account')
+  async deleteCustomerAccount(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Customer profile not found');
+    }
+    const customerId = identity.customerProfile.id;
+    const db = getDb();
+    const now = new Date();
+
+    await db.transaction(async (tx) => {
+      await tx
+        .update(customerAddresses)
+        .set({ deletedAt: now, isDefault: false })
+        .where(eq(customerAddresses.customerId, customerId));
+
+      await tx
+        .update(customerProfiles)
+        .set({
+          displayName: 'Deleted Customer',
+          contactEmail: null,
+          status: 'deleted',
+          deletedAt: now,
+        })
+        .where(eq(customerProfiles.id, customerId));
+
+      await tx
+        .update(userAppAccess)
+        .set({ status: 'revoked' })
+        .where(
+          and(eq(userAppAccess.userId, identity.userId), eq(userAppAccess.appId, APP_IDS.CUSTOMER)),
+        );
+
+      await tx.delete(session).where(eq(session.userId, identity.userId));
+    });
+
+    return { deleted: true };
   }
 }

@@ -14,9 +14,14 @@ export function getDbPool(): Pool {
     const env = getServerEnv();
     poolInstance = new Pool({
       connectionString: env.DATABASE_URL,
-      max: 20,
-      idleTimeoutMillis: 30_000,
+      max: env.DB_POOL_MAX,
+      idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 5_000,
+      maxUses: 7_500,
+      allowExitOnIdle: true,
+    });
+    poolInstance.on('error', (err) => {
+      console.error('Unexpected PostgreSQL idle client error', err);
     });
   }
   return poolInstance;

@@ -73,6 +73,8 @@ export const createOfferSchema = z.object({
   discountType: z.enum(['percentage', 'flat']),
   discountValue: z.number().positive(),
   minOrderAmount: z.number().nonnegative().optional(),
+  maxRedemptions: z.number().int().positive().optional(),
+  maxRedemptionsPerCustomer: z.number().int().positive().optional(),
   startsAt: z.string().datetime(),
   endsAt: z.string().datetime(),
   isActive: z.boolean().default(true),

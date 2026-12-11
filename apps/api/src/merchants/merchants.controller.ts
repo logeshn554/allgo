@@ -2,9 +2,11 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
@@ -173,17 +175,33 @@ export class MerchantsController {
   @Get(':merchantId/stores')
   async listMerchantStores(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
   ) {
     assertMerchantAccess(identity, merchantId, 'merchant:read');
     const db = getDb();
-    return db.select().from(stores).where(eq(stores.merchantAccountId, merchantId));
+    const allStores = await db
+      .select()
+      .from(stores)
+      .where(eq(stores.merchantAccountId, merchantId));
+
+    const memberships = identity.merchantMemberships.filter(
+      (m) => m.merchantAccountId === merchantId,
+    );
+    const hasOrgWideAccess = memberships.some((m) => !m.storeId && !m.brandId);
+    if (hasOrgWideAccess) {
+      return allStores;
+    }
+    const allowedStoreIds = new Set(memberships.map((m) => m.storeId).filter(Boolean));
+    const allowedBrandIds = new Set(memberships.map((m) => m.brandId).filter(Boolean));
+    return allStores.filter(
+      (s) => allowedStoreIds.has(s.id) || (s.brandId ? allowedBrandIds.has(s.brandId) : false),
+    );
   }
 
   @Post(':merchantId/brands')
   async createBrand(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(createBrandSchema))
     body: z.infer<typeof createBrandSchema>,
   ) {
@@ -206,7 +224,7 @@ export class MerchantsController {
   @Post(':merchantId/stores')
   async createStore(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(createStoreSchema))
     body: z.infer<typeof createStoreSchema>,
   ) {
@@ -248,7 +266,7 @@ export class MerchantsController {
   @Post(':merchantId/staff/invite')
   async inviteStaff(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(inviteMerchantMemberSchema))
     body: z.infer<typeof inviteMerchantMemberSchema>,
   ) {
@@ -292,12 +310,7 @@ export class MerchantsController {
     const [inv] = await db
       .select()
       .from(merchantInvitations)
-      .where(
-        and(
-          eq(merchantInvitations.id, body.token),
-          eq(merchantInvitations.status, 'pending'),
-        ),
-      )
+      .where(and(eq(merchantInvitations.id, body.token), eq(merchantInvitations.status, 'pending')))
       .limit(1);
 
     if (!inv) {
@@ -307,7 +320,22 @@ export class MerchantsController {
       throw new BadRequestException('Invitation has expired');
     }
 
+    const normalizePhone = (val: string | null | undefined) => (val ?? '').replace(/\D/g, '').slice(-10);
+    if (!identity.phoneNumber || normalizePhone(inv.phoneNumber) !== normalizePhone(identity.phoneNumber)) {
+      throw new ForbiddenException('This invitation was issued for a different phone number');
+    }
+
     await db.transaction(async (tx) => {
+      const [claimed] = await tx
+        .update(merchantInvitations)
+        .set({ status: 'accepted' })
+        .where(and(eq(merchantInvitations.id, inv.id), eq(merchantInvitations.status, 'pending')))
+        .returning();
+
+      if (!claimed) {
+        throw new BadRequestException('Invitation has already been accepted');
+      }
+
       await tx
         .insert(merchantMembers)
         .values({
@@ -326,11 +354,6 @@ export class MerchantsController {
           ],
           set: { role: inv.role, status: 'active' },
         });
-
-      await tx
-        .update(merchantInvitations)
-        .set({ status: 'accepted' })
-        .where(eq(merchantInvitations.id, inv.id));
 
       await tx
         .insert(userAppAccess)
@@ -352,7 +375,7 @@ export class MerchantsController {
   @Post(':merchantId/documents')
   async uploadDocument(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(uploadMerchantDocumentSchema))
     body: z.infer<typeof uploadMerchantDocumentSchema>,
   ) {
@@ -374,7 +397,7 @@ export class MerchantsController {
   @Put('stores/:storeId/hours')
   async upsertBusinessHours(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('storeId') storeId: string,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
     @Body(new ZodValidationPipe(upsertBusinessHoursSchema))
     body: z.infer<typeof upsertBusinessHoursSchema>,
   ) {
@@ -415,7 +438,7 @@ export class MerchantsController {
   @Put('stores/:storeId/service-areas')
   async upsertServiceAreas(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('storeId') storeId: string,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
     @Body(new ZodValidationPipe(upsertServiceAreasSchema))
     body: z.infer<typeof upsertServiceAreasSchema>,
   ) {
@@ -451,7 +474,7 @@ export class MerchantsController {
   @Post(':merchantId/content')
   async createContent(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('merchantId') merchantId: string,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
     @Body(new ZodValidationPipe(createMerchantContentSchema))
     body: z.infer<typeof createMerchantContentSchema>,
   ) {
@@ -473,7 +496,7 @@ export class MerchantsController {
   @Patch('stores/:storeId/status')
   async toggleStoreStatus(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Param('storeId') storeId: string,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
     @Body(new ZodValidationPipe(z.object({ isOpen: z.boolean() })))
     body: { isOpen: boolean },
   ) {
@@ -486,6 +509,10 @@ export class MerchantsController {
       storeId: store.id,
       brandId: store.brandId,
     });
+
+    if (body.isOpen && store.verificationStatus !== 'approved') {
+      throw new ForbiddenException('Store must be approved by admin before opening for orders');
+    }
 
     const [updated] = await db
       .update(stores)

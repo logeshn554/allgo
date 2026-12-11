@@ -2,11 +2,11 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { getAuthServer } from '@org/auth';
 import { buildCorsConfig, getServerEnv } from '@org/env';
 import { toNodeHandler } from 'better-auth/node';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import helmet from 'helmet';
 import { AppModule } from './app/app.module';
 import { GlobalExceptionFilter } from './common/http-exception.filter';
 import { ResponseEnvelopeInterceptor } from './common/response.interceptor';
@@ -18,6 +18,8 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     bodyParser: false,
   });
+
+  app.use(helmet());
 
   app.enableCors({
     origin: corsConfig.origins,
@@ -48,13 +50,15 @@ async function bootstrap() {
 
   app.use(
     express.json({
-      limit: '2mb',
+      limit: '1mb',
       verify: (req, _res, buf) => {
-        (req as Request & { rawBody?: Buffer }).rawBody = buf;
+        if (req.url?.includes('/webhook')) {
+          (req as Request & { rawBody?: Buffer }).rawBody = buf;
+        }
       },
     }),
   );
-  app.use(express.urlencoded({ extended: true }));
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
   const globalPrefix = 'api';
   app.setGlobalPrefix(globalPrefix);
@@ -62,6 +66,7 @@ async function bootstrap() {
   app.useGlobalInterceptors(new ResponseEnvelopeInterceptor());
 
   if (env.SWAGGER_ENABLED) {
+    const { DocumentBuilder, SwaggerModule } = await import('@nestjs/swagger');
     const swaggerConfig = new DocumentBuilder()
       .setTitle('AllGo API')
       .setDescription('Unified Commerce, Home Kitchen & Mobility Super-App API')
@@ -84,17 +89,15 @@ async function bootstrap() {
       jsonDocumentUrl: 'docs-json',
       swaggerOptions: { persistAuthorization: true },
     });
-    SwaggerModule.setup('docs', app, document, {
-      useGlobalPrefix: true,
-      jsonDocumentUrl: 'docs-json',
-      swaggerOptions: { persistAuthorization: true },
-    });
 
     app.use('/docs', swaggerStatic);
-    app.use(`/${globalPrefix}/docs`, swaggerStatic);
   }
 
-  await app.listen(env.PORT);
+  app.enableShutdownHooks();
+
+  const server = await app.listen(env.PORT);
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
 
   if (process.env['NX_READY_SIGNAL_SOCKET']) {
     try {

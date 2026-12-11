@@ -280,9 +280,7 @@ export interface BundleStopInput {
  * Order non-hot-food pickups (groceries/retail) before food/home_food so hot food
  * is picked up last on a single bundled delivery route.
  */
-export function sequenceBundlePickupStops(
-  stops: readonly BundleStopInput[],
-): BundleStopInput[] {
+export function sequenceBundlePickupStops(stops: readonly BundleStopInput[]): BundleStopInput[] {
   const priority = (orderType: string): number => {
     if (orderType === 'food' || orderType === 'home_food') return 2;
     return 1;
@@ -303,6 +301,95 @@ export function calculateBundledDeliveryFee(
   const extraStops = Math.max(0, orderedPickupLocations.length - 1);
   const deliveryFee = roundMoney(Math.max(25, routeDistanceKm * 8) + extraStops * 15);
   return { routeDistanceKm, deliveryFee };
+}
+
+export interface BundlePricingStoreInput {
+  storeId: string;
+  storeName: string;
+  orderType: string;
+  subtotal: number;
+  location: GeoPoint;
+}
+
+export interface BundlePricingStoreBreakdown {
+  storeId: string;
+  storeName: string;
+  orderType: string;
+  subtotal: number;
+  deliveryFee: number;
+  taxAmount: number;
+  discountAmount: number;
+  totalAmount: number;
+}
+
+export interface BundlePricingResult {
+  routeDistanceKm: number;
+  extraStopCount: number;
+  extraStopSurcharge: number;
+  subtotal: number;
+  discountAmount: number;
+  taxAmount: number;
+  deliveryFee: number;
+  totalAmount: number;
+  orderedStops: BundleStopInput[];
+  stores: BundlePricingStoreBreakdown[];
+}
+
+/**
+ * Shared authoritative bundle pricing used by both POST /orders/bundle/quote
+ * and POST /orders/bundle so quote and order creation never diverge.
+ */
+export function calculateBundleOrderPricing(
+  storeInputs: readonly BundlePricingStoreInput[],
+  dropoffLocation: GeoPoint,
+): BundlePricingResult {
+  const orderedStops = sequenceBundlePickupStops(
+    storeInputs.map((s) => ({
+      orderId: s.storeId,
+      storeId: s.storeId,
+      storeName: s.storeName,
+      orderType: s.orderType,
+      location: s.location,
+    })),
+  );
+  const { routeDistanceKm, deliveryFee } = calculateBundledDeliveryFee(
+    orderedStops.map((s) => s.location),
+    dropoffLocation,
+  );
+  const extraStopCount = Math.max(0, orderedStops.length - 1);
+  const extraStopSurcharge = roundMoney(extraStopCount * 15);
+  const subtotal = roundMoney(storeInputs.reduce((sum, s) => sum + s.subtotal, 0));
+  const discountAmount = 0;
+  const taxAmount = roundMoney(subtotal * 0.05);
+  const totalAmount = roundMoney(subtotal + deliveryFee + taxAmount);
+
+  const stores = storeInputs.map((s, index) => {
+    const storeTax = roundMoney(s.subtotal * 0.05);
+    const allocatedDelivery = index === 0 ? deliveryFee : 0;
+    return {
+      storeId: s.storeId,
+      storeName: s.storeName,
+      orderType: s.orderType,
+      subtotal: s.subtotal,
+      deliveryFee: allocatedDelivery,
+      taxAmount: storeTax,
+      discountAmount: 0,
+      totalAmount: roundMoney(s.subtotal + storeTax + allocatedDelivery),
+    };
+  });
+
+  return {
+    routeDistanceKm,
+    extraStopCount,
+    extraStopSurcharge,
+    subtotal,
+    discountAmount,
+    taxAmount,
+    deliveryFee,
+    totalAmount,
+    orderedStops,
+    stores,
+  };
 }
 
 export function isRideHandoffWindowActive(

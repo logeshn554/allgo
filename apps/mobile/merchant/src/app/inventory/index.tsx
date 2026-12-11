@@ -7,6 +7,7 @@ import { useSession } from '../../store/session';
 interface InventoryItem {
   id: string;
   name: string;
+  quantityOnHand?: number | null;
   stockQuantity?: number;
 }
 
@@ -72,16 +73,28 @@ export default function MerchantInventoryScreen() {
           <StockAdjuster
             key={item.id}
             itemName={item.name}
-            currentStock={item.stockQuantity ?? 0}
+            currentStock={item.quantityOnHand ?? item.stockQuantity ?? 0}
             onAdjust={async (delta) => {
-              const nextQty = Math.max(0, (item.stockQuantity ?? 0) + delta);
+              const current = item.quantityOnHand ?? item.stockQuantity ?? 0;
+              const nextQty = Math.max(0, current + delta);
               try {
-                await mobileMerchantApi.request(`/catalog/items/${item.id}/inventory`, {
-                  method: 'PATCH',
-                  body: JSON.stringify({ stockQuantity: nextQty }),
-                });
+                const updated = await mobileMerchantApi.request<{ quantityOnHand?: number }>(
+                  `/catalog/items/${item.id}/inventory`,
+                  {
+                    method: 'PATCH',
+                    body: JSON.stringify({
+                      delta,
+                      reason: delta >= 0 ? 'restock' : 'adjustment',
+                    }),
+                  },
+                );
+                const resolvedQty = updated?.quantityOnHand ?? nextQty;
                 setItems((prev) =>
-                  prev.map((i) => (i.id === item.id ? { ...i, stockQuantity: nextQty } : i)),
+                  prev.map((i) =>
+                    i.id === item.id
+                      ? { ...i, quantityOnHand: resolvedQty, stockQuantity: resolvedQty }
+                      : i,
+                  ),
                 );
               } catch (err) {
                 showToast({

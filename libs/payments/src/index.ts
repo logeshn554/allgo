@@ -59,6 +59,18 @@ export function verifyWebhookSignature(
   return timingSafeEqual(expectedBuf, actualBuf);
 }
 
+export class UnsupportedPaymentProviderError extends Error {
+  readonly provider: string;
+
+  constructor(provider: string) {
+    super(
+      `Payment provider "${provider}" is not supported: no live gateway integration is configured`,
+    );
+    this.name = 'UnsupportedPaymentProviderError';
+    this.provider = provider;
+  }
+}
+
 export async function createMockOrProviderPaymentIntent(
   provider: 'mock' | 'stripe' | 'razorpay',
   input: PaymentIntentInput,
@@ -66,10 +78,16 @@ export async function createMockOrProviderPaymentIntent(
   if (input.amount < 0) {
     throw new Error('Payment amount cannot be negative');
   }
+  if (provider !== 'mock') {
+    throw new UnsupportedPaymentProviderError(provider);
+  }
+  if (process.env['NODE_ENV'] === 'production') {
+    throw new Error('Mock payment provider cannot be used in production');
+  }
   return {
     provider,
     providerTransactionId: `${provider}_${input.referenceId}_${input.idempotencyKey.slice(0, 12)}`,
-    status: provider === 'mock' ? 'captured' : 'pending',
+    status: 'captured',
     amount: roundMoney(input.amount),
     currency: input.currency ?? DEFAULT_CURRENCY,
   };

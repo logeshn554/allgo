@@ -10,6 +10,7 @@ import {
   AuthLoadingState,
   ProfileCompletionForm,
   appToast,
+  resolveCoordinatesFromAddress,
 } from '@org/ui-web';
 import { customerApi } from '../../../lib/auth';
 
@@ -59,6 +60,21 @@ export default function CustomerCompleteProfilePage() {
           requireAddress
           submitLabel="Save & Start Exploring"
           onSubmit={async (values) => {
+            let latitude = values.latitude;
+            let longitude = values.longitude;
+            if (latitude === undefined || longitude === undefined) {
+              const resolved = await resolveCoordinatesFromAddress({
+                addressLine1: values.addressLine1,
+                city: values.city,
+                state: values.state,
+                postalCode: values.postalCode,
+              });
+              if (!resolved) {
+                throw new Error('Could not resolve coordinates for your address. Use Current GPS or enter a valid city.');
+              }
+              latitude = resolved.latitude;
+              longitude = resolved.longitude;
+            }
             await customerApi.post('/customers/onboard', {
               displayName: values.displayName,
               contactEmail: values.contactEmail || undefined,
@@ -68,8 +84,8 @@ export default function CustomerCompleteProfilePage() {
                 city: values.city,
                 state: values.state,
                 postalCode: values.postalCode,
-                latitude: 12.9716,
-                longitude: 77.5946,
+                latitude,
+                longitude,
               },
             });
             appToast.success('Profile saved', 'Welcome to AllGo!');

@@ -60,7 +60,10 @@ export default function MerchantAnalyticsScreen() {
 
   const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
   const recentOrders = orders.filter((o) => new Date(o.createdAt).getTime() >= sevenDaysAgo);
-  const grossRevenue = recentOrders.reduce(
+  const paidRecentOrders = recentOrders.filter(
+    (o) => o.status !== 'cancelled' && o.status !== 'payment_pending',
+  );
+  const grossRevenue = paidRecentOrders.reduce(
     (sum, o) => sum + (Number.parseFloat(o.totalAmount) || 0),
     0,
   );
@@ -68,7 +71,7 @@ export default function MerchantAnalyticsScreen() {
   const completionRate =
     recentOrders.length > 0 ? Math.round((deliveredCount / recentOrders.length) * 100) : 0;
   const avgOrderValue =
-    recentOrders.length > 0 ? Math.round(grossRevenue / recentOrders.length) : 0;
+    paidRecentOrders.length > 0 ? Math.round(grossRevenue / paidRecentOrders.length) : 0;
 
   const dailyBuckets = DAY_LABELS.map((label, dayIdx) => ({
     label,

@@ -7,6 +7,9 @@
       "path": "../../../packages/ui/mobile"
     },
     {
+      "path": "../../../libs/types"
+    },
+    {
       "path": "../../../libs/constants"
     },
     {
