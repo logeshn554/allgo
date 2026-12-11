@@ -26,6 +26,7 @@ import {
   useToast,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../lib/auth';
+import { normalizeCartOrderType } from '../../store/canonical-cart';
 import { useSession } from '../../store/session';
 
 interface LiveDriverTelemetry {
@@ -48,6 +49,7 @@ interface OrderDetail extends OrderSummary {
   items?: Array<{
     id: string;
     catalogItemId?: string | null;
+    variantId?: string | null;
     name?: string;
     itemNameSnapshot?: string;
     quantity: number;
@@ -72,7 +74,7 @@ interface RideEligibilityResponse {
 export default function OrderDetailScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
   const { showToast } = useToast();
-  const { replaceCart } = useSession();
+  const { cartsByStore, clearStoreCart, addItemToCart } = useSession();
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [handoff, setHandoff] = useState<RideEligibilityResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -306,18 +308,52 @@ export default function OrderDetailScreen() {
             variant="secondary"
             isDisabled={actionBusy}
             onPress={() => {
-              replaceCart(
-                (order.items ?? []).map((item) => ({
-                  id: item.catalogItemId || item.id,
-                  name: item.itemNameSnapshot || item.name || 'Item',
-                  price: Number(item.unitPrice),
-                  quantity: Math.max(1, Number(item.quantity) || 1),
-                  itemType: order.orderType === 'parcel' ? undefined : order.orderType,
-                })),
-                order.storeId!,
-              );
-              showToast({ title: 'Added items to cart', tone: 'success' });
-              router.push('/(tabs)/cart');
+              const storeId = order.storeId!;
+              const runReorder = async () => {
+                setActionBusy(true);
+                try {
+                  if ((cartsByStore[storeId]?.items.length ?? 0) > 0) {
+                    await clearStoreCart(storeId);
+                  }
+                  const itemType = normalizeCartOrderType(order.orderType);
+                  for (const item of order.items ?? []) {
+                    if (!item.catalogItemId) continue;
+                    // oxlint-disable-next-line eslint/no-await-in-loop
+                    await addItemToCart({
+                      storeId,
+                      catalogItemId: item.catalogItemId,
+                      variantId: item.variantId ?? null,
+                      name: item.itemNameSnapshot || item.name || 'Item',
+                      itemType,
+                      delta: Math.max(1, Number(item.quantity) || 1),
+                    });
+                  }
+                  showToast({ title: 'Added items to cart', tone: 'success' });
+                  router.push('/(tabs)/cart');
+                } catch (err) {
+                  showToast({
+                    title: 'Reorder failed',
+                    description: err instanceof Error ? err.message : 'Unable to reorder items',
+                    tone: 'danger',
+                  });
+                } finally {
+                  setActionBusy(false);
+                }
+              };
+
+              if ((cartsByStore[storeId]?.items.length ?? 0) > 0) {
+                Alert.alert(
+                  'Replace existing store cart?',
+                  'You already have items in your cart for this store. Replace them with this order?',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Replace & Reorder', onPress: () => void runReorder() },
+                  ],
+                );
+                return;
+              }
+
+              void runReorder();
             }}
           >
             <Button.Label>Reorder Items</Button.Label>

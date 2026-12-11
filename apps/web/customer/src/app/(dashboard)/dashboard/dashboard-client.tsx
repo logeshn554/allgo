@@ -1038,8 +1038,6 @@ export default function CustomerPage() {
                           variant="secondary"
                           onPress={() => {
                             setReviewOrderId(ord.id);
-                            setReviewRating(5);
-                            setReviewComment('');
                           }}
                         >
                           Rate ★
@@ -1193,7 +1191,13 @@ export default function CustomerPage() {
 
       {activeNav === 'bundle' ? (
         <SmartBundlePanel
-          nearbyStores={nearbyStores}
+          nearbyStores={nearbyStores.map((s) => ({
+            id: s.storeId,
+            name: s.storeName,
+            businessType: s.businessType,
+            city: '',
+            distanceKm: s.distanceKm ?? 0,
+          }))}
           addresses={addresses}
           onBundleCreated={async () => {
             await loadData();
@@ -1278,13 +1282,7 @@ export default function CustomerPage() {
             ) : null}
 
             {lat !== null && lon !== null && dropoffCoords ? (
-              <MapPreview
-                pickup={{ latitude: lat, longitude: lon }}
-                dropoff={dropoffCoords}
-                pickupLabel={pickupAddress || 'Pickup'}
-                dropoffLabel={dropoffAddress || 'Dropoff'}
-                label="Live Ride Route"
-              />
+              <MapPreview point={{ latitude: lat, longitude: lon }} label="Live Ride Route" />
             ) : null}
 
             {fareEstimates.length > 0 ? (
@@ -1331,7 +1329,22 @@ export default function CustomerPage() {
       ) : null}
 
       {activeNav === 'addresses' ? (
-        <CustomerAddressesPanel addresses={addresses} onChanged={loadData} />
+        <CustomerAddressesPanel
+          addresses={addresses.map((a) => {
+            const extra = a as unknown as {
+              latitude?: number;
+              longitude?: number;
+              isDefault?: boolean;
+            };
+            return {
+              ...a,
+              latitude: extra.latitude ?? 0,
+              longitude: extra.longitude ?? 0,
+              isDefault: extra.isDefault ?? false,
+            };
+          })}
+          onChanged={loadData}
+        />
       ) : null}
 
       {activeNav === 'notifications' ? <CustomerNotificationsPanel /> : null}

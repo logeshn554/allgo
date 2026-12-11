@@ -34,9 +34,41 @@ interface ActiveStoreCartSummary {
   subtotal: number;
 }
 
+interface BundleOrderQuoteResponse {
+  currency: string;
+  routeDistanceKm: number;
+  subtotal: number;
+  discountAmount: number;
+  taxAmount: number;
+  deliveryFee: number;
+  extraStopCount: number;
+  extraStopSurcharge: number;
+  totalAmount: number;
+  appliedOfferCode: string | null;
+  offerSupported: boolean;
+  quotedAt: string;
+  orderedStops: Array<{
+    storeId: string;
+    storeName: string;
+    orderType: string;
+    stopSequence: number;
+  }>;
+  stores: Array<{
+    storeId: string;
+    storeName: string;
+    orderType: string;
+    subtotal: number;
+    deliveryFee: number;
+    taxAmount: number;
+    discountAmount: number;
+    totalAmount: number;
+    itemCount: number;
+  }>;
+}
+
 export default function CustomerBundleCheckoutScreen() {
   const { showToast } = useToast();
-  const { identity, clearCart } = useSession();
+  const { identity, clearCachedStoreCart, runWithStoreOrderLock } = useSession();
   const [stores, setStores] = useState<NearbyStoreResult[]>([]);
   const [activeCarts, setActiveCarts] = useState<ActiveStoreCartSummary[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -46,6 +78,11 @@ export default function CustomerBundleCheckoutScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [quoting, setQuoting] = useState(false);
+  const [quote, setQuote] = useState<BundleOrderQuoteResponse | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const quoteSeqRef = useRef(0);
+  const lastQuoteSigRef = useRef<string | null>(null);
   const bundleKeyRef = useRef(`bnd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   const rawLat = identity?.customerProfile?.defaultLatitude;
@@ -58,16 +95,18 @@ export default function CustomerBundleCheckoutScreen() {
     ]);
     setAddresses(addressList);
     setActiveCarts(cartList);
-    setSelectedIds((prev) =>
-      prev.length > 0 ? prev : cartList.slice(0, 3).map((c) => c.storeId),
-    );
+    setSelectedIds((prev) => (prev.length > 0 ? prev : cartList.slice(0, 3).map((c) => c.storeId)));
     const preferred = addressList.find((a) => a.isDefault) ?? addressList[0];
     if (preferred) setSelectedAddressId((prev) => prev ?? preferred.id);
 
     let lat: number | null = isValidGeoPoint(rawLat, rawLon) ? (rawLat as number) : null;
     let lon: number | null = isValidGeoPoint(rawLat, rawLon) ? (rawLon as number) : null;
 
-    if ((lat === null || lon === null) && preferred && isValidGeoPoint(preferred.latitude, preferred.longitude)) {
+    if (
+      (lat === null || lon === null) &&
+      preferred &&
+      isValidGeoPoint(preferred.latitude, preferred.longitude)
+    ) {
       lat = preferred.latitude;
       lon = preferred.longitude;
     }
@@ -113,7 +152,9 @@ export default function CustomerBundleCheckoutScreen() {
     });
   };
 
-  const selectedStores = stores.filter((s) => selectedIds.includes(s.storeId) && cartByStore.has(s.storeId));
+  const selectedStores = stores.filter(
+    (s) => selectedIds.includes(s.storeId) && cartByStore.has(s.storeId),
+  );
   // Grocery/retail picked up first, hot food last
   const orderedStops = [...selectedStores]
     // oxlint-disable-next-line unicorn/no-array-sort
@@ -136,6 +177,73 @@ export default function CustomerBundleCheckoutScreen() {
           ? `${store.distanceKm.toFixed(1)} km`
           : undefined,
     }));
+
+  const quotePayloadStores = orderedStops.map((s) => ({
+    storeId: s.id,
+    orderType: (s.orderType === 'food' ? 'food' : 'grocery') as 'food' | 'grocery',
+  }));
+  const quoteSignature =
+    selectedAddressId && quotePayloadStores.length >= 2
+      ? JSON.stringify({
+          addressId: selectedAddressId,
+          stores: quotePayloadStores.map((s) => ({
+            ...s,
+            subtotal: cartByStore.get(s.storeId)?.subtotal ?? 0,
+            itemCount: cartByStore.get(s.storeId)?.itemCount ?? 0,
+          })),
+        })
+      : null;
+
+  const fetchBundleQuote = useCallback(
+    async (force = false) => {
+      if (!selectedAddressId || quotePayloadStores.length < 2) {
+        lastQuoteSigRef.current = null;
+        setQuote(null);
+        setQuoteError(null);
+        return;
+      }
+      if (!force && quoteSignature && lastQuoteSigRef.current === quoteSignature) {
+        return;
+      }
+      lastQuoteSigRef.current = quoteSignature;
+      const reqId = ++quoteSeqRef.current;
+      setQuoting(true);
+      setQuoteError(null);
+      try {
+        const res = await mobileCustomerApi.request<BundleOrderQuoteResponse>(
+          '/orders/bundle/quote',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              addressId: selectedAddressId,
+              stores: quotePayloadStores,
+            }),
+          },
+        );
+        if (reqId === quoteSeqRef.current) {
+          setQuote(res);
+          setQuoteError(null);
+        }
+      } catch (err) {
+        if (reqId === quoteSeqRef.current) {
+          lastQuoteSigRef.current = null;
+          setQuote(null);
+          setQuoteError(
+            err instanceof Error ? err.message : 'Unable to calculate bundle quote right now.',
+          );
+        }
+      } finally {
+        if (reqId === quoteSeqRef.current) {
+          setQuoting(false);
+        }
+      }
+    },
+    [quotePayloadStores, quoteSignature, selectedAddressId],
+  );
+
+  useEffect(() => {
+    void fetchBundleQuote(false);
+  }, [fetchBundleQuote]);
 
   if (loading) {
     return (
@@ -240,34 +348,160 @@ export default function CustomerBundleCheckoutScreen() {
         onAddNew={() => router.push('/addresses')}
       />
 
+      {orderedStops.length >= 2 && selectedAddressId ? (
+        <Card className="gap-2 rounded-2xl border border-border bg-surface p-4">
+          <Text className="text-base font-bold text-foreground">Bundle Price Breakdown</Text>
+          {quoting ? (
+            <View className="flex-row items-center gap-2 py-2">
+              <ActivityIndicator size="small" />
+              <Text className="text-xs text-muted">Calculating authoritative quote...</Text>
+            </View>
+          ) : quoteError ? (
+            <View className="gap-2 py-1">
+              <Text className="text-xs text-danger">{quoteError}</Text>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="self-start rounded-full"
+                onPress={() => void fetchBundleQuote(true)}
+              >
+                <Button.Label>Retry Quote</Button.Label>
+              </Button>
+            </View>
+          ) : quote ? (
+            <View className="gap-2">
+              {quote.stores.map((s) => (
+                <View key={s.storeId} className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">
+                    {s.storeName} ({s.itemCount} items)
+                  </Text>
+                  <Text className="text-xs font-medium text-foreground">
+                    ₹{s.subtotal.toFixed(2)}
+                  </Text>
+                </View>
+              ))}
+              <View className="my-1 h-px bg-border" />
+              <View className="flex-row items-center justify-between">
+                <Text className="text-sm text-muted">Items Subtotal</Text>
+                <Text className="text-sm font-medium text-foreground">
+                  ₹{quote.subtotal.toFixed(2)}
+                </Text>
+              </View>
+              <View className="flex-row items-center justify-between">
+                <Text className="text-sm text-muted">
+                  Bundle Delivery ({quote.routeDistanceKm.toFixed(1)} km
+                  {quote.extraStopCount > 0
+                    ? `, incl. ₹${quote.extraStopSurcharge.toFixed(0)} multi-stop fee`
+                    : ''}
+                  )
+                </Text>
+                <Text className="text-sm font-medium text-foreground">
+                  ₹{quote.deliveryFee.toFixed(2)}
+                </Text>
+              </View>
+              <View className="flex-row items-center justify-between">
+                <Text className="text-sm text-muted">Tax (5%)</Text>
+                <Text className="text-sm font-medium text-foreground">
+                  ₹{quote.taxAmount.toFixed(2)}
+                </Text>
+              </View>
+              {quote.discountAmount > 0 ? (
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-sm text-success">Discount</Text>
+                  <Text className="text-sm font-medium text-success">
+                    -₹{quote.discountAmount.toFixed(2)}
+                  </Text>
+                </View>
+              ) : null}
+              <View className="my-1 h-px bg-border" />
+              <View className="flex-row items-center justify-between">
+                <Text className="text-base font-bold text-foreground">Total Payable</Text>
+                <Text className="text-base font-bold text-foreground">
+                  ₹{quote.totalAmount.toFixed(2)}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+        </Card>
+      ) : null}
+
       <Button
         className="rounded-full"
-        isDisabled={submitting || orderedStops.length < 2 || !selectedAddressId}
+        isDisabled={
+          submitting ||
+          quoting ||
+          !quote ||
+          !!quoteError ||
+          orderedStops.length < 2 ||
+          !selectedAddressId
+        }
         onPress={async () => {
-          if (!selectedAddressId || orderedStops.length < 2) return;
+          if (!selectedAddressId || orderedStops.length < 2 || !quote) return;
           setSubmitting(true);
           try {
-            await mobileCustomerApi.request('/orders/bundle', {
-              method: 'POST',
-              body: JSON.stringify({
-                stores: orderedStops.map((s) => ({
-                  storeId: s.id,
-                  orderType: s.orderType === 'food' ? 'food' : 'grocery',
-                })),
-                addressId: selectedAddressId,
-                paymentMethod,
-                idempotencyKey: bundleKeyRef.current,
-              }),
-            });
-            bundleKeyRef.current = `bnd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            clearCart();
-            showToast({
-              title: 'Bundle order placed',
-              description: 'One partner will pick up all selected stores in sequence.',
-              tone: 'success',
-            });
+            const finalStatus = await runWithStoreOrderLock(
+              orderedStops.map((s) => s.id),
+              async () => {
+                const res = await mobileCustomerApi.request<{
+                  bundle?: { status?: string };
+                  orders?: Array<{ id: string; status?: string }>;
+                }>('/orders/bundle', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    stores: orderedStops.map((s) => ({
+                      storeId: s.id,
+                      orderType: s.orderType === 'food' ? 'food' : 'grocery',
+                    })),
+                    addressId: selectedAddressId,
+                    paymentMethod,
+                    expectedTotalAmount: quote.totalAmount,
+                    idempotencyKey: bundleKeyRef.current,
+                  }),
+                });
+                bundleKeyRef.current = `bnd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+                const status =
+                  res.bundle?.status ?? (paymentMethod === 'cod' ? 'confirmed' : 'payment_pending');
+                if (status === 'confirmed') {
+                  for (const s of orderedStops) {
+                    clearCachedStoreCart(s.id);
+                  }
+                }
+                return status;
+              },
+            );
+            if (finalStatus === 'confirmed') {
+              showToast({
+                title: 'Bundle order confirmed',
+                description: 'One partner will pick up all selected stores in sequence.',
+                tone: 'success',
+              });
+            } else {
+              showToast({
+                title: 'Bundle awaiting payment',
+                description: 'Complete payment from your orders screen to confirm.',
+                tone: 'warning',
+              });
+            }
             router.replace('/(tabs)/explore');
           } catch (err) {
+            const apiErr = err as {
+              statusCode?: number;
+              details?: { code?: string; quote?: BundleOrderQuoteResponse };
+            };
+            if (apiErr?.statusCode === 409 || apiErr?.details?.code === 'PRICE_CHANGED') {
+              if (apiErr.details?.quote) {
+                setQuote(apiErr.details.quote);
+              } else {
+                void fetchBundleQuote(true);
+              }
+              bundleKeyRef.current = `bnd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+              showToast({
+                title: 'Bundle price updated',
+                description: 'Review the updated total and tap Place Bundle again to confirm.',
+                tone: 'warning',
+              });
+              return;
+            }
             showToast({
               title: 'Bundle checkout failed',
               description:

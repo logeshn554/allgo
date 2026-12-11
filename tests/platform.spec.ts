@@ -24,7 +24,12 @@ import {
   getPublicEnv,
   getServerEnv,
 } from '@org/env';
-import { calculateCommissionBreakdown, verifyWebhookSignature } from '@org/payments';
+import {
+  UnsupportedPaymentProviderError,
+  calculateCommissionBreakdown,
+  createMockOrProviderPaymentIntent,
+  verifyWebhookSignature,
+} from '@org/payments';
 import {
   AuthorizationError,
   assertCustomerOwnership,
@@ -305,6 +310,83 @@ describe('Environment, CORS, Payments & Validation', () => {
     const comm = calculateCommissionBreakdown(1000, 12.5);
     expect(comm.platformCommission).toBe(125);
     expect(comm.netPayableAmount).toBe(875);
+  });
+
+  it('rejects mock payment provider in production while allowing it in development and test', () => {
+    const baseEnv = {
+      DATABASE_URL: 'postgresql://localhost/test',
+      BETTER_AUTH_SECRET: 'a-very-secure-32-character-secret-key-1234',
+      BETTER_AUTH_URL: 'http://localhost:3000/api/auth',
+    };
+
+    expect(() =>
+      getServerEnv({
+        ...baseEnv,
+        NODE_ENV: 'production',
+        PAYMENT_PROVIDER: 'mock',
+      }),
+    ).toThrow(/PAYMENT_PROVIDER=mock is forbidden/);
+
+    expect(() =>
+      getServerEnv({
+        ...baseEnv,
+        NODE_ENV: 'production',
+      }),
+    ).toThrow(/PAYMENT_PROVIDER=mock is forbidden/);
+
+    expect(
+      getServerEnv({
+        ...baseEnv,
+        NODE_ENV: 'production',
+        PAYMENT_PROVIDER: 'stripe',
+      }).PAYMENT_PROVIDER,
+    ).toBe('stripe');
+
+    expect(
+      getServerEnv({
+        ...baseEnv,
+        NODE_ENV: 'development',
+        PAYMENT_PROVIDER: 'mock',
+      }).PAYMENT_PROVIDER,
+    ).toBe('mock');
+
+    expect(
+      getServerEnv({
+        ...baseEnv,
+        NODE_ENV: 'test',
+        PAYMENT_PROVIDER: 'mock',
+      }).PAYMENT_PROVIDER,
+    ).toBe('mock');
+  });
+
+  it('fails explicitly for unsupported stripe/razorpay providers without fabricating captures', async () => {
+    const intentInput = {
+      amount: 199.5,
+      referenceId: 'ord_1234',
+      idempotencyKey: 'idem_key_123456',
+      customerUserId: 'user_1',
+    };
+
+    await expect(createMockOrProviderPaymentIntent('stripe', intentInput)).rejects.toThrow(
+      UnsupportedPaymentProviderError,
+    );
+    await expect(createMockOrProviderPaymentIntent('razorpay', intentInput)).rejects.toThrow(
+      UnsupportedPaymentProviderError,
+    );
+
+    const mockResult = await createMockOrProviderPaymentIntent('mock', intentInput);
+    expect(mockResult.provider).toBe('mock');
+    expect(mockResult.status).toBe('captured');
+
+    const prevNodeEnv = process.env['NODE_ENV'];
+    process.env['NODE_ENV'] = 'production';
+    try {
+      await expect(createMockOrProviderPaymentIntent('mock', intentInput)).rejects.toThrow(
+        /production/,
+      );
+    } finally {
+      process.env['NODE_ENV'] = prevNodeEnv;
+    }
   });
 
   it('normalizes phone numbers, detects placeholder emails, and validates payloads', () => {

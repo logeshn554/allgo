@@ -14,8 +14,6 @@ import {
 import { mobileCustomerApi } from '../../lib/auth';
 import { useSession } from '../../store/session';
 
-const roundMoney = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
-
 interface CustomerAddressSummary {
   id: string;
   label: string;
@@ -42,16 +40,21 @@ type CheckoutPaymentMethod = 'online' | 'cod';
 
 export default function CustomerCheckoutScreen() {
   const { showToast } = useToast();
-  const { cartItems, cartMerchantId, clearCart } = useSession();
+  const { activeCart, clearCachedStoreCart, runWithStoreOrderLock } = useSession();
+  const cartItems = activeCart?.items ?? [];
+  const cartMerchantId = activeCart?.storeId ?? null;
   const [addresses, setAddresses] = useState<CustomerAddressSummary[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod>('online');
   const [offerCode, setOfferCode] = useState('');
   const [appliedOffer, setAppliedOffer] = useState<string | null>(null);
   const [quote, setQuote] = useState<OrderQuoteResponse | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const quoteSeqRef = useRef(0);
+  const lastQuoteSigRef = useRef<string | null>(null);
   const idempotencyKeyRef = useRef<string>(
     `ord-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   );
@@ -73,10 +76,43 @@ export default function CustomerCheckoutScreen() {
       .finally(() => setLoading(false));
   }, []);
 
+  const quoteSignature =
+    selectedAddressId && cartMerchantId && cartItems.length > 0
+      ? JSON.stringify({
+          storeId: cartMerchantId,
+          addressId: selectedAddressId,
+          offerCode: appliedOffer ?? null,
+          items: cartItems.map((i) => ({
+            id: i.catalogItemId,
+            variantId: i.variantId ?? null,
+            quantity: i.quantity,
+          })),
+        })
+      : null;
+
   const fetchQuote = useCallback(
-    async (addressId: string, promo?: string) => {
-      if (!cartMerchantId || cartItems.length === 0) return;
+    async (addressId: string, promo?: string, force = false) => {
+      if (!cartMerchantId || cartItems.length === 0) {
+        lastQuoteSigRef.current = null;
+        setQuote(null);
+        setQuoteError(null);
+        return;
+      }
+      const sig = JSON.stringify({
+        storeId: cartMerchantId,
+        addressId,
+        offerCode: promo?.trim() || null,
+        items: cartItems.map((i) => ({
+          id: i.catalogItemId,
+          variantId: i.variantId ?? null,
+          quantity: i.quantity,
+        })),
+      });
+      if (!force && lastQuoteSigRef.current === sig) return;
+      lastQuoteSigRef.current = sig;
+      const reqId = ++quoteSeqRef.current;
       setQuoting(true);
+      setQuoteError(null);
       try {
         const res = await mobileCustomerApi.request<OrderQuoteResponse>('/orders/quote', {
           method: 'POST',
@@ -84,13 +120,11 @@ export default function CustomerCheckoutScreen() {
             storeId: cartMerchantId,
             addressId,
             ...(promo?.trim() ? { offerCode: promo.trim() } : {}),
-            items: cartItems.map((item) => ({
-              catalogItemId: item.id,
-              quantity: item.quantity,
-            })),
           }),
         });
+        if (reqId !== quoteSeqRef.current) return;
         setQuote(res);
+        setQuoteError(null);
         setAppliedOffer(res.appliedOfferCode);
         if (promo?.trim() && res.appliedOfferCode) {
           showToast({
@@ -100,6 +134,8 @@ export default function CustomerCheckoutScreen() {
           });
         }
       } catch (err) {
+        if (reqId !== quoteSeqRef.current) return;
+        lastQuoteSigRef.current = null;
         if (promo?.trim()) {
           setAppliedOffer(null);
           showToast({
@@ -107,29 +143,31 @@ export default function CustomerCheckoutScreen() {
             description: err instanceof Error ? err.message : 'Unable to apply promo code',
             tone: 'warning',
           });
+        } else {
+          setQuote(null);
+          setQuoteError(err instanceof Error ? err.message : 'Unable to calculate order quote');
         }
       } finally {
-        setQuoting(false);
+        if (reqId === quoteSeqRef.current) {
+          setQuoting(false);
+        }
       }
     },
     [cartItems, cartMerchantId, showToast],
   );
 
   useEffect(() => {
-    if (selectedAddressId && cartMerchantId && cartItems.length > 0) {
-      void fetchQuote(selectedAddressId, appliedOffer ?? undefined);
+    if (selectedAddressId && cartMerchantId && cartItems.length > 0 && quoteSignature) {
+      void fetchQuote(selectedAddressId, appliedOffer ?? undefined, false);
     }
-  }, [selectedAddressId, cartMerchantId, cartItems.length, fetchQuote, appliedOffer]);
-
-  const fallbackSubtotal = roundMoney(
-    cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
-  );
-  const subtotal = quote?.subtotal ?? fallbackSubtotal;
-  const deliveryFee = quote?.deliveryFee ?? (cartItems.length > 0 ? 25 : 0);
-  const discountAmount = quote?.discountAmount ?? 0;
-  const taxAmount = quote?.taxAmount ?? roundMoney(Math.max(0, subtotal - discountAmount) * 0.05);
-  const totalAmount =
-    quote?.totalAmount ?? roundMoney(Math.max(0, subtotal - discountAmount) + deliveryFee + taxAmount);
+  }, [
+    selectedAddressId,
+    cartMerchantId,
+    cartItems.length,
+    quoteSignature,
+    fetchQuote,
+    appliedOffer,
+  ]);
 
   if (loading) {
     return (
@@ -193,7 +231,7 @@ export default function CustomerCheckoutScreen() {
             isDisabled={quoting || !selectedAddressId || !offerCode.trim()}
             onPress={() => {
               if (selectedAddressId) {
-                void fetchQuote(selectedAddressId, offerCode.trim());
+                void fetchQuote(selectedAddressId, offerCode.trim(), true);
               }
             }}
           >
@@ -210,111 +248,142 @@ export default function CustomerCheckoutScreen() {
             : 'Add Instamart Groceries in the Same Delivery'
         }
         description="Save your current cart and add 1–2 more nearby stores to check out together with one shared delivery fee."
-        ctaLabel={submitting ? 'Syncing Cart...' : '+ Add Store & Multi-Checkout →'}
+        ctaLabel={submitting ? 'Opening Multi-Checkout...' : '+ Add Store & Multi-Checkout →'}
         onPress={() => {
           if (submitting || !cartMerchantId) return;
-          setSubmitting(true);
-          void (async () => {
-            try {
-              await mobileCustomerApi
-                .request(`/cart/${cartMerchantId}`, { method: 'DELETE' })
-                .catch(() => null);
-              for (const item of cartItems) {
-                // oxlint-disable-next-line eslint/no-await-in-loop
-                await mobileCustomerApi.request('/cart/items', {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    storeId: cartMerchantId,
-                    catalogItemId: item.id,
-                    quantity: item.quantity,
-                  }),
-                });
-              }
-              showToast({
-                title: 'Cart saved to Multi-Checkout',
-                description: 'Add a 2nd store to unlock 1 shared delivery fee.',
-                tone: 'success',
-              });
-              router.push('/bundle');
-            } catch (err) {
-              showToast({
-                title: 'Unable to sync cart',
-                description: err instanceof Error ? err.message : 'Please try again',
-                tone: 'danger',
-              });
-            } finally {
-              setSubmitting(false);
-            }
-          })();
+          showToast({
+            title: 'Cart ready for Multi-Checkout',
+            description: 'Add a 2nd store to unlock 1 shared delivery fee.',
+            tone: 'success',
+          });
+          router.push('/bundle');
         }}
       />
 
-      <PriceSummary
-        summary={{
-          subtotal,
-          deliveryFee,
-          taxAmount,
-          discountAmount,
-          totalAmount,
-        }}
-      />
+      {quoting ? (
+        <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-surface p-4">
+          <ActivityIndicator size="small" />
+          <Text className="text-xs text-muted">Calculating authoritative quote...</Text>
+        </View>
+      ) : quoteError ? (
+        <View className="gap-2 rounded-2xl border border-danger/40 bg-surface p-4">
+          <Text className="text-xs text-danger">{quoteError}</Text>
+          {selectedAddressId ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="self-start rounded-full"
+              onPress={() => void fetchQuote(selectedAddressId, appliedOffer ?? undefined, true)}
+            >
+              <Button.Label>Retry Quote</Button.Label>
+            </Button>
+          ) : null}
+        </View>
+      ) : quote ? (
+        <PriceSummary
+          summary={{
+            subtotal: quote.subtotal,
+            deliveryFee: quote.deliveryFee,
+            taxAmount: quote.taxAmount,
+            discountAmount: quote.discountAmount,
+            totalAmount: quote.totalAmount,
+          }}
+        />
+      ) : null}
 
       <Button
-        isDisabled={submitting || !selectedAddressId}
+        isDisabled={submitting || quoting || !quote || !!quoteError || !selectedAddressId}
         onPress={async () => {
-          if (!selectedAddressId || !cartMerchantId) return;
+          if (!selectedAddressId || !cartMerchantId || !quote) return;
           setSubmitting(true);
           try {
-            // Clear any stale server cart items for this store before syncing current cart
-            await mobileCustomerApi.request(`/cart/${cartMerchantId}`, { method: 'DELETE' });
-            for (const item of cartItems) {
-              // oxlint-disable-next-line eslint/no-await-in-loop
-              await mobileCustomerApi.request('/cart/items', {
+            const promoToUse = appliedOffer || offerCode.trim() || undefined;
+            const outcome = await runWithStoreOrderLock([cartMerchantId], async () => {
+              const created = await mobileCustomerApi.request<
+                | { order: { id: string; status?: string; totalAmount?: string } }
+                | { id: string; status?: string; totalAmount?: string }
+              >('/orders', {
                 method: 'POST',
                 body: JSON.stringify({
                   storeId: cartMerchantId,
-                  catalogItemId: item.id,
-                  quantity: item.quantity,
+                  addressId: selectedAddressId,
+                  orderType: derivedOrderType,
+                  paymentMethod,
+                  expectedTotalAmount: quote.totalAmount,
+                  ...(promoToUse ? { offerCode: promoToUse } : {}),
+                  idempotencyKey: idempotencyKeyRef.current,
                 }),
               });
-            }
+              const createdOrderId = 'order' in created ? created.order.id : created.id;
+              let finalStatus = 'order' in created ? created.order.status : created.status;
+              const serverTotal =
+                'order' in created ? created.order.totalAmount : created.totalAmount;
 
-            const promoToUse = appliedOffer || offerCode.trim() || undefined;
-            const created = await mobileCustomerApi.request<
-              { order: { id: string; status?: string } } | { id: string; status?: string }
-            >('/orders', {
-              method: 'POST',
-              body: JSON.stringify({
-                storeId: cartMerchantId,
-                addressId: selectedAddressId,
-                orderType: derivedOrderType,
-                paymentMethod,
-                ...(promoToUse ? { offerCode: promoToUse } : {}),
-                idempotencyKey: idempotencyKeyRef.current,
-              }),
-            });
-            const orderId = 'order' in created ? created.order.id : created.id;
-            const createdStatus = 'order' in created ? created.order.status : created.status;
-            if (createdStatus === 'payment_pending' && paymentMethod === 'online') {
-              try {
-                await mobileCustomerApi.request(`/orders/${orderId}/payment/initiate`, {
-                  method: 'POST',
-                });
-              } catch (payErr) {
-                showToast({
-                  title: 'Payment pending',
-                  description:
-                    payErr instanceof Error
-                      ? payErr.message
-                      : 'Complete payment from your order screen.',
-                  tone: 'warning',
-                });
+              if (finalStatus === 'payment_pending' && paymentMethod === 'online') {
+                try {
+                  const payRes = await mobileCustomerApi.request<{ status?: string }>(
+                    `/orders/${createdOrderId}/payment/initiate`,
+                    { method: 'POST' },
+                  );
+                  if (payRes.status === 'captured') {
+                    finalStatus = 'confirmed';
+                  }
+                } catch (payErr) {
+                  showToast({
+                    title: 'Payment pending',
+                    description:
+                      payErr instanceof Error
+                        ? payErr.message
+                        : 'Complete payment from your order screen.',
+                    tone: 'warning',
+                  });
+                }
               }
+
+              if (finalStatus === 'confirmed') {
+                clearCachedStoreCart(cartMerchantId);
+              }
+              return { createdOrderId, finalStatus, serverTotal };
+            });
+
+            if (
+              outcome.serverTotal &&
+              Number.parseFloat(outcome.serverTotal) !== quote.totalAmount
+            ) {
+              showToast({
+                title: 'Price updated at checkout',
+                description: `Authoritative total: ₹${outcome.serverTotal}`,
+                tone: 'warning',
+              });
+            } else if (outcome.finalStatus === 'confirmed') {
+              showToast({ title: 'Order confirmed', tone: 'success' });
+            } else {
+              showToast({
+                title: 'Order awaiting payment',
+                description: 'Complete payment on the order screen to confirm.',
+                tone: 'warning',
+              });
             }
-            clearCart();
-            showToast({ title: 'Order placed', tone: 'success' });
-            router.replace(`/orders/${orderId}`);
+            router.replace(`/orders/${outcome.createdOrderId}`);
           } catch (err) {
+            const apiErr = err as {
+              statusCode?: number;
+              details?: { code?: string; quote?: OrderQuoteResponse };
+            };
+            if (apiErr?.statusCode === 409 || apiErr?.details?.code === 'PRICE_CHANGED') {
+              if (apiErr.details?.quote) {
+                setQuote(apiErr.details.quote);
+              } else if (selectedAddressId) {
+                void fetchQuote(selectedAddressId, appliedOffer ?? undefined, true);
+              }
+              idempotencyKeyRef.current = `ord-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+              showToast({
+                title: 'Price updated',
+                description: 'Review the updated total and tap Place Order again to confirm.',
+                tone: 'warning',
+              });
+              return;
+            }
             showToast({
               title: 'Order failed',
               description: err instanceof Error ? err.message : 'Unable to place order',

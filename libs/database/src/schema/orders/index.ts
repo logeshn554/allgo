@@ -50,6 +50,7 @@ export const cartItems = pgTable(
     quantity: integer('quantity').notNull().default(1),
     unitPrice: decimal('unit_price', { precision: 12, scale: 2 }).notNull(),
     notes: text('notes'),
+    version: integer('version').notNull().default(1),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [index('cart_items_cart_idx').on(t.cartId)],
@@ -165,6 +166,8 @@ export const orderItems = pgTable(
     variantId: uuid('variant_id').references(() => productVariants.id, {
       onDelete: 'set null',
     }),
+    sourceCartItemId: uuid('source_cart_item_id'),
+    sourceCartItemVersion: integer('source_cart_item_version'),
     itemNameSnapshot: text('item_name_snapshot').notNull(),
     variantNameSnapshot: text('variant_name_snapshot'),
     quantity: integer('quantity').notNull(),

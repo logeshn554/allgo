@@ -352,22 +352,22 @@ export function SmartBundlePanel({
               <div className="space-y-3 border-t border-separator pt-3">
                 <AppSelect
                   label="Delivery Address"
-                  selectedKey={selectedAddressId}
-                  onSelectionChange={(val) => setSelectedAddressId(String(val))}
-                  items={addresses.map((a) => ({
-                    id: a.id,
+                  value={selectedAddressId}
+                  onChange={(val: string) => setSelectedAddressId(val)}
+                  options={addresses.map((a) => ({
+                    value: a.id,
                     label: `${a.label} — ${a.addressLine1}, ${a.city}`,
                   }))}
                 />
 
                 <AppSelect
                   label="Payment Method"
-                  selectedKey={paymentMethod}
-                  onSelectionChange={(val) => setPaymentMethod(val as 'online' | 'cod' | 'wallet')}
-                  items={[
-                    { id: 'online', label: 'Online (UPI / Card)' },
-                    { id: 'cod', label: 'Cash on Delivery' },
-                    { id: 'wallet', label: 'AllGo Wallet' },
+                  value={paymentMethod}
+                  onChange={(val: string) => setPaymentMethod(val as 'online' | 'cod' | 'wallet')}
+                  options={[
+                    { value: 'online', label: 'Online (UPI / Card)' },
+                    { value: 'cod', label: 'Cash on Delivery' },
+                    { value: 'wallet', label: 'AllGo Wallet' },
                   ]}
                 />
 

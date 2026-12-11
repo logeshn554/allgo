@@ -217,7 +217,7 @@ export function ParcelPorterPanel() {
                 onUseCurrentLocation={() => void handleUseGps('pickup')}
                 onChange={(pt, addr) => {
                   setPickupPoint(pt);
-                  setPickupAddress(addr);
+                  setPickupAddress(addr ?? '');
                   setEstimate(null);
                 }}
               />
@@ -234,7 +234,7 @@ export function ParcelPorterPanel() {
                 onUseCurrentLocation={() => void handleUseGps('dropoff')}
                 onChange={(pt, addr) => {
                   setDropoffPoint(pt);
-                  setDropoffAddress(addr);
+                  setDropoffAddress(addr ?? '');
                   setEstimate(null);
                 }}
               />
@@ -242,13 +242,7 @@ export function ParcelPorterPanel() {
           </div>
 
           {pickupPoint && dropoffPoint ? (
-            <MapPreview
-              pickup={pickupPoint}
-              dropoff={dropoffPoint}
-              pickupLabel={pickupAddress || 'Pickup'}
-              dropoffLabel={dropoffAddress || 'Dropoff'}
-              label="Live Parcel Route"
-            />
+            <MapPreview point={pickupPoint} label={pickupAddress || 'Live Parcel Route'} />
           ) : null}
 
           <div className="space-y-2">

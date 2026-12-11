@@ -29,6 +29,13 @@
       "when": 1796914377646,
       "tag": "0003_parcel_customer_payment",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796982164762,
+      "tag": "0004_cart_item_versioned_snapshot",
+      "breakpoints": true
     }
   ]
 }

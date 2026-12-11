@@ -1,24 +1,41 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { ActivityIndicator, Alert, ScrollView, Text, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
 import type { CatalogItemSummary } from '@org/types';
-import { AppEmptyState, CatalogItemCard, useToast } from '@org/ui-mobile';
+import {
+  AppEmptyState,
+  CatalogItemCard,
+  paiseToRupees,
+  parseDecimalStringToPaise,
+  useToast,
+} from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../lib/auth';
+import { normalizeCartOrderType } from '../../store/canonical-cart';
 import { useSession } from '../../store/session';
 
 export default function StoreDetailScreen() {
   const { storeId } = useLocalSearchParams<{ storeId: string }>();
   const { showToast } = useToast();
-  const { cartItems, addToCart, updateCartQuantity } = useSession();
+  const {
+    cartsByStore,
+    activeCartStoreId,
+    setActiveCartStore,
+    loadStoreCart,
+    addItemToCart,
+    updateLineQuantity,
+    clearStoreCart,
+  } = useSession();
   const [items, setItems] = useState<CatalogItemSummary[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!storeId) return;
     setLoading(true);
-    void mobileCustomerApi
-      .request<CatalogItemSummary[]>(`/catalog/stores/${storeId}/items`)
-      .then(setItems)
+    void Promise.all([
+      mobileCustomerApi.request<CatalogItemSummary[]>(`/catalog/stores/${storeId}/items`),
+      loadStoreCart(storeId).catch(() => null),
+    ])
+      .then(([catalog]) => setItems(catalog))
       .catch((err) => {
         showToast({
           title: 'Failed to load store',
@@ -27,7 +44,7 @@ export default function StoreDetailScreen() {
         });
       })
       .finally(() => setLoading(false));
-  }, [storeId, showToast]);
+  }, [storeId, loadStoreCart, showToast]);
 
   if (loading) {
     return (
@@ -35,6 +52,28 @@ export default function StoreDetailScreen() {
         <ActivityIndicator size="large" />
       </View>
     );
+  }
+
+  const storeCart = storeId ? cartsByStore[storeId] : undefined;
+  const storeItems = storeCart?.items ?? [];
+
+  async function performAdd(item: CatalogItemSummary) {
+    if (!storeId) return;
+    try {
+      await addItemToCart({
+        storeId,
+        catalogItemId: item.id,
+        name: item.name,
+        itemType: normalizeCartOrderType(item.itemType) ?? 'food',
+        delta: 1,
+      });
+    } catch (err) {
+      showToast({
+        title: 'Unable to update cart',
+        description: err instanceof Error ? err.message : 'Please try again',
+        tone: 'danger',
+      });
+    }
   }
 
   return (
@@ -47,69 +86,88 @@ export default function StoreDetailScreen() {
         />
       ) : (
         items.map((item) => {
-          const qty = cartItems.find((c) => c.id === item.id)?.quantity ?? 0;
-          const unitPrice = Number.parseFloat(item.basePrice) || 0;
+          const existingLine = storeItems.find(
+            (c) => c.catalogItemId === item.id && c.variantId === null,
+          );
+          const qty = existingLine?.quantity ?? 0;
+          const unitPricePaise = parseDecimalStringToPaise(item.basePrice);
           return (
             <CatalogItemCard
               key={item.id}
-              item={{ ...item, basePrice: unitPrice }}
+              item={{ ...item, basePrice: paiseToRupees(unitPricePaise) }}
               quantityInCart={qty}
               onAdd={() => {
-                const targetStoreId = storeId ?? '';
-                if (targetStoreId) {
-                  void mobileCustomerApi
-                    .request('/cart/items', {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        storeId: targetStoreId,
-                        catalogItemId: item.id,
-                        quantity: qty + 1,
-                      }),
-                    })
-                    .catch(() => undefined);
+                if (!storeId) return;
+                const otherStoreId =
+                  activeCartStoreId &&
+                  activeCartStoreId !== storeId &&
+                  (cartsByStore[activeCartStoreId]?.items.length ?? 0) > 0
+                    ? activeCartStoreId
+                    : null;
+
+                if (otherStoreId && !storeCart) {
+                  const otherName = cartsByStore[otherStoreId]?.storeName ?? 'another store';
+                  Alert.alert(
+                    'Cart from another store',
+                    `You already have items from ${otherName}. Keep both for Multi-Store Bundle, or clear the previous cart?`,
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Keep Both & Add',
+                        onPress: () => {
+                          setActiveCartStore(storeId);
+                          void performAdd(item);
+                        },
+                      },
+                      {
+                        text: 'Clear Previous Cart',
+                        style: 'destructive',
+                        onPress: () => {
+                          void clearStoreCart(otherStoreId)
+                            .then(() => performAdd(item))
+                            .catch((err) =>
+                              showToast({
+                                title: 'Unable to clear previous cart',
+                                description:
+                                  err instanceof Error ? err.message : 'Please try again',
+                                tone: 'danger',
+                              }),
+                            );
+                        },
+                      },
+                    ],
+                  );
+                  return;
                 }
-                const ok = addToCart(
-                  {
-                    id: item.id,
-                    name: item.name,
-                    price: unitPrice,
-                    itemType:
-                      item.itemType === 'grocery' ||
-                      item.itemType === 'product' ||
-                      item.itemType === 'home_food'
-                        ? item.itemType
-                        : 'food',
-                  },
-                  targetStoreId,
-                );
-                if (!ok) {
-                  showToast({
-                    title: 'Saved to multi-store bundle cart',
-                    description:
-                      'Open Bundle Checkout from Home to combine items across stores in 1 delivery.',
-                    tone: 'info',
-                  });
-                }
+
+                void performAdd(item);
               }}
               onUpdateQuantity={(_itemId, nextQty) => {
-                updateCartQuantity(item.id, nextQty);
-                if (storeId && nextQty > 0) {
-                  void mobileCustomerApi
-                    .request('/cart/items', {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        storeId,
-                        catalogItemId: item.id,
-                        quantity: nextQty,
-                      }),
-                    })
-                    .catch(() => undefined);
-                }
+                if (!storeId || !existingLine) return;
+                void updateLineQuantity({
+                  storeId,
+                  lineItemId: existingLine.lineItemId,
+                  quantity: nextQty,
+                }).catch((err) => {
+                  showToast({
+                    title: 'Update failed',
+                    description: err instanceof Error ? err.message : 'Unable to update quantity',
+                    tone: 'danger',
+                  });
+                });
               }}
             />
           );
         })
       )}
+      {storeItems.length > 0 ? (
+        <Text
+          onPress={() => router.push('/(tabs)/cart')}
+          className="text-center text-sm font-semibold text-accent"
+        >
+          View Cart ({storeCart?.itemCount ?? 0} items) →
+        </Text>
+      ) : null}
     </ScrollView>
   );
 }

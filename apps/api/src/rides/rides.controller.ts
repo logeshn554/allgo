@@ -26,7 +26,6 @@ import {
   desc,
   eq,
   getDb,
-  inAppNotifications,
   inArray,
   mobilityPartnerProfiles,
   orderBundles,
@@ -627,7 +626,7 @@ export class RidesController {
         .limit(1);
       const [cust] = await db
         .select({
-          fullName: customerProfiles.fullName,
+          fullName: user.name,
           phone: user.phoneNumber,
         })
         .from(customerProfiles)

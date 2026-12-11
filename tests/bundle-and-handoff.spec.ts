@@ -1,5 +1,6 @@
 import { RIDE_STATUSES } from '@org/constants';
 import {
+  calculateBundleOrderPricing,
   calculateBundledDeliveryFee,
   canTransitionRideStatus,
   isRideHandoffWindowActive,
@@ -62,5 +63,38 @@ describe('All-in-One Bundled Delivery & 3-Min Ride Handoff', () => {
     expect(canTransitionRideStatus(RIDE_STATUSES.HANDOFF_OFFERED, RIDE_STATUSES.COMPLETED)).toBe(
       false,
     );
+  });
+
+  it('calculates consistent bundle pricing with multi-stop surcharge, tax, and per-store allocation', () => {
+    const pricing = calculateBundleOrderPricing(
+      [
+        {
+          storeId: 'store-food',
+          storeName: 'Spice Kitchen',
+          orderType: 'food',
+          subtotal: 200,
+          location: { latitude: 12.9716, longitude: 77.5946 },
+        },
+        {
+          storeId: 'store-grocery',
+          storeName: 'Fresh Mart',
+          orderType: 'grocery',
+          subtotal: 150,
+          location: { latitude: 12.975, longitude: 77.599 },
+        },
+      ],
+      { latitude: 12.98, longitude: 77.605 },
+    );
+
+    expect(pricing.orderedStops[0].storeId).toBe('store-grocery');
+    expect(pricing.orderedStops[1].storeId).toBe('store-food');
+    expect(pricing.extraStopCount).toBe(1);
+    expect(pricing.extraStopSurcharge).toBe(15);
+    expect(pricing.subtotal).toBe(350);
+    expect(pricing.taxAmount).toBe(17.5);
+    expect(pricing.totalAmount).toBe(350 + pricing.deliveryFee + 17.5);
+    expect(pricing.stores[0].deliveryFee).toBe(pricing.deliveryFee);
+    expect(pricing.stores[1].deliveryFee).toBe(0);
+    expect(pricing.stores[0].taxAmount + pricing.stores[1].taxAmount).toBe(17.5);
   });
 });
